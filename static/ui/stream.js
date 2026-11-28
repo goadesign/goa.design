@@ -1,15 +1,19 @@
-// Render retained messages and their disclosures from the controller's current
-// snapshot. The controller owns network calls, filters, selection, and sending.
+// Render Chorus conversations, the channel Plan split pane, participant cards,
+// and XSS-safe CommonMark/GFM Markdown from the controller's live snapshot.
 (() => {
   "use strict";
 
+  // ChorusStream exports stream, Plan pane, participant card, and Markdown
+  // rendering entrypoints used by app.js and unit tests.
   window.ChorusStream = Object.freeze({
     render,
     inspectAgent,
+    closeAgentDrawer,
     renderMessageText,
+    formattedPreview,
+    cleanPinHeadline,
     captureScrollSnapshot,
     restoreScrollSnapshot,
-    resetDisclosures,
   });
 
   // GFM alert callout labels keyed by lowercase alert kind.
@@ -20,6 +24,17 @@
     warning: "Warning",
     caution: "Caution",
   });
+
+  // ALL_MENTION matches @all as a standalone mention token.
+  const ALL_MENTION = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
+
+  // Threshold above which a single message clamps behind "Show full message"
+  // so multi-thousand-character logs never bury surrounding discussion.
+  const LONG_MESSAGE_LINES = 28;
+  const LONG_MESSAGE_CHARS = 2200;
+
+  // Track user-expanded long messages across live poll refreshes.
+  const expandedLongMessages = new Set();
 
   // stepCodeFence updates a mutable { char, len } fenced-code-block tracker
   // for one line (at any list/blockquote indentation, including list-bullet
@@ -50,9 +65,7 @@
   // findClosingDetails scans rest line-by-line while skipping fenced code
   // blocks, 4-space indented code blocks, backslash-escaped tags, and inline
   // backtick spans to locate the matching </details> tag for an already-opened
-  // <details> block. Any inner <details...> tag increments nesting depth so
-  // attribute-bearing inner tags pair with their own </details> instead of
-  // closing the outer block.
+  // <details> block.
   function findClosingDetails(rest) {
     let offset = 0;
     let depth = 1;
@@ -187,11 +200,10 @@
     return cells.map((cell) => unescapeCellPipes(cell.trim()));
   }
 
-  // Configured Marked lexer instance with GFM tables (overridden to respect
-  // inline backtick spans during cell splitting), strikethrough, autolinks,
+  // Configured Marked lexer instance with GFM tables, strikethrough, autolinks,
   // and line breaks enabled; raw HTML/XML tag tokenizers disabled so arbitrary
-  // tags (<script>, <iframe>, <agent>) stay inert plain text; and narrow safe
-  // extensions for <br>, <kbd>/<sup>/<sub>/<mark>, <details>, and footnotes.
+  // tags stay inert plain text; and narrow safe extensions for <br>,
+  // <kbd>/<sup>/<sub>/<mark>, <details>, and footnotes.
   const mdEngine = new globalThis.marked.Marked({
     gfm: true,
     breaks: true,
@@ -358,11 +370,14 @@
     ],
   });
 
-  // Single detached <textarea> used by decodeEntities to resolve standard
-  // case-sensitive HTML5 named character references without parsing tags.
+  // Detached RCDATA <textarea> used solely to decode validated HTML5 named
+  // character references (&mdash;, &copy;, etc.) when running in a browser DOM;
+  // FALLBACK_ENTITIES covers non-DOM vm unit-test harnesses.
   const entityDecoder = document.createElement("textarea");
   entityDecoder.innerHTML = "&amp;";
+  // hasNativeEntityDecoder reports whether the host DOM decodes HTML5 named entities.
   const hasNativeEntityDecoder = entityDecoder.value === "&";
+  // FALLBACK_ENTITIES decodes common named entities in headless unit-test harnesses.
   const FALLBACK_ENTITIES = Object.freeze({
     amp: "&",
     lt: "<",
@@ -379,129 +394,1465 @@
     hellip: "\u2026",
   });
 
-  // Displayed previews belong only to this page visit and the retained messages
-  // in the current swarm. Displaying a preview does not mean reading its text.
-  const displayedPreviews = new Set();
-  // Switching swarms starts a new display context even when sequence IDs match.
-  let previewSwarm = "";
-  // The observer is replaced after each render so removed rows are not retained.
-  let previewObserver = null;
-  document.addEventListener("visibilitychange", observeUnshownPreviews);
-  document.addEventListener("pointerdown", (ev) => {
-    const detailsEl = document.getElementById("agent-details");
-    if (!detailsEl || !detailsEl.dataset?.agent || detailsEl.hidden) return;
-    const t = ev.target;
-    if (!t || typeof t.closest !== "function") return;
-    if (detailsEl.contains(t)) return;
-    if (t.closest('.tl-lane-inspect, [data-tl-lane], [data-inspect-handle], [data-focus-key^="inspect:"]')) return;
-    closeAgentDrawer(detailsEl, false);
-  });
+  // mapResizeState tracks ResizeObserver state so #discussion-map redraws
+  // cleanly when the viewport or Plan split pane resizes.
+  const mapResizeState = new WeakMap();
 
-  // render updates the message surfaces without keeping another copy of swarm
-  // data. Disclosure choices and reading position belong to the existing DOM.
-  function render(els, state, actions) {
-    previewObserver?.disconnect();
-    previewObserver = null;
-    if (previewSwarm !== state.activeSwarm) {
-      displayedPreviews.clear();
-      previewSwarm = state.activeSwarm;
+  // svgNode creates an SVG element with string attributes.
+  function svgNode(tag, attrs = {}) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== undefined) node.setAttribute(k, String(v));
     }
-    if (state.view === null) {
-      els.mentionsEl?.replaceChildren();
-      if (els.detailsEl) closeAgentDrawer(els.detailsEl, false);
-      renderPin(els.pinEl, state, actions);
-      els.titleEl.textContent = "Messages";
-      els.subtitleEl.textContent = "Loading swarm…";
-      els.streamEl.replaceChildren(empty("Loading messages", "Connecting to the swarm…"));
-      return;
-    }
-    const entries = retainedMessages(state.view);
-    const retainedKeys = new Set(entries.map(coordinate));
-    for (const key of displayedPreviews) {
-      if (!retainedKeys.has(key)) displayedPreviews.delete(key);
-    }
-    const targetEntries = selectedMessages(entries, state);
-    const visible = targetEntries.filter((entry) => matches(entry, state));
-    const scrollSnapshot = els.preserveScroll
-      ? null
-      : (els.scrollSnapshot || captureScrollSnapshot(els.streamEl, els.scrollEl));
-
-    renderPin(els.pinEl, state, actions);
-    renderMentions(els.mentionsEl, targetEntries, state, actions, entries);
-    renderMessages(els.streamEl, visible, targetEntries, state, actions);
-    renderInspectedAgent(els.detailsEl, state, actions, entries);
-
-    if (!els.preserveScroll) {
-      restoreScrollSnapshot(els.streamEl, els.scrollEl, scrollSnapshot);
-    }
-    revealSelectedMessage(els.streamEl, state, Boolean(els.revealSelection));
-    previewObserver = new IntersectionObserver(exposePreviews, { root: els.scrollEl });
-    observeUnshownPreviews();
-
-    const target = state.selectedTarget;
-    if (target?.kind === "channel") {
-      els.titleEl.textContent = target.name;
-    } else if (target?.kind === "dm") {
-      els.titleEl.replaceChildren(handleBadgeNode(target.a, state), " ↔ ", handleBadgeNode(target.b, state));
-    } else {
-      els.titleEl.textContent = "All messages";
-    }
-    const sources = target?.kind === "channel"
-      ? state.view.channels.filter((channel) => channel.name === target.name)
-      : target?.kind === "dm"
-        ? state.view.inboxes.filter((inbox) => inbox.recipient === target.a || inbox.recipient === target.b)
-        : [...state.view.channels, ...state.view.inboxes];
-    const count = window.ChorusUI.formatMessageCount(targetEntries.length, sources);
-    els.subtitleEl.textContent = `${visible.length} of ${count.text} messages · newest first`;
-    els.subtitleEl.title = count.title;
+    return node;
   }
 
-  // retainedMessages attaches each message's real channel or recipient inbox.
-  // A sequence number is unique only within that source, including for DMs.
+  // mapColorVar maps a participant handle onto its CSS custom property color.
+  function mapColorVar(handle, isHuman) {
+    if (isHuman) return "var(--c-human)";
+    const cls = window.ChorusUI?.agentColorClass ? window.ChorusUI.agentColorClass(handle, "") : "agent-c0";
+    if (cls === "agent-human") return "var(--c-human)";
+    const m = /^agent-c([0-7])$/.exec(cls);
+    return m ? `var(--c${m[1]})` : "var(--accent)";
+  }
+
+  // render updates the single-row stage header, compact SVG discussion map,
+  // side-by-side Plan split pane, participant popover, and flat message stream.
+  function render(els, state, actions) {
+    if (!state.view) {
+      if (els.discussionMapEl) {
+        els.discussionMapEl.hidden = true;
+        els.discussionMapEl.classList.remove("is-scrollable", "is-scrolled-x");
+        els.discussionMapEl.replaceChildren();
+        const curMap = mapResizeState.get(els.discussionMapEl);
+        if (curMap) curMap.lastMapSig = "";
+      }
+      if (els.planPaneEl) {
+        renderPlanPane(els.planPaneEl, state, actions);
+      }
+      if (els.detailsEl) closeAgentDrawer(els.detailsEl, false);
+      if (!state.activeSwarm && state.connectionState === "live") {
+        if (els.titleEl) els.titleEl.textContent = "Chorus";
+        if (els.subtitleEl) {
+          els.subtitleEl.textContent = "New workspace";
+          els.subtitleEl.classList.remove("is-plan-summary");
+          els.subtitleEl.hidden = false;
+        }
+        if (els.streamEl) {
+          replaceKeepingFocus(els.streamEl, [renderColdStart(state, actions)]);
+        }
+        return;
+      }
+      if (els.titleEl) els.titleEl.textContent = state.activeSwarm || "Chorus";
+      if (els.subtitleEl) {
+        els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for workspace";
+        els.subtitleEl.classList.remove("is-plan-summary");
+        els.subtitleEl.hidden = false;
+      }
+      if (els.streamEl) {
+        els.streamEl.replaceChildren(
+          empty(state.activeSwarm ? "Loading conversation" : "Connecting",
+            "Connecting to the Chorus server…")
+        );
+      }
+      return;
+    }
+
+    const allEntries = retainedMessages(state.view);
+    const me = personHandle(state);
+    const attention = window.ChorusUI?.computeAttention
+      ? window.ChorusUI.computeAttention(state.view, me)
+      : computeFallbackAttention(state.view, me);
+    const unansweredKeys = attention.unansweredKeys || new Set();
+
+    renderStageHeader(els, state);
+    renderPlanPane(els.planPaneEl, state, actions);
+    renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys, {
+      revealSelection: Boolean(els.revealSelection),
+      repinMapRight: Boolean(els.repinMapRight),
+    });
+
+    const targetEntries = entriesInTarget(state, allEntries);
+    const visible = targetEntries.filter((entry) => matches(entry, state));
+
+    const byTarget = new Map();
+    for (const entry of allEntries) {
+      if (!byTarget.has(entry.target)) byTarget.set(entry.target, new Map());
+      byTarget.get(entry.target).set(entry.message.seq, entry);
+    }
+
+    const scrollEl = els.scrollEl || els.streamEl;
+    const prevTargetSig = els.streamEl?.dataset.targetSig || "";
+    const nextTargetSig = `${state.activeSwarm}:${targetKey(state.selectedTarget)}`;
+    const switchedTarget = prevTargetSig !== nextTargetSig;
+    const snapshot = els.scrollSnapshot || captureScrollSnapshot(els.streamEl, scrollEl);
+
+    renderStreamMessages(els.streamEl, visible, targetEntries, state, actions, {
+      byTarget,
+      me,
+      unansweredKeys,
+    });
+    if (els.streamEl) els.streamEl.dataset.targetSig = nextTargetSig;
+
+    if (els.revealSelection && state.selectedMessage) {
+      revealSelectedMessage(els.streamEl, state);
+    } else {
+      restoreScrollSnapshot(
+        els.streamEl,
+        scrollEl,
+        snapshot,
+        switchedTarget || Boolean(els.forceBottom),
+        !switchedTarget && Boolean(els.smoothBottom)
+      );
+    }
+
+    renderInspectedAgent(els.detailsEl, state, actions, allEntries);
+  }
+
+  // targetKey builds a stable key for the selected conversation view.
+  function targetKey(target) {
+    if (!target) return "none";
+    if (target.kind === "channel") return `ch:${target.name}`;
+    if (target.kind === "dm") return `dm:${target.pairKey}`;
+    return target.kind;
+  }
+
+  // personHandle returns the active human handle derived from ChorusUI or state.view,
+  // excluding reserved "all" and handles currently registered as non-human agents.
+  function personHandle(state) {
+    if (typeof window.ChorusUI?.currentUserHandle === "function") {
+      return String(window.ChorusUI.currentUserHandle() || "").trim().replace(/^@/, "");
+    }
+    const handleRe = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/;
+    const isAgent = (h) => (state.view?.agents || []).some(
+      (a) => a.handle.toLowerCase() === h.toLowerCase() && a.model !== "human"
+    );
+    const valid = (h) => handleRe.test(h) && h.toLowerCase() !== "all" && !isAgent(h);
+    const explicit = String(state.userHandle ?? "").trim().replace(/^@/, "");
+    if (valid(explicit)) return explicit;
+    for (const a of state.view?.agents || []) {
+      if (a.model === "human" && valid(a.handle)) return a.handle;
+    }
+    for (const ch of state.view?.channels || []) {
+      for (const m of ch.messages || []) {
+        if (m.human === true && valid(m.sender)) return m.sender;
+      }
+    }
+    for (const ib of state.view?.inboxes || []) {
+      for (const m of ib.messages || []) {
+        if (m.human === true && valid(m.sender)) return m.sender;
+      }
+    }
+    for (const fallback of ["you", "person", "you-local"]) {
+      if (valid(fallback)) return fallback;
+    }
+    return "";
+  }
+
+  // retainedMessages flattens all retained channel and inbox messages sorted
+  // chronologically (oldest first).
   function retainedMessages(view) {
     const entries = [];
-    for (const channel of view.channels) {
-      for (const message of channel.messages) entries.push({ target: channel.name, message });
+    for (const channel of view.channels || []) {
+      for (const message of channel.messages || []) {
+        entries.push({ target: channel.name, message });
+      }
     }
-    for (const inbox of view.inboxes) {
-      for (const message of inbox.messages) entries.push({ target: `@${inbox.recipient}`, message });
+    for (const inbox of view.inboxes || []) {
+      for (const message of inbox.messages || []) {
+        entries.push({ target: `@${inbox.recipient}`, message });
+      }
     }
-    entries.sort(compareEntries);
+    return entries.sort(compareEntries);
+  }
+
+  // compareEntries orders messages oldest-first: within a stream by monotonic
+  // server sequence (#1 at top -> #N at bottom), and across streams by timestamp.
+  function compareEntries(a, b) {
+    if (a.target === b.target && a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;
+    if (a.message.sent_at_ms !== b.message.sent_at_ms) return a.message.sent_at_ms - b.message.sent_at_ms;
+    if (a.target !== b.target) return a.target.localeCompare(b.target);
+    return a.message.seq - b.message.seq;
+  }
+
+  // computeFallbackAttention mirrors ChorusUI.computeAttention when stream.js
+  // runs standalone inside unit-test harnesses.
+  function computeFallbackAttention(view, me) {
+    const unansweredKeys = new Set();
+    if (!me || !view) return { unansweredKeys };
+    const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
+    const asks = (target, text) => {
+      if (String(target || "").startsWith("@")) return true;
+      const prose = String(text || "")
+        .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
+        .replace(/`[^`\n]+`/g, " ");
+      return prose.includes("?") || /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
+    };
+
+    for (const ch of view.channels || []) {
+      let lastMineSeq = 0;
+      const ownSeqs = new Set();
+      for (const m of ch.messages || []) {
+        if (isMine(m)) {
+          lastMineSeq = Math.max(lastMineSeq, m.seq);
+          ownSeqs.add(m.seq);
+        }
+      }
+      for (const m of ch.messages || []) {
+        if (isMine(m) || (ch.pin && ch.pin.seq === m.seq)) continue;
+        const mentionsMe = window.ChorusUI?.mentionsHandle
+          ? window.ChorusUI.mentionsHandle(m, me)
+          : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
+            .some((match) => match[2].toLowerCase() === me.toLowerCase());
+        if ((ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text) || mentionsMe)
+          && m.seq > lastMineSeq && asks(ch.name, m.text)) {
+          unansweredKeys.add(`${ch.name}:${m.seq}`);
+        }
+      }
+    }
+
+    const lastMineDMByPeer = new Map();
+    for (const ib of view.inboxes || []) {
+      for (const m of ib.messages || []) {
+        if (isMine(m)) {
+          const peer = ib.recipient.toLowerCase();
+          lastMineDMByPeer.set(peer, Math.max(lastMineDMByPeer.get(peer) || 0, m.sent_at_ms));
+        }
+      }
+    }
+    for (const ib of view.inboxes || []) {
+      if (ib.recipient.toLowerCase() !== me.toLowerCase()) continue;
+      for (const m of ib.messages || []) {
+        if (isMine(m)) continue;
+        const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
+        if (m.sent_at_ms > repliedAt) unansweredKeys.add(`@${ib.recipient}:${m.seq}`);
+      }
+    }
+    return { unansweredKeys };
+  }
+
+  // entriesInTarget filters retained entries to the selected channel or DM pair.
+  function entriesInTarget(state, entries) {
+    const target = state.selectedTarget;
+    if (!target) return entries;
+    if (target.kind === "workspace") return [];
+    if (target.kind === "channel") {
+      return entries.filter((entry) => entry.target === target.name);
+    }
+    if (target.kind === "dm") {
+      return entries.filter((entry) => {
+        if (!entry.target.startsWith("@")) return false;
+        const recipient = entry.target.slice(1);
+        const [a, b] = entry.message.sender <= recipient
+          ? [entry.message.sender, recipient]
+          : [recipient, entry.message.sender];
+        return `${a}↔${b}` === target.pairKey;
+      });
+    }
     return entries;
   }
 
-  // selectedMessages limits the view to the chosen channel or pair of people.
-  // The all-messages view preserves inbox coordinates instead of merging IDs.
-  function selectedMessages(entries, state) {
-    const target = state.selectedTarget;
-    if (target?.kind === "channel") return entries.filter((entry) => entry.target === target.name);
-    if (target?.kind !== "dm") return entries;
-    return entries.filter((entry) => {
-      if (!entry.target.startsWith("@")) return false;
-      const sender = entry.message.sender;
-      const recipient = entry.target.slice(1);
-      return (sender === target.a && recipient === target.b)
-        || (sender === target.b && recipient === target.a);
-    });
-  }
-
-  // compareEntries gives equal-time messages from separate streams a stable
-  // ascending display order; presentation reverses this to show newest on top.
-  function compareEntries(a, b) {
-    return a.message.sent_at_ms - b.message.sent_at_ms
-      || a.target.localeCompare(b.target) || a.message.seq - b.message.seq;
-  }
-
-  // matches applies only presentation choices supplied by the controller.
+  // matches evaluates the active search query against entry.
   function matches(entry, state) {
-    const message = entry.message;
-    if (state.timeWindow && (message.sent_at_ms < state.timeWindow.startMs
-      || message.sent_at_ms > state.timeWindow.endMs)) return false;
-    return window.ChorusUI.matchesMessage(entry.target, message, state.filterAgent, state.searchQuery);
+    if (!state.searchQuery) return true;
+    if (window.ChorusUI?.matchesSearch) {
+      return window.ChorusUI.matchesSearch(entry.target, entry.message, state.searchQuery);
+    }
+    return `${entry.target} @${entry.message.sender} #${entry.message.seq} ${entry.message.text}`
+      .toLowerCase()
+      .includes(String(state.searchQuery).toLowerCase());
   }
 
-  // findParticipant builds the live or historical participant record for handle
-  // from state.view.agents and retained message entries.
+  // renderStageHeader updates the single conversation header row, folding the
+  // channel's goal headline into #active-subtitle when pinned.
+  function renderStageHeader(els, state) {
+    const target = state.selectedTarget;
+    const channels = state.view.channels || [];
+    let title = state.activeSwarm || "Chorus";
+    let subtitle = "";
+    let activeChannel = null;
+
+    if (target?.kind === "channel") {
+      title = target.name;
+      activeChannel = channels.find((c) => c.name === target.name) || null;
+      if (activeChannel?.pin) {
+        subtitle = cleanPinHeadline(activeChannel.pin.text);
+      } else {
+        subtitle = activeChannel?.topic || "";
+      }
+    } else if (target?.kind === "dm") {
+      title = `@${target.a} ↔ @${target.b}`;
+      const meLower = personHandle(state).toLowerCase();
+      if (target.a.toLowerCase() !== meLower && target.b.toLowerCase() !== meLower) {
+        subtitle = "Agent-to-agent direct messages";
+      } else {
+        const peerHandle = target.a.toLowerCase() === meLower ? target.b : target.a;
+        const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
+        subtitle = peer?.role || peer?.model || "Direct messages";
+      }
+    } else {
+      const meLower = personHandle(state).toLowerCase();
+      const liveAgents = (state.view.agents || []).filter(
+        (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
+      );
+      subtitle = liveAgents.length > 0 ? "Ready to start" : "New workspace";
+    }
+
+    if (els.titleEl) els.titleEl.textContent = title;
+    if (els.subtitleEl) {
+      els.subtitleEl.textContent = subtitle;
+      els.subtitleEl.classList.toggle("is-plan-summary", Boolean(activeChannel?.pin));
+      els.subtitleEl.title = activeChannel?.pin
+        ? `${subtitle} — ${state.planOpen ? "Hide plan" : "View plan"}`
+        : subtitle;
+      els.subtitleEl.hidden = !subtitle;
+    }
+
+    if (els.planToggleBtn) {
+      if (activeChannel?.pin) {
+        els.planToggleBtn.hidden = false;
+        const open = Boolean(state.planOpen);
+        els.planToggleBtn.setAttribute("aria-expanded", String(open));
+        els.planToggleBtn.classList.toggle("active", open);
+        els.planToggleBtn.textContent = "Plan";
+      } else {
+        els.planToggleBtn.hidden = true;
+      }
+    }
+  }
+
+  // MIN_MAP_TURN_STEP_PX is the minimum horizontal distance between adjacent
+  // message dots in #discussion-map so every r="12.5" (25x25px) hit target stays
+  // distinct and horizontally scrollable across hundreds of turns.
+  const MIN_MAP_TURN_STEP_PX = 28;
+
+  // calendarDayKey formats a millisecond timestamp into a local YYYY-M-D bucket.
+  function calendarDayKey(milliseconds) {
+    const d = new Date(Number(milliseconds) || 0);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }
+
+  // shortDateClock formats a millisecond timestamp with local month, day, and HH:MM.
+  function shortDateClock(milliseconds) {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(Number(milliseconds) || 0);
+  }
+
+  // estimateTickBounds computes the horizontal [left, right] pixel interval and
+  // text-anchor x coordinate for a 10.5px tabular-nums timeline label.
+  function estimateTickBounds(cx, label, anchor, svgWidth) {
+    const labelX = anchor === "start"
+      ? Math.max(6, cx - 4)
+      : anchor === "end"
+        ? Math.min(svgWidth - 6, cx + 4)
+        : cx;
+    const width = Math.ceil(String(label).length * 6.5) + 8;
+    if (anchor === "start") {
+      return { labelX, left: labelX, right: labelX + width };
+    }
+    if (anchor === "end") {
+      return { labelX, left: labelX - width, right: labelX };
+    }
+    return { labelX, left: labelX - width / 2, right: labelX + width / 2 };
+  }
+
+  // selectTimelineTicks chooses non-overlapping timestamp markers across the
+  // SVG discussion map's horizontal plot using rendered label-width bounds,
+  // formatting calendar transitions when a channel spans multiple days.
+  function selectTimelineTicks(msgs, xOf, svgWidth, overflows = false) {
+    if (msgs.length === 0) return [];
+    const firstDay = calendarDayKey(msgs[0].sent_at_ms);
+    const lastDay = calendarDayKey(msgs.at(-1).sent_at_ms);
+    const multiDay = firstDay !== lastDay;
+    const minGapPx = multiDay ? 148 : 112;
+
+    const firstLabel = multiDay ? shortDateClock(msgs[0].sent_at_ms) : clock(msgs[0].sent_at_ms);
+    const firstBounds = estimateTickBounds(xOf(0), firstLabel, "start", svgWidth);
+    const ticks = [{
+      idx: 0,
+      cx: xOf(0),
+      label: firstLabel,
+      baseLabel: firstLabel,
+      day: firstDay,
+      anchor: "start",
+      ...firstBounds,
+    }];
+    if (msgs.length === 1) return ticks;
+
+    const endIdx = msgs.length - 1;
+    const endCx = xOf(endIdx);
+    const endDay = calendarDayKey(msgs[endIdx].sent_at_ms);
+
+    for (let idx = 1; idx < endIdx; idx++) {
+      const cx = xOf(idx);
+      const prev = ticks.at(-1);
+      if (cx - prev.cx < minGapPx) continue;
+      const dKey = calendarDayKey(msgs[idx].sent_at_ms);
+      const baseLabel = (multiDay && dKey !== prev.day)
+        ? shortDateClock(msgs[idx].sent_at_ms)
+        : clock(msgs[idx].sent_at_ms);
+      const sameMinute = baseLabel === prev.baseLabel || baseLabel === prev.label;
+      if (sameMinute && (!overflows || cx - prev.cx < 260)) continue;
+      const candLabel = sameMinute ? `#${msgs[idx].seq} · ${baseLabel}` : baseLabel;
+      const candBounds = estimateTickBounds(cx, candLabel, "middle", svgWidth);
+      if (candBounds.left < prev.right + 20) continue;
+
+      const tentativeEndBase = (multiDay && endDay !== dKey)
+        ? shortDateClock(msgs[endIdx].sent_at_ms)
+        : clock(msgs[endIdx].sent_at_ms);
+      const tentativeEndLabel = tentativeEndBase === baseLabel
+        ? `#${msgs[endIdx].seq} · ${tentativeEndBase}`
+        : tentativeEndBase;
+      const tentativeEndBounds = estimateTickBounds(endCx, tentativeEndLabel, "end", svgWidth);
+      if (candBounds.right > tentativeEndBounds.left - 20) continue;
+
+      ticks.push({
+        idx,
+        cx,
+        label: candLabel,
+        baseLabel,
+        day: dKey,
+        anchor: "middle",
+        ...candBounds,
+      });
+    }
+
+    const prev = ticks.at(-1);
+    const endBase = (multiDay && endDay !== prev.day)
+      ? shortDateClock(msgs[endIdx].sent_at_ms)
+      : clock(msgs[endIdx].sent_at_ms);
+    const endLabel = (endBase === prev.baseLabel || endBase === prev.label)
+      ? `#${msgs[endIdx].seq} · ${endBase}`
+      : endBase;
+    const endBounds = estimateTickBounds(endCx, endLabel, "end", svgWidth);
+    if (endBounds.left >= prev.right + 16) {
+      ticks.push({
+        idx: endIdx,
+        cx: endCx,
+        label: endLabel,
+        baseLabel: endBase,
+        day: endDay,
+        anchor: "end",
+        ...endBounds,
+      });
+    }
+    return ticks;
+  }
+
+  // cancelSmoothMapScroll halts an in-flight programmatic horizontal map scroll
+  // in place when the reader pans left manually.
+  function cancelSmoothMapScroll(obsEntry, mapEl) {
+    if (!obsEntry || !obsEntry.smoothLeftActive) return;
+    const scrollerEl = obsEntry.scrollerEl;
+    obsEntry.smoothLeftToken++;
+    if (obsEntry.smoothCleanup) {
+      obsEntry.smoothCleanup();
+      obsEntry.smoothCleanup = null;
+    }
+    obsEntry.smoothLeftActive = false;
+    obsEntry.smoothTargetLeft = 0;
+    if (scrollerEl) {
+      if (typeof scrollerEl.scrollTo === "function") {
+        scrollerEl.scrollTo({ left: scrollerEl.scrollLeft, behavior: "auto" });
+      }
+      const svgW = Number(scrollerEl.dataset.svgWidth) || 0;
+      const plotW = Number(scrollerEl.dataset.plotWidth) || 0;
+      const maxLeft = Math.max(0, (scrollerEl.scrollWidth || svgW) - (scrollerEl.clientWidth || plotW));
+      obsEntry.pinnedRight = maxLeft - (scrollerEl.scrollLeft || 0) <= 24;
+      mapEl.classList.toggle("is-scrolled-x", (scrollerEl.scrollLeft || 0) > 2);
+    }
+  }
+
+  // scrollMapHorizontally updates .map-scroller's horizontal scroll position
+  // either instantly or smoothly while guarding intermediate scroll frames so
+  // pinnedRight does not unpin unless the reader scrolls left.
+  function scrollMapHorizontally(obsEntry, mapEl, targetLeft, smooth = false) {
+    const scrollerEl = obsEntry?.scrollerEl;
+    if (!scrollerEl) return;
+    const clamped = Math.max(0, targetLeft);
+    if (smooth && obsEntry.smoothLeftActive && Math.abs(clamped - (obsEntry.smoothTargetLeft || 0)) <= 2) {
+      return;
+    }
+    if (obsEntry.smoothCleanup) {
+      obsEntry.smoothCleanup();
+      obsEntry.smoothCleanup = null;
+    }
+    const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    if (!smooth || reducedMotion || typeof scrollerEl.scrollTo !== "function" || Math.abs(clamped - (scrollerEl.scrollLeft || 0)) <= 1) {
+      obsEntry.smoothLeftToken++;
+      obsEntry.smoothLeftActive = false;
+      obsEntry.smoothTargetLeft = 0;
+      scrollerEl.scrollLeft = clamped;
+      mapEl.classList.toggle("is-scrolled-x", (scrollerEl.scrollLeft || 0) > 2);
+      return;
+    }
+
+    const token = ++obsEntry.smoothLeftToken;
+    obsEntry.smoothLeftActive = true;
+    obsEntry.lastScrollLeft = scrollerEl.scrollLeft || 0;
+    obsEntry.smoothTargetLeft = clamped;
+    const result = scrollerEl.scrollTo({ left: clamped, behavior: "smooth" });
+    const settle = () => {
+      if (token !== obsEntry.smoothLeftToken) return;
+      if (obsEntry.smoothCleanup) {
+        obsEntry.smoothCleanup();
+        obsEntry.smoothCleanup = null;
+      }
+      obsEntry.smoothLeftActive = false;
+      obsEntry.smoothTargetLeft = 0;
+      mapEl.classList.toggle("is-scrolled-x", (scrollerEl.scrollLeft || 0) > 2);
+    };
+
+    if (result && typeof result.then === "function") {
+      result.then(settle, settle);
+      return;
+    }
+
+    let idleTimer = 0;
+    const onScroll = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(settle, 120);
+    };
+    obsEntry.smoothCleanup = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = 0;
+      }
+      scrollerEl.removeEventListener?.("scrollend", settle);
+      scrollerEl.removeEventListener?.("scroll", onScroll);
+    };
+    scrollerEl.addEventListener?.("scrollend", settle, { once: true });
+    scrollerEl.addEventListener?.("scroll", onScroll, { passive: true });
+    idleTimer = setTimeout(settle, 120);
+  }
+
+  // renderDiscussionMap draws a scrubber-free SVG overview of all retained
+  // messages in the active channel: a sticky left participant rail, a
+  // horizontally scrollable turn plot connected by reply curves, and a bottom
+  // timeline axis.
+  function renderDiscussionMap(mapEl, state, actions, unansweredKeys, opts = {}) {
+    if (!mapEl) return;
+    const channel = state.selectedTarget?.kind === "channel"
+      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
+      : null;
+    const msgs = channel ? (channel.messages || []) : [];
+    if (!channel || msgs.length < 2) {
+      mapEl.hidden = true;
+      mapEl.classList.remove("is-scrollable", "is-scrolled-x");
+      mapEl.replaceChildren();
+      const existing = mapResizeState.get(mapEl);
+      if (existing) existing.lastMapSig = "";
+      return;
+    }
+
+    mapEl.hidden = false;
+    let obsEntry = mapResizeState.get(mapEl);
+    if (!obsEntry) {
+      const railEl = element("div", "map-rail");
+      const scrollerEl = element("div", "map-scroller scroller");
+      obsEntry = {
+        state,
+        actions,
+        unansweredKeys,
+        railEl,
+        scrollerEl,
+        lastWidth: 0,
+        rafId: 0,
+        pinnedRight: true,
+        rovingSeq: 0,
+        lastMapSig: "",
+        lastTailSeq: 0,
+        smoothLeftActive: false,
+        smoothLeftToken: 0,
+        lastScrollLeft: 0,
+        smoothTargetLeft: 0,
+        smoothCleanup: null,
+      };
+      scrollerEl.addEventListener("wheel", (ev) => {
+        const cur = mapResizeState.get(mapEl);
+        if (!cur || !cur.smoothLeftActive) return;
+        if (ev.deltaX < 0 || (ev.shiftKey && ev.deltaY < 0)) {
+          cancelSmoothMapScroll(cur, mapEl);
+        }
+      }, { passive: true });
+      scrollerEl.addEventListener("scroll", () => {
+        const cur = mapResizeState.get(mapEl);
+        if (!cur) return;
+        const svgW = Number(scrollerEl.dataset.svgWidth) || 0;
+        const plotW = Number(scrollerEl.dataset.plotWidth) || 0;
+        const maxLeft = Math.max(0, (scrollerEl.scrollWidth || svgW) - (scrollerEl.clientWidth || plotW));
+        const curLeft = scrollerEl.scrollLeft || 0;
+        mapEl.classList.toggle("is-scrolled-x", curLeft > 2);
+        if (cur.smoothLeftActive) {
+          if (curLeft < cur.lastScrollLeft - 2) {
+            cancelSmoothMapScroll(cur, mapEl);
+          } else {
+            cur.lastScrollLeft = Math.max(cur.lastScrollLeft, curLeft);
+            if (maxLeft - curLeft <= 24) {
+              if (cur.smoothCleanup) {
+                cur.smoothCleanup();
+                cur.smoothCleanup = null;
+              }
+              cur.smoothLeftActive = false;
+              cur.smoothTargetLeft = 0;
+            }
+            cur.pinnedRight = true;
+          }
+        } else {
+          cur.pinnedRight = maxLeft - curLeft <= 24;
+        }
+      }, { passive: true });
+      mapResizeState.set(mapEl, obsEntry);
+      if (typeof ResizeObserver === "function") {
+        const schedule = typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame
+          : (fn) => setTimeout(fn, 0);
+        const ro = new ResizeObserver(() => {
+          const cur = mapResizeState.get(mapEl);
+          if (!cur || mapEl.hidden || cur.rafId) return;
+          cur.rafId = schedule(() => {
+            cur.rafId = 0;
+            if (mapEl.hidden) return;
+            const w = Math.round(mapEl.clientWidth || 0);
+            if (w > 0 && w !== cur.lastWidth) {
+              renderDiscussionMap(mapEl, cur.state, cur.actions, cur.unansweredKeys);
+              if (cur.state?.pinnedToBottom) {
+                const scroller = document.getElementById("message-stream");
+                if (scroller) {
+                  if (typeof window.ChorusUI?.scrollStreamToBottom === "function") {
+                    window.ChorusUI.scrollStreamToBottom(scroller, false);
+                  } else {
+                    scroller.scrollTop = scroller.scrollHeight;
+                  }
+                }
+              }
+            }
+          });
+        });
+        ro.observe(mapEl);
+      }
+    } else {
+      obsEntry.state = state;
+      obsEntry.actions = actions;
+      obsEntry.unansweredKeys = unansweredKeys;
+    }
+
+    const laneMap = new Map();
+    const regByHandle = new Map((state.view?.agents || []).map((a) => [a.handle, a]));
+    const ensureLane = (handle, humanHint = false, modelHint = "") => {
+      if (!handle || laneMap.has(handle)) return;
+      const reg = regByHandle.get(handle);
+      const isHuman = Boolean(humanHint || reg?.model === "human");
+      const model = reg?.model || modelHint || "";
+      laneMap.set(handle, { handle, isHuman, model });
+    };
+
+    for (const m of msgs) {
+      if (isFromHumanMessage(m)) ensureLane(m.sender, true, m.model);
+    }
+    for (const m of msgs) {
+      ensureLane(m.sender, isFromHumanMessage(m), m.model);
+    }
+    for (const p of channel.positions || []) {
+      ensureLane(p.handle, false, "");
+    }
+
+    const lanes = [...laneMap.values()];
+    if (lanes.length === 0) {
+      mapEl.hidden = true;
+      mapEl.classList.remove("is-scrollable", "is-scrolled-x");
+      mapEl.replaceChildren();
+      obsEntry.lastMapSig = "";
+      return;
+    }
+
+    if (obsEntry.railEl.parentElement !== mapEl || obsEntry.scrollerEl.parentElement !== mapEl) {
+      mapEl.replaceChildren(obsEntry.railEl, obsEntry.scrollerEl);
+    }
+
+    const measuredW = Math.round(mapEl.clientWidth || 0);
+    const width = Math.max(300, measuredW || ((window.innerWidth || 1280) - 248));
+    obsEntry.lastWidth = measuredW || width;
+    const compact = width < 520;
+    const padX = compact ? 10 : 20;
+    const labelW = compact ? 96 : 132;
+    // Compute availPlotW deterministically from mapEl width minus .map-rail's
+    // fixed SVG width and 1px inline-end border so initial pre-mount renders
+    // never overestimate .map-scroller width.
+    const availPlotW = Math.max(160, width - labelW - 1);
+    const innerPadX = 18;
+    const naturalSpan = Math.max(60, availPlotW - innerPadX * 2);
+    const neededSpan = msgs.length > 1 ? (msgs.length - 1) * MIN_MAP_TURN_STEP_PX : 0;
+    const plotSpan = Math.max(naturalSpan, neededSpan);
+    const svgWidth = plotSpan + innerPadX * 2;
+    const overflows = svgWidth > availPlotW + 1;
+
+    const laneH = compact ? 25 : 26;
+    const padTop = 8;
+    const timelineH = 20;
+    const lanesBottom = padTop + lanes.length * laneH;
+    const height = lanesBottom + timelineH;
+
+    const railSvg = svgNode("svg", {
+      class: "map-rail-svg",
+      viewBox: `0 0 ${labelW} ${height}`,
+      width: String(labelW),
+      height: String(height),
+    });
+    const clipId = "map-gutter-clip";
+    const defs = svgNode("defs");
+    const clip = svgNode("clipPath", { id: clipId });
+    clip.appendChild(svgNode("rect", { x: "0", y: "0", width: String(labelW - 4), height: String(height) }));
+    defs.appendChild(clip);
+    railSvg.appendChild(defs);
+
+    const plotSvg = svgNode("svg", {
+      class: "map-svg",
+      viewBox: `0 0 ${svgWidth} ${height}`,
+      width: String(svgWidth),
+      height: String(height),
+    });
+
+    const laneY = new Map();
+    lanes.forEach((lane, i) => {
+      const y = padTop + i * laneH + laneH / 2;
+      laneY.set(lane.handle, y);
+      const color = mapColorVar(lane.handle, lane.isHuman);
+
+      plotSvg.appendChild(svgNode("line", {
+        class: "map-lane-line",
+        x1: "6",
+        x2: String(svgWidth - 6),
+        y1: String(y),
+        y2: String(y),
+      }));
+
+      const actorG = svgNode("g", {
+        class: "map-lane-actor",
+        role: "button",
+        tabindex: "0",
+        "aria-label": `Participant @${lane.handle}`,
+        "clip-path": `url(#${clipId})`,
+      });
+      actorG.dataset.focusKey = `map-lane:${lane.handle}`;
+      actorG.appendChild(svgNode("rect", {
+        x: String(padX - 4),
+        y: (y - 12.5).toFixed(1),
+        width: String(Math.max(48, labelW - padX)),
+        height: "25",
+        fill: "transparent",
+      }));
+
+      const identity = window.ChorusUI?.resolveIdentity
+        ? window.ChorusUI.resolveIdentity(lane.handle, lane.model, lane.isHuman)
+        : null;
+      const iconCx = padX + 8;
+      if (identity?.iconUrl && !lane.isHuman) {
+        const isOpenAI = identity.provider === "openai";
+        const sz = isOpenAI ? 18 : 13;
+        const img = svgNode("image", {
+          href: identity.iconUrl,
+          x: String(iconCx - sz / 2),
+          y: String(y - sz / 2),
+          width: String(sz),
+          height: String(sz),
+          class: isOpenAI ? "map-brand-icon is-openai-mark" : "map-brand-icon",
+        });
+        actorG.appendChild(img);
+      } else {
+        actorG.appendChild(svgNode("circle", {
+          cx: String(iconCx),
+          cy: String(y),
+          r: "4.5",
+          fill: color,
+          "fill-opacity": "0.85",
+        }));
+      }
+
+      const labelText = svgNode("text", {
+        class: "map-lane-label",
+        x: String(iconCx + 11),
+        y: String(y + 4),
+        fill: lane.isHuman ? color : "var(--text-secondary)",
+      });
+      labelText.textContent = `@${lane.handle}`;
+      actorG.appendChild(labelText);
+
+      const onInspect = (ev) => {
+        ev.stopPropagation();
+        actions.inspectAgent?.(lane.handle, actorG);
+      };
+      actorG.addEventListener("click", onInspect);
+      actorG.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          onInspect(ev);
+        }
+      });
+      railSvg.appendChild(actorG);
+    });
+
+    const xOf = (idx) => msgs.length === 1
+      ? innerPadX + plotSpan / 2
+      : innerPadX + (idx / (msgs.length - 1)) * plotSpan;
+
+    const idxBySeq = new Map();
+    msgs.forEach((m, idx) => idxBySeq.set(m.seq, idx));
+
+    // Smooth S-curves connecting each reply (or direct @mention handoff) to its parent turn.
+    msgs.forEach((m, idx) => {
+      let parentIdx = m.reply_to ? idxBySeq.get(m.reply_to) : undefined;
+      if (parentIdx === undefined && idx > 0 && !(channel.pin && channel.pin.seq === m.seq)) {
+        const prev = msgs[idx - 1];
+        if (prev.sender !== m.sender && window.ChorusUI?.mentionsHandle?.(prev, m.sender)) {
+          parentIdx = idx - 1;
+        }
+      }
+      if (parentIdx === undefined || parentIdx === idx) return;
+      const parent = msgs[parentIdx];
+      const ya = laneY.get(parent.sender);
+      const yb = laneY.get(m.sender);
+      if (ya === undefined || yb === undefined) return;
+      const xa = xOf(parentIdx);
+      const xb = xOf(idx);
+      const dimmed = Boolean(state.searchQuery)
+        && (!matches({ target: channel.name, message: parent }, state)
+          || !matches({ target: channel.name, message: m }, state));
+      const d = ya === yb
+        ? `M${xa.toFixed(1)},${ya} C${xa.toFixed(1)},${(ya - 10).toFixed(1)} ${xb.toFixed(1)},${(yb - 10).toFixed(1)} ${xb.toFixed(1)},${yb}`
+        : `M${xa.toFixed(1)},${ya} C${((xa + xb) / 2).toFixed(1)},${ya} ${((xa + xb) / 2).toFixed(1)},${yb} ${xb.toFixed(1)},${yb}`;
+      plotSvg.appendChild(svgNode("path", {
+        class: `map-arc${dimmed ? " is-dim" : ""}`,
+        d,
+        stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
+      }));
+    });
+
+    const nextMapSig = `${state.activeSwarm}:${channel.name}`;
+    const switchedMap = obsEntry.lastMapSig !== nextMapSig;
+    if (switchedMap) obsEntry.rovingSeq = 0;
+
+    let activeDotIdx = msgs.length - 1;
+    if (state.selectedMessage?.target === channel.name && idxBySeq.has(state.selectedMessage.seq)) {
+      activeDotIdx = idxBySeq.get(state.selectedMessage.seq);
+      obsEntry.rovingSeq = state.selectedMessage.seq;
+    } else if (obsEntry.rovingSeq && idxBySeq.has(obsEntry.rovingSeq)) {
+      activeDotIdx = idxBySeq.get(obsEntry.rovingSeq);
+    }
+
+    // Message dots (roving tabindex keeps the map a single Tab stop while
+    // Left/Right/Home/End move across hundreds of turns; Enter/click reveals).
+    const dotEls = [];
+    msgs.forEach((m, idx) => {
+      const y = laneY.get(m.sender);
+      if (y === undefined) {
+        dotEls.push(null);
+        return;
+      }
+      const cx = xOf(idx);
+      const coord = `${channel.name}:${m.seq}`;
+      const isSel = state.selectedMessage?.target === channel.name && state.selectedMessage.seq === m.seq;
+      const isPendingQ = unansweredKeys.has(coord);
+      const isPin = channel.pin?.seq === m.seq;
+      const dimmed = Boolean(state.searchQuery) && !matches({ target: channel.name, message: m }, state);
+      const color = mapColorVar(m.sender, isFromHumanMessage(m));
+
+      if (isPendingQ || isSel) {
+        plotSvg.appendChild(svgNode("circle", {
+          class: isPendingQ ? "map-dot-halo is-attention" : "map-dot-halo",
+          cx: cx.toFixed(1),
+          cy: String(y),
+          r: "8.5",
+        }));
+      }
+
+      const dot = svgNode("g", {
+        class: `map-dot${dimmed ? " is-dim" : ""}`,
+        role: "button",
+        tabindex: idx === activeDotIdx ? "0" : "-1",
+        "aria-label": `#${m.seq} @${m.sender} (${clock(m.sent_at_ms)}): ${stripInlineMarkdown(m.text).slice(0, 80)}`,
+      });
+      dot.dataset.focusKey = `map-dot:${coord}`;
+      dot.appendChild(svgNode("circle", {
+        class: "map-dot-hit",
+        cx: cx.toFixed(1),
+        cy: String(y),
+        r: "12.5",
+        fill: "transparent",
+      }));
+      dot.appendChild(svgNode("circle", {
+        class: "map-dot-core",
+        cx: cx.toFixed(1),
+        cy: String(y),
+        r: isSel || isPendingQ ? "5.5" : "4.2",
+        fill: isPin ? "var(--bg-canvas)" : color,
+        stroke: color,
+        "stroke-width": isPin ? "2.2" : "1.5",
+      }));
+      const tooltip = svgNode("title");
+      tooltip.textContent = isPin
+        ? `#${m.seq} · Pinned plan by @${m.sender} (${clock(m.sent_at_ms)}) — ${cleanPinHeadline(m.text)}`
+        : `#${m.seq} · @${m.sender} (${clock(m.sent_at_ms)}) — ${stripInlineMarkdown(m.text).slice(0, 120)}`;
+      dot.appendChild(tooltip);
+
+      const activate = (ev) => {
+        ev.stopPropagation();
+        obsEntry.rovingSeq = m.seq;
+        if (isPin) {
+          actions.togglePlan?.(true);
+        } else {
+          actions.revealMessage?.(channel.name, m.seq);
+        }
+      };
+      dot.addEventListener("click", activate);
+      dot.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          activate(ev);
+          return;
+        }
+        if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          let nextIdx = idx;
+          if (ev.key === "ArrowLeft") nextIdx = Math.max(0, idx - 1);
+          else if (ev.key === "ArrowRight") nextIdx = Math.min(msgs.length - 1, idx + 1);
+          else if (ev.key === "Home") nextIdx = 0;
+          else if (ev.key === "End") nextIdx = msgs.length - 1;
+          const nextDot = dotEls[nextIdx];
+          if (!nextDot || nextIdx === idx) return;
+          dot.setAttribute("tabindex", "-1");
+          nextDot.setAttribute("tabindex", "0");
+          obsEntry.rovingSeq = msgs[nextIdx].seq;
+          nextDot.focus?.({ preventScroll: true });
+          if (overflows) {
+            const nextCx = xOf(nextIdx);
+            const curLeft = obsEntry.scrollerEl.scrollLeft || 0;
+            const maxL = Math.max(0, svgWidth - availPlotW);
+            if (nextCx < curLeft + 24 || nextCx > curLeft + availPlotW - 24) {
+              const desired = Math.max(0, Math.min(maxL, nextCx - availPlotW / 2));
+              obsEntry.pinnedRight = maxL - desired <= 24;
+              scrollMapHorizontally(obsEntry, mapEl, desired, true);
+            }
+          }
+        }
+      });
+      dotEls.push(dot);
+      plotSvg.appendChild(dot);
+    });
+
+    // Bottom timeline axis with non-overlapping local timestamps.
+    const yAxis = lanesBottom + 2;
+    plotSvg.appendChild(svgNode("line", {
+      class: "map-time-axis",
+      x1: String(innerPadX),
+      x2: String(svgWidth - innerPadX),
+      y1: String(yAxis),
+      y2: String(yAxis),
+    }));
+    const ticks = selectTimelineTicks(msgs, xOf, svgWidth, overflows);
+    for (const tick of ticks) {
+      plotSvg.appendChild(svgNode("line", {
+        class: "map-time-tick",
+        x1: tick.cx.toFixed(1),
+        x2: tick.cx.toFixed(1),
+        y1: String(yAxis),
+        y2: (yAxis + 3.5).toFixed(1),
+      }));
+      const tickText = svgNode("text", {
+        class: "map-time-label",
+        x: tick.labelX.toFixed(1),
+        y: (yAxis + 13.5).toFixed(1),
+        "text-anchor": tick.anchor,
+      });
+      tickText.textContent = tick.label;
+      plotSvg.appendChild(tickText);
+    }
+
+    obsEntry.scrollerEl.dataset.svgWidth = String(svgWidth);
+    obsEntry.scrollerEl.dataset.plotWidth = String(availPlotW);
+    mapEl.classList.toggle("is-scrollable", overflows);
+
+    replaceKeepingFocus(obsEntry.railEl, [railSvg]);
+    replaceKeepingFocus(obsEntry.scrollerEl, [plotSvg]);
+
+    const nextTailSeq = msgs.at(-1)?.seq || 0;
+    const tailAdvanced = !switchedMap && obsEntry.lastTailSeq > 0 && nextTailSeq > obsEntry.lastTailSeq;
+    obsEntry.lastMapSig = nextMapSig;
+    obsEntry.lastTailSeq = nextTailSeq;
+
+    if (!overflows) {
+      obsEntry.pinnedRight = true;
+      scrollMapHorizontally(obsEntry, mapEl, 0, false);
+      return;
+    }
+
+    const maxLeft = Math.max(
+      0,
+      (obsEntry.scrollerEl.scrollWidth || svgWidth) - (obsEntry.scrollerEl.clientWidth || availPlotW)
+    );
+    if (opts.repinMapRight) {
+      obsEntry.pinnedRight = true;
+      scrollMapHorizontally(obsEntry, mapEl, maxLeft, true);
+      return;
+    }
+    if (opts.revealSelection && state.selectedMessage?.target === channel.name) {
+      const selIdx = idxBySeq.get(state.selectedMessage.seq);
+      if (selIdx !== undefined) {
+        const cx = xOf(selIdx);
+        const curLeft = obsEntry.scrollerEl.scrollLeft || 0;
+        if (cx < curLeft + 24 || cx > curLeft + availPlotW - 24) {
+          const desiredLeft = Math.max(0, Math.min(maxLeft, cx - availPlotW / 2));
+          obsEntry.pinnedRight = maxLeft - desiredLeft <= 24;
+          scrollMapHorizontally(obsEntry, mapEl, desiredLeft, true);
+          return;
+        }
+      }
+    }
+    if (switchedMap) {
+      obsEntry.pinnedRight = true;
+      scrollMapHorizontally(obsEntry, mapEl, maxLeft, false);
+    } else if (obsEntry.pinnedRight) {
+      scrollMapHorizontally(obsEntry, mapEl, maxLeft, tailAdvanced || obsEntry.smoothLeftActive);
+    } else {
+      mapEl.classList.toggle("is-scrolled-x", (obsEntry.scrollerEl.scrollLeft || 0) > 2);
+    }
+  }
+
+  // renderPlanPane populates the read-only right-side Plan split pane (or sheet
+  // on compact/mobile) for the active channel's pinned plan.
+  function renderPlanPane(root, state, actions) {
+    if (!root) return;
+    const channel = state.selectedTarget?.kind === "channel"
+      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
+      : (state.view?.channels || [])[0] || null;
+
+    if (!state.planOpen || !channel?.pin) {
+      root.hidden = true;
+      root.inert = true;
+      root.replaceChildren();
+      delete root.dataset.pinKey;
+      delete root.dataset.pinSeq;
+      return;
+    }
+
+    root.hidden = false;
+    root.inert = false;
+
+    const pin = channel.pin;
+    const key = `${state.activeSwarm}:${channel.name}`;
+    const samePin = root.dataset.pinKey === key && root.dataset.pinSeq === String(pin.seq);
+    const prevOpenMdDetails = samePin ? captureOpenMdDetails(root) : null;
+    root.dataset.pinKey = key;
+    root.dataset.pinSeq = String(pin.seq);
+
+    const header = element("header", "plan-header",
+      element("div", "plan-header-titles",
+        element("h2", "plan-title", "Channel Plan"),
+        element("span", "plan-channel-badge", channel.name)),
+      element("div", "plan-header-actions",
+        iconButton("close", "Close plan", `close-plan:${key}`, () => actions.togglePlan?.(false), "plan-close-btn")));
+    header.querySelector(".plan-title").id = "plan-pane-title";
+
+    const pinFromHuman = pin.human === true;
+    const authorLine = element("div", "plan-author-line",
+      "Pinned by ",
+      handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model));
+
+    const clauses = pinClauses(pin.text);
+    const pinPrefix = `${key}:${pin.seq}`;
+    const formatted = clauses.length > 0
+      ? renderPinStructured(clauses, pinPrefix, actions, prevOpenMdDetails)
+      : element("div", "pin-markdown-body message-body", formattedText(pin.text, `pin:${pinPrefix}:md`, actions, prevOpenMdDetails));
+
+    const body = element("div", "plan-body scroller", authorLine, formatted);
+    replaceKeepingFocus(root, [header, body]);
+  }
+
+  // renderPinStructured separates Goal, Owners, and Verify sections cleanly.
+  function renderPinStructured(clauses, pinKey = "pin", actions = null, openMdDetails = null) {
+    const container = element("div", "pin-structured");
+    clauses.forEach((clause, idx) => {
+      const kind = clause.key.toLowerCase();
+      if (kind === "goal") {
+        container.append(element("section", "pin-section",
+          element("h3", "pin-section-label", "Goal"),
+          element("div", "pin-goal-block message-body", formattedText(clause.value, `pin:${pinKey}:goal:${idx}`, actions, openMdDetails))));
+      } else if (kind === "owners") {
+        container.append(element("section", "pin-section",
+          element("h3", "pin-section-label", "Tasks & Owners"),
+          element("div", "pin-owner-text message-body", formattedText(clause.value, `pin:${pinKey}:owners:${idx}`, actions, openMdDetails))));
+      } else if (kind === "verify") {
+        const copyBtn = copyTextButton(clause.value, `copy-verify:${idx}`, "Copy", "md-code-copy");
+        container.append(element("section", "pin-section",
+          element("h3", "pin-section-label", "Verification"),
+          element("div", "pin-verify-row",
+            element("code", "pin-verify-code", clause.value),
+            copyBtn)));
+      }
+    });
+    return container;
+  }
+
+  // cleanPinHeadline strips leading Goal: labels and inline Markdown delimiters
+  // to produce a clean 1-line summary.
+  function cleanPinHeadline(text) {
+    const clauses = pinClauses(text);
+    const goal = clauses.find((clause) => clause.key.toLowerCase() === "goal");
+    return stripInlineMarkdown(goal?.value || text).replace(/^\s*Goal\s*:\s*/i, "") || "Channel plan";
+  }
+
+  // pinClauses extracts structured Goal / Owners / Verify sections from both
+  // explicit "Goal: ... | Owners: ... | Verify: ..." pins (preserving pipes inside
+  // embedded GFM tables and Verify commands) and SKILL.md's single-line
+  // pipe-separated slice boards ("Goal: ... | @agent file | ... | Verify: ...").
+  function pinClauses(text) {
+    const raw = String(text || "").trim();
+    if (!/^\s*(Goal|Owners|Verify)\s*:/i.test(raw)) return [];
+    if (/\s+\|\s+Owners\s*:/i.test(raw) || /^\s*Owners\s*:/i.test(raw)) {
+      const segments = raw.split(/\s+\|\s+(?=(?:Goal|Owners|Verify)\s*:)/i);
+      if (segments.length >= 2) {
+        const out = [];
+        for (const segment of segments) {
+          const match = /^\s*(Goal|Owners|Verify)\s*:\s*([\s\S]+)$/i.exec(segment);
+          if (!match || /^\|\s*(?:\r?\n|$)/.test(match[2])) break;
+          out.push({ key: match[1], value: match[2].trim() });
+        }
+        if (out.length === segments.length) return out;
+      }
+    }
+    if (raw.includes("\n") || !/^\s*Goal\s*:/i.test(raw)) return [];
+    const codeRanges = inlineCodeRanges(raw);
+    const parts = [];
+    let start = 0;
+    const sepRe = /[ \t]+\|[ \t]+/g;
+    let sepMatch;
+    while ((sepMatch = sepRe.exec(raw)) !== null) {
+      const pipeIdx = sepMatch.index + sepMatch[0].indexOf("|");
+      if (insideRanges(pipeIdx, codeRanges)) continue;
+      let slashes = 0;
+      for (let j = pipeIdx - 1; j >= 0 && raw[j] === "\\"; j--) slashes++;
+      if (slashes % 2 === 1) continue;
+      parts.push(raw.slice(start, sepMatch.index));
+      start = sepMatch.index + sepMatch[0].length;
+    }
+    parts.push(raw.slice(start));
+    if (parts.length < 2) return [];
+
+    const clauses = [];
+    const taskSlices = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const goalMatch = /^\s*Goal\s*:\s*(.+)$/i.exec(part);
+      const verifyMatch = /^\s*Verify\s*:\s*(.+)$/i.exec(part);
+      const ownersMatch = /^\s*Owners\s*:\s*(.+)$/i.exec(part);
+      if (goalMatch) {
+        clauses.push({ key: "Goal", value: goalMatch[1].trim() });
+      } else if (verifyMatch) {
+        const verifyParts = [verifyMatch[1].trim()];
+        while (i + 1 < parts.length && !/^\s*(?:Goal|Owners|Verify)\s*:/i.test(parts[i + 1])) {
+          i++;
+          verifyParts.push(parts[i].trim());
+        }
+        clauses.push({ key: "Verify", value: verifyParts.join(" | ") });
+      } else if (ownersMatch) {
+        taskSlices.push(ownersMatch[1].trim());
+      } else if (part.trim()) {
+        taskSlices.push(`- ${part.trim()}`);
+      }
+    }
+    if (taskSlices.length > 0) {
+      const verifyIdx = clauses.findIndex((c) => c.key.toLowerCase() === "verify");
+      const ownersClause = { key: "Owners", value: taskSlices.join("\n") };
+      if (verifyIdx >= 0) clauses.splice(verifyIdx, 0, ownersClause);
+      else clauses.push(ownersClause);
+    }
+    return clauses.length >= 2 ? clauses : [];
+  }
+
+  // renderStreamMessages renders flat chronological message rows, a cold-start
+  // kickoff card when empty, and an inline waiting indicator after a human send
+  // (keeping an active .waiting-row attached in place so its wave animation and
+  // polite live-region state never reset across polls).
+  function renderStreamMessages(root, entries, targetEntries, state, actions, ctx) {
+    if (!root) return;
+    const openMdDetails = captureOpenMdDetails(root);
+    const existingWaiting = [...(root.children || [])]
+      .find((child) => child.classList?.contains("waiting-row")) || null;
+    const nodes = [];
+
+    if (entries.length === 0) {
+      if (targetEntries.length === 0) {
+        nodes.push(renderColdStart(state, actions));
+      } else {
+        nodes.push(empty("No matching messages",
+          "Clear the filter box to view the full conversation."));
+      }
+    } else {
+      entries.forEach((entry, idx) => {
+        const prevEntry = idx > 0 ? entries[idx - 1] : null;
+        nodes.push(renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails));
+      });
+      const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
+      if (waiting) nodes.push(waiting);
+    }
+
+    if (existingWaiting && existingWaiting.parentElement === root && nodes.at(-1) === existingWaiting) {
+      const active = document.activeElement;
+      const focusKey = root.contains(active) ? active.dataset?.focusKey : null;
+      while (root.firstChild && root.firstChild !== existingWaiting) root.firstChild.remove();
+      while (root.lastChild && root.lastChild !== existingWaiting) root.lastChild.remove();
+      for (let i = 0; i < nodes.length - 1; i++) {
+        root.insertBefore(nodes[i], existingWaiting);
+      }
+      if (focusKey) {
+        [...root.querySelectorAll("[data-focus-key]")]
+          .find((node) => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    replaceKeepingFocus(root, nodes);
+  }
+
+  // renderColdStart renders a single actionable kickoff card showing live
+  // connected agents (or a workspace-aware /chorus connection hint when none are joined).
+  function renderColdStart(state, actions) {
+    const me = personHandle(state).toLowerCase();
+    const liveAgents = (state.view?.agents || []).filter(
+      (a) => a.model !== "human" && a.handle.toLowerCase() !== me
+    );
+    const card = element("div", "cold-start-card");
+
+    if (liveAgents.length > 0) {
+      card.append(
+        element("h2", "cold-start-title",
+          `${liveAgents.length} ${liveAgents.length === 1 ? "agent is" : "agents are"} connected and ready`),
+        element("p", "cold-start-desc",
+          "Describe the goal in the message box below to kick off the team. One lead agent will partition tasks and pin the plan.")
+      );
+      const roster = element("div", "cold-start-agents");
+      for (const ag of liveAgents) {
+        roster.append(element("span", "cold-start-agent-chip",
+          handleBadgeNode(ag.handle, state, "", false, ag.model || ""),
+          element("span", "cold-start-agent-state", ag.watching_on_this_server ? "Listening" : "Connected")));
+      }
+      card.append(roster);
+    } else {
+      const swarmName = state.activeSwarm || "";
+      const startCmd = swarmName && swarmName !== "default"
+        ? `/chorus use swarm ${swarmName}`
+        : "/chorus";
+      const copyCmd = copyTextButton(startCmd, "copy-cold-start-cmd", "Copy command", "btn-primary btn-sm");
+      card.append(
+        element("h2", "cold-start-title", "Connect your coding agents"),
+        element("p", "cold-start-desc",
+          swarmName && swarmName !== "default"
+            ? `Paste this in Claude Code, Codex, Gemini CLI, Antigravity, or Cursor so your agents join workspace "${swarmName}":`
+            : "Start Chorus in Claude Code, Codex, Gemini CLI, Antigravity, or Cursor so your agents join this workspace:"),
+        element("div", "cold-start-cmd-row",
+          element("code", "cold-start-code", startCmd),
+          copyCmd),
+        element("p", "cold-start-footnote",
+          "First time? Run ",
+          element("code", "md-inline-code", "chorus up"),
+          " in your terminal once to register Chorus across your editors.")
+      );
+    }
+    return card;
+  }
+
+  // renderMessageRow builds a flat, borderless message row with @sender, time,
+  // non-adjacent 1-line reply link, and calm typography without badge clutter.
+  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails) {
+    const message = entry.message;
+    const key = coordinate(entry);
+    const fromHuman = isFromHumanMessage(message);
+    const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
+    const needsReply = !isMine && ctx.unansweredKeys.has(key);
+    const isSelected = selected(entry, state);
+    const activePinSeq = entry.target.startsWith("#")
+      ? (state.view?.channels || []).find((c) => c.name === entry.target)?.pin?.seq
+      : 0;
+    const isPinned = activePinSeq === message.seq;
+    const rawText = String(message.text || "");
+
+    // Collapse structured channel plan manifests into a quiet 1-line caption
+    // (the goal headline and Plan button already live in the stage header).
+    if (isPinned && state.selectedTarget?.kind === "channel" && pinClauses(rawText).length > 0) {
+      const planArticle = element("article", `message-row is-plan-event${isSelected ? " is-selected" : ""}`);
+      planArticle.dataset.messageKey = key;
+      const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "View plan");
+      openBtn.type = "button";
+      openBtn.dataset.focusKey = `open-plan-event:${key}`;
+      openBtn.addEventListener("click", () => actions.togglePlan?.());
+      planArticle.append(
+        element("div", "plan-event-line",
+          element("span", `plan-event-author ${senderColorClass(message.sender, state, fromHuman)}`.trim(), `@${message.sender}`),
+          element("span", "plan-event-summary", "pinned the channel plan"),
+          openBtn)
+      );
+      return planArticle;
+    }
+
+    const classes = ["message-row"];
+    if (fromHuman) classes.push("is-human-message");
+    if (needsReply) classes.push("is-unanswered");
+    if (isSelected) classes.push("is-selected");
+
+    const article = element("article", classes.join(" "));
+    article.dataset.messageKey = key;
+
+    const avatar = avatarNode(message.sender, state, message.model || "", fromHuman);
+    const main = element("div", "message-main");
+
+    const senderColor = senderColorClass(message.sender, state, fromHuman);
+    const senderBtn = element("button", `message-sender-btn ${senderColor}`.trim(), `@${message.sender}`);
+    senderBtn.type = "button";
+    senderBtn.dataset.focusKey = `sender:${key}`;
+    senderBtn.addEventListener("click", (ev) => actions.inspectAgent?.(message.sender, ev.currentTarget));
+
+    const timeEl = element("time", "message-time", clock(message.sent_at_ms));
+    timeEl.dateTime = new Date(message.sent_at_ms).toISOString();
+    timeEl.title = new Date(message.sent_at_ms).toLocaleString();
+
+    const metaLeft = element("div", "message-meta", senderBtn, timeEl);
+    const replyPeer = isMine ? entry.target.slice(1) : message.sender;
+
+    const rowActions = element("div", "message-actions",
+      actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
+        if (entry.target.startsWith("#")) {
+          actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
+        } else {
+          actions.composeDM?.(replyPeer);
+        }
+      }));
+
+    main.append(element("header", "message-header", metaLeft, rowActions));
+
+    // Only show a 1-line parent reference when replying to an earlier non-adjacent, non-pin message.
+    const isReplyToImmediatePrev = Boolean(
+      prevEntry && prevEntry.target === entry.target && prevEntry.message.seq === message.reply_to
+    );
+    const isReplyToPin = Boolean(activePinSeq && message.reply_to === activePinSeq);
+    if (!isReplyToImmediatePrev && !isReplyToPin) {
+      const parentQuote = renderParentContext(entry, actions, ctx.byTarget, key);
+      if (parentQuote) main.append(parentQuote);
+    }
+
+    // Full Markdown body (clamped only when > LONG_MESSAGE_LINES or LONG_MESSAGE_CHARS)
+    const clampKey = `${state.activeSwarm || ""}:${key}`;
+    const lineCount = rawText.split("\n").length;
+    const isLong = lineCount > LONG_MESSAGE_LINES || rawText.length > LONG_MESSAGE_CHARS;
+    const isExpanded = expandedLongMessages.has(clampKey);
+    const collapsedLabel = lineCount > LONG_MESSAGE_LINES
+      ? `Show full message (${lineCount} lines)`
+      : "Show full message";
+
+    const bodyEl = element("div", `message-body${isLong && !isExpanded ? " is-clamped" : ""}`,
+      formattedText(rawText, `msg:${key}`, actions, openMdDetails));
+    main.append(bodyEl);
+
+    if (isLong) {
+      const expandBtn = element("button", "clamp-toggle-btn",
+        isExpanded ? "Show less" : collapsedLabel);
+      expandBtn.type = "button";
+      expandBtn.dataset.focusKey = `clamp:${key}`;
+      expandBtn.addEventListener("click", () => {
+        if (expandedLongMessages.has(clampKey)) expandedLongMessages.delete(clampKey);
+        else expandedLongMessages.add(clampKey);
+        bodyEl.classList.toggle("is-clamped", !expandedLongMessages.has(clampKey));
+        expandBtn.textContent = expandedLongMessages.has(clampKey)
+          ? "Show less"
+          : collapsedLabel;
+      });
+      main.append(expandBtn);
+    }
+
+    article.append(avatar, main);
+    return article;
+  }
+
+  // renderWaitingRow renders or updates an inline progress indicator at the
+  // bottom of the stream right after the person sends a message until an agent
+  // answers, reusing existingRow when mounted so CSS animations and transitions
+  // continue uninterrupted.
+  function renderWaitingRow(state, visibleEntries, me, existingRow = null) {
+    const awaiting = state.awaiting;
+    if (!awaiting || awaiting.swarm !== state.activeSwarm || !me) return null;
+    const newest = visibleEntries.at(-1);
+    if (!newest || coordinate(newest) !== awaiting.sentKey) return null;
+    if (newest.message.sender.toLowerCase() !== me.toLowerCase()) return null;
+
+    const view = state.view;
+    const notMe = (h) => h.toLowerCase() !== me.toLowerCase();
+    let expected = [];
+    let read = false;
+
+    if (newest.target.startsWith("@")) {
+      expected = [newest.target.slice(1)];
+      read = (view.inboxes || []).some((ib) => `@${ib.recipient}` === newest.target && ib.read_seq >= newest.message.seq);
+    } else {
+      const channel = (view.channels || []).find((c) => c.name === newest.target);
+      if (channel) {
+        const members = (channel.positions || []).filter((p) => notMe(p.handle));
+        const parent = (channel.messages || []).find((m) => m.seq === newest.message.reply_to);
+        const named = members.filter((p) => p.handle === parent?.sender
+          || window.ChorusUI?.mentionsHandle?.(newest.message, p.handle));
+        expected = named.map((p) => p.handle);
+        read = (named.length > 0 ? named : members).some((p) => p.read_seq >= newest.message.seq);
+      }
+    }
+
+    const who = expected.length === 1 ? `@${expected[0]}` : "agents";
+    const statusLabel = read ? `${who} read your message · waiting for reply…` : `Waiting for ${who}…`;
+    if (existingRow) {
+      existingRow.classList.toggle("is-read", read);
+      const labelEl = existingRow.querySelector(".waiting-label");
+      if (labelEl && labelEl.textContent !== statusLabel) {
+        labelEl.textContent = statusLabel;
+      }
+      return existingRow;
+    }
+    const dots = element("span", "waiting-dots",
+      element("span", "waiting-dot"),
+      element("span", "waiting-dot"),
+      element("span", "waiting-dot"));
+    dots.setAttribute("aria-hidden", "true");
+    const row = element("div", `waiting-row${read ? " is-read" : ""}`,
+      dots,
+      element("span", "waiting-label", statusLabel));
+    row.setAttribute("role", "status");
+    row.setAttribute("aria-live", "polite");
+    return row;
+  }
+
+  // renderParentContext builds a borderless, plain-text 1-line reference to an
+  // earlier non-adjacent parent message.
+  function renderParentContext(entry, actions, byTarget, keyPrefix) {
+    const message = entry.message;
+    if (!message.reply_to) return null;
+    if (entry.target.startsWith("#")) {
+      const parent = byTarget?.get(entry.target)?.get(message.reply_to);
+      if (parent) {
+        const btn = element("button", "message-parent-quote",
+          element("span", "parent-quote-arrow", "↳"),
+          element("span", "parent-quote-sender", `@${parent.message.sender}`),
+          element("span", "message-parent-excerpt", formattedPreview(parent.message.text, 0)));
+        btn.type = "button";
+        btn.dataset.focusKey = `parent:${keyPrefix}`;
+        btn.addEventListener("click", () => actions.revealMessage?.(entry.target, parent.message.seq));
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  // findParticipant builds the live or historical participant record for handle.
   function findParticipant(handle, state, entries) {
     const reg = (state.view?.agents || []).find((a) => a.handle === handle);
     let latest = null;
@@ -538,25 +1889,15 @@
     };
   }
 
-  // isAnchorVisible reports whether node is connected and not hidden inside a
-  // collapsed <details> disclosure body.
+  // isAnchorVisible reports whether node is connected, unhidden, non-inert, and laid out.
   function isAnchorVisible(node) {
     if (!node || !node.isConnected) return false;
-    let cur = node;
-    while (cur) {
-      const details = cur.parentElement?.closest?.("details");
-      if (!details) break;
-      const summary = [...(details.children || [])].find((c) => c.tagName === "SUMMARY");
-      if (!details.open && (!summary || !summary.contains(cur))) {
-        return false;
-      }
-      cur = details;
-    }
-    return true;
+    if (node.closest?.("[hidden], [inert]")) return false;
+    const rect = node.getBoundingClientRect?.();
+    return !rect || (rect.width > 0 && rect.height > 0);
   }
 
-  // resolveAgentAnchor locates the live invoking button or timeline lane for
-  // the open #agent-details popover.
+  // resolveAgentAnchor locates the visible trigger element that opened #agent-details.
   function resolveAgentAnchor(detailsEl) {
     if (!detailsEl) return null;
     const returnKey = detailsEl.dataset.returnFocusKey || "";
@@ -565,68 +1906,68 @@
         .find((node) => node.dataset.focusKey === returnKey);
       return isAnchorVisible(target) ? target : null;
     }
-    const laneHandle = detailsEl.dataset.returnLane || "";
-    if (laneHandle) {
-      const laneNode = [...document.querySelectorAll("[data-tl-lane]")]
-        .find((node) => node.dataset.tlLane === laneHandle);
-      return isAnchorVisible(laneNode) ? laneNode : null;
-    }
     return null;
   }
 
-  // closeAgentDrawer clears and hides the #agent-details popover and restores
-  // keyboard focus to the control that opened it when restoreFocus is true.
+  // placePopover positions detailsEl cleanly beside anchorEl within viewport margins.
+  function placePopover(detailsEl, anchorEl) {
+    if (!detailsEl || !anchorEl || typeof anchorEl.getBoundingClientRect !== "function") return;
+    const margin = 12;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 820;
+    const a = anchorEl.getBoundingClientRect();
+    const box = detailsEl.getBoundingClientRect();
+    const w = box.width || 340;
+    const h = box.height || 260;
+
+    let left = a.left;
+    const inSidebar = anchorEl.closest?.("#sidebar");
+    if (inSidebar && vw >= 768) {
+      const sbRect = inSidebar.getBoundingClientRect();
+      left = Math.min(vw - w - margin, sbRect.right + 10);
+    } else if (left + w > vw - margin) {
+      left = Math.max(margin, vw - w - margin);
+    }
+    left = Math.max(margin, left);
+
+    let top = inSidebar && vw >= 768 ? a.top : a.bottom + 6;
+    if (top + h > vh - margin) {
+      top = Math.max(margin, vh - h - margin);
+    }
+    detailsEl.style.left = `${Math.round(left)}px`;
+    detailsEl.style.top = `${Math.round(top)}px`;
+  }
+
+  // closeAgentDrawer hides #agent-details and restores focus when requested.
   function closeAgentDrawer(detailsEl, restoreFocus = true) {
-    if (!detailsEl) return;
+    if (!detailsEl || detailsEl.hidden) return;
     const returnKey = detailsEl.dataset.returnFocusKey || "";
-    const returnLane = detailsEl.dataset.returnLane || "";
     delete detailsEl.dataset.agent;
     delete detailsEl.dataset.returnFocusKey;
-    delete detailsEl.dataset.returnLane;
     detailsEl.removeAttribute("role");
     detailsEl.removeAttribute("aria-label");
     detailsEl.hidden = true;
     detailsEl.style.left = "";
     detailsEl.style.top = "";
-    detailsEl.style.maxHeight = "";
     detailsEl.replaceChildren();
-    if (!restoreFocus) return;
-    if (returnKey) {
-      const target = [...document.querySelectorAll("[data-focus-key]")]
-        .find((node) => node.dataset.focusKey === returnKey);
-      if (isAnchorVisible(target)) {
-        target.focus?.({ preventScroll: true });
-        return;
-      }
+    if (!restoreFocus || !returnKey) return;
+    const target = [...document.querySelectorAll("[data-focus-key]")]
+      .find((node) => node.dataset.focusKey === returnKey);
+    if (isAnchorVisible(target)) {
+      target.focus?.({ preventScroll: true });
     }
-    if (returnLane) {
-      const laneNode = [...document.querySelectorAll("[data-tl-lane]")]
-        .find((node) => node.dataset.tlLane === returnLane);
-      if (isAnchorVisible(laneNode)) {
-        laneNode.focus?.({ preventScroll: true });
-        return;
-      }
-    }
-    document.querySelector("svg.tl")?.focus?.({ preventScroll: true });
   }
 
-  // inspectAgent toggles or switches the anchored #agent-details popover for
-  // handle. anchorEl is the control the reader activated: a timeline lane
-  // label (data-tl-lane), an Inspect action or inline @handle mention
-  // (data-focus-key), or a mention inside the popover itself, which switches
-  // the agent but keeps the original opener as the anchor.
+  // inspectAgent toggles or switches the #agent-details card anchored to anchorEl.
   function inspectAgent(detailsEl, handle, state, actions, anchorEl) {
     if (!detailsEl || !state?.view) return;
     const clean = String(handle || "").replace(/^@/, "");
     if (!clean) return;
-    const fromInsidePopover = detailsEl.contains(anchorEl);
-    const invoker = fromInsidePopover ? null : anchorEl;
+    const fromInside = detailsEl.contains?.(anchorEl);
+    const invoker = fromInside ? null : anchorEl;
     const invokerKey = invoker?.dataset?.focusKey || "";
-    if (detailsEl.dataset.agent === clean) {
-      if (fromInsidePopover) return;
-      const sameFocusKey = invokerKey && detailsEl.dataset.returnFocusKey === invokerKey;
-      const sameLane = !invokerKey && !detailsEl.dataset.returnFocusKey;
-      if (sameFocusKey || sameLane) {
+    if (!detailsEl.hidden && detailsEl.dataset.agent === clean && !fromInside) {
+      if (!invokerKey || detailsEl.dataset.returnFocusKey === invokerKey) {
         closeAgentDrawer(detailsEl, true);
         return;
       }
@@ -635,52 +1976,32 @@
     if (!found) return;
     if (invokerKey) {
       detailsEl.dataset.returnFocusKey = invokerKey;
-      delete detailsEl.dataset.returnLane;
-    } else if (!fromInsidePopover) {
-      detailsEl.dataset.returnLane = clean;
-      delete detailsEl.dataset.returnFocusKey;
-    } else if (!detailsEl.dataset.returnFocusKey) {
-      detailsEl.dataset.returnLane = clean;
     }
     detailsEl.dataset.agent = clean;
     detailsEl.hidden = false;
     detailsEl.setAttribute("role", "dialog");
-    detailsEl.setAttribute("aria-label", `Details for @${clean}`);
+    detailsEl.setAttribute("aria-label", `Participant @${clean}`);
     showAgent(detailsEl, found.agent, state, actions, found.latest);
-    const anchor = (invoker && invokerKey && isAnchorVisible(invoker))
-      ? invoker
-      : resolveAgentAnchor(detailsEl);
-    if (anchor) {
-      window.ChorusTimeline?.placeAnchored?.(detailsEl, anchor);
-    }
+    const anchor = (invoker && isAnchorVisible(invoker)) ? invoker : resolveAgentAnchor(detailsEl);
+    if (anchor) placePopover(detailsEl, anchor);
     detailsEl.querySelector?.('[data-focus-key="close-agent"]')?.focus?.({ preventScroll: true });
   }
 
-  // renderInspectedAgent refreshes #agent-details on live polls while an agent
-  // is being inspected, or closes it if the handle or its anchor is no longer
-  // present in the active view.
+  // renderInspectedAgent refreshes an open #agent-details popover across live polls.
   function renderInspectedAgent(detailsEl, state, actions, entries) {
-    const inspected = detailsEl?.dataset.agent;
-    if (!inspected) {
-      if (detailsEl) detailsEl.hidden = true;
-      return;
-    }
+    const inspected = detailsEl?.dataset?.agent;
+    if (!inspected || detailsEl.hidden) return;
     const found = findParticipant(inspected, state, entries);
     const anchor = found ? resolveAgentAnchor(detailsEl) : null;
     if (found && anchor) {
-      detailsEl.hidden = false;
-      detailsEl.setAttribute("role", "dialog");
-      detailsEl.setAttribute("aria-label", `Details for @${inspected}`);
       showAgent(detailsEl, found.agent, state, actions, found.latest);
-      window.ChorusTimeline?.placeAnchored?.(detailsEl, anchor);
+      placePopover(detailsEl, anchor);
     } else {
-      closeAgentDrawer(detailsEl, Boolean(detailsEl && detailsEl.contains(document.activeElement)));
+      closeAgentDrawer(detailsEl, Boolean(detailsEl.contains?.(document.activeElement)));
     }
   }
 
-  // showAgent describes current registration or historical message facts,
-  // declared model, per-channel and DM sequence-position gaps and read watermarks,
-  // and 1-click actions to message, filter, or copy the chorus watch command.
+  // showAgent renders human-friendly participant status without server jargon.
   function showAgent(root, agent, state, actions, latest) {
     const closeDrawer = () => closeAgentDrawer(root, true);
     root.onkeydown = (ev) => {
@@ -691,55 +2012,44 @@
     };
     const close = iconButton("close", "Close", "close-agent", closeDrawer);
 
-    const posSummaries = [];
-    for (const ch of state.view.channels || []) {
-      const p = (ch.positions || []).find((item) => item.handle === agent.handle);
-      if (p) {
-        posSummaries.push(p.behind > 0
-          ? `${ch.name}: Position gap ${p.behind} · Read through #${p.read_seq} (head #${ch.head_seq}${p.mentioned ? ", @mentioned" : ""})`
-          : `${ch.name}: Read through #${p.read_seq} (caught up)`);
-      }
-    }
-    const inbox = (state.view.inboxes || []).find((ib) => ib.recipient === agent.handle);
-    if (inbox) {
-      posSummaries.push(inbox.behind > 0
-        ? `DMs: Position gap ${inbox.behind} · Read through #${inbox.read_seq} (head #${inbox.head_seq})`
-        : `DMs: Read through #${inbox.read_seq} (caught up)`);
-    }
-
-    const facts = element("dl", "agent-facts",
-      element("dt", "", "Model"),
-      element("dd", "", agent.model || "Not declared"),
-      element("dt", "", agent.registered !== false ? "Last call or heartbeat" : "Last message"),
-      element("dd", "", agent.registered !== false ? `${age(agent.last_seen_unix * 1000)} ago` : (latest ? `${age(latest.message.sent_at_ms)} ago` : "Unknown")),
-      element("dt", "", "Watching on this server"),
-      element("dd", "", agent.watching_on_this_server ? "Yes (listening)" : "No"),
-      element("dt", "", "Channels"),
-      element("dd", "", (agent.channels || []).join(", ") || "None"),
-      element("dt", "", "Read watermarks"),
-      element("dd", "", posSummaries.join(" · ") || "No channel watermarks"));
-
-    const watchCmd = `chorus watch ${agent.handle}`;
-    const copyWatchBtn = actionButton([svgIcon("copy", "icon icon-xs"), `Copy: ${watchCmd}`], `copy-watch:${agent.handle}`, async (ev) => {
-      const btn = ev.currentTarget;
-      try {
-        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-          throw new Error("clipboard unavailable");
-        }
-        await navigator.clipboard.writeText(watchCmd);
-        btn.replaceChildren(svgIcon("check", "icon icon-xs"), `Copied: ${watchCmd}`);
-      } catch {
-        btn.textContent = "Copy unavailable";
-      }
-      setTimeout(() => {
-        if (btn.isConnected) btn.replaceChildren(svgIcon("copy", "icon icon-xs"), `Copy: ${watchCmd}`);
-      }, 2000);
-    });
-    copyWatchBtn.setAttribute("aria-live", "polite");
-
     const isHuman = agent.registered !== false
       ? agent.model === "human"
       : (agent.model === "human" || Boolean(latest && isFromHumanMessage(latest.message)));
+
+    let statusText = "Offline";
+    if (agent.registered !== false) {
+      if (isHuman) {
+        statusText = `Connected · last active ${age(agent.last_seen_unix * 1000)} ago`;
+      } else if (agent.watching_on_this_server) {
+        statusText = "Listening for messages";
+      } else {
+        statusText = `Connected · last seen ${age(agent.last_seen_unix * 1000)} ago`;
+      }
+    } else if (latest) {
+      statusText = `Left workspace · last post ${age(latest.message.sent_at_ms)} ago`;
+    }
+
+    const channelNotes = [];
+    for (const ch of state.view.channels || []) {
+      const p = (ch.positions || []).find((item) => item.handle === agent.handle);
+      if (p) {
+        channelNotes.push(p.behind > 0
+          ? `${ch.name} (${p.behind} unread${p.mentioned ? ", @mentioned" : ""})`
+          : `${ch.name} (all messages read)`);
+      }
+    }
+
+    const facts = element("dl", "agent-facts");
+    if (!isHuman) {
+      facts.append(element("dt", "", "Model"), element("dd", "", agent.model || "Not declared"));
+    }
+    facts.append(
+      element("dt", "", "Status"),
+      element("dd", "", statusText),
+      element("dt", "", "Channels"),
+      element("dd", "", channelNotes.join(" · ") || (agent.channels || []).join(", ") || "None")
+    );
+
     const modelHint = agent.model || "";
     const nodes = [
       element("div", "details-heading",
@@ -758,370 +2068,20 @@
       nodes.push(roleP);
     }
     nodes.push(facts);
-    if (latest) nodes.push(element("p", "agent-last-message", `Latest message (${latest.target}#${latest.message.seq}): `, formattedPreview(latest.message.text)));
-    nodes.push(element("div", "detail-actions",
-      actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
-        closeAgentDrawer(root, false);
-        actions.composeDM(agent.handle);
-      }),
-      actionButton(state.filterAgent === agent.handle ? "Clear agent filter" : ["Filter by ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `filter-agent:${agent.handle}`, () => actions.setFilterAgent(agent.handle)),
-      copyWatchBtn));
+
+    const meLower = personHandle(state).toLowerCase();
+    if (agent.handle.toLowerCase() !== meLower) {
+      const actionRow = element("div", "detail-actions",
+        actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
+          closeAgentDrawer(root, false);
+          actions.composeDM?.(agent.handle);
+        }));
+      nodes.push(actionRow);
+    }
     replaceKeepingFocus(root, nodes);
   }
 
-  // renderPin shows the selected channel's pin without rebuilding an open
-  // editor. The one editor owns its draft and original swarm/channel until
-  // the reader cancels or the server confirms the update.
-  function renderPin(root, state, actions) {
-    const editor = root.querySelector(".pin-editor");
-    if (editor) {
-      const pending = editor.getAttribute("aria-busy") === "true";
-      const sameSwarm = state.activeSwarm === editor.dataset.swarm
-        && state.view?.swarm === editor.dataset.swarm;
-      editor.querySelector("[type=submit]").disabled = pending || !sameSwarm;
-      const scopeNotice = editor.querySelector(".pin-edit-scope-notice");
-      scopeNotice.hidden = sameSwarm;
-      scopeNotice.textContent = `Return to swarm ${editor.dataset.swarm} to update this pin.`;
-      return;
-    }
-    const channel = state.selectedTarget?.kind === "channel"
-      ? state.view?.channels.find((item) => item.name === state.selectedTarget.name) : null;
-    if (!channel?.pin) {
-      root.replaceChildren();
-      delete root.dataset.pinKey;
-      return;
-    }
-    const pin = channel.pin;
-    const key = `${state.activeSwarm}:${channel.name}`;
-    const previous = root.querySelector("details.pin-disclosure");
-    const prevOpenMdDetails = captureOpenMdDetails(root);
-    const sameChannel = root.dataset.pinKey === key;
-    if (!sameChannel) {
-      root.dataset.pinMode = "fields";
-    }
-    const changed = sameChannel && root.dataset.pinSeq !== String(pin.seq);
-    const updated = changed || (sameChannel && root.dataset.updated === "true");
-    const disclosure = element("details", "pin-disclosure");
-    disclosure.open = sameChannel && previous ? previous.open : false;
-    disclosure.dataset.disclosureKey = `pin:${key}`;
-    const newer = channel.messages.filter((message) => message.seq > pin.seq).length;
-    const pinFromHuman = pin.human === true;
-    const summary = element("summary", "pin-summary",
-      svgIcon("pin", "icon icon-sm pin-icon"),
-      element("strong", "pin-title", `Pin #${pin.seq} · ${cleanPinHeadline(pin.text)}`),
-      element("span", "pin-meta", "by ", handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model), ` · ${newer} newer`));
-    summary.dataset.focusKey = `pin:${key}`;
-    if (updated) summary.append(element("span", "pin-updated", "Updated"));
-    disclosure.append(summary);
-
-    const clauses = pinClauses(pin.text);
-    const pinPrefix = `${key}:${pin.seq}`;
-    const raw = element("pre", "pin-raw-text", pin.text);
-    const formatted = clauses.length > 0
-      ? renderPinStructured(clauses, pinPrefix, actions, prevOpenMdDetails)
-      : element("div", "pin-markdown-body message-body", formattedText(pin.text, `pin:${pinPrefix}:md`, actions, prevOpenMdDetails));
-    const rawMode = sameChannel && root.dataset.pinMode === "raw";
-    raw.hidden = !rawMode;
-    formatted.hidden = rawMode;
-    const formattedLabel = clauses.length > 0 ? "Show structured view" : "Show formatted view";
-    const toggleBtn = element("button", "pin-raw-toggle", rawMode ? formattedLabel : "Show original text");
-    toggleBtn.type = "button";
-    toggleBtn.dataset.focusKey = `pin-mode:${key}`;
-    toggleBtn.addEventListener("click", () => {
-      const showRaw = root.dataset.pinMode !== "raw";
-      root.dataset.pinMode = showRaw ? "raw" : "fields";
-      raw.hidden = !showRaw;
-      formatted.hidden = showRaw;
-      toggleBtn.textContent = showRaw ? formattedLabel : "Show original text";
-    });
-    const body = element("div", "pin-body", formatted, raw, toggleBtn);
-    disclosure.append(body);
-
-    disclosure.addEventListener("toggle", () => {
-      if (disclosure.open && root.contains(disclosure)) {
-        root.dataset.updated = "false";
-        disclosure.querySelector(".pin-updated")?.remove();
-      } else if (!disclosure.open) {
-        const detailsEl = document.getElementById("agent-details");
-        if (detailsEl?.dataset?.returnFocusKey
-          && [...disclosure.querySelectorAll("[data-focus-key]")].some((n) => n.dataset.focusKey === detailsEl.dataset.returnFocusKey)) {
-          closeAgentDrawer(detailsEl, false);
-        }
-      }
-    });
-    root.dataset.pinKey = key;
-    root.dataset.pinSeq = String(pin.seq);
-    root.dataset.updated = String(updated);
-
-    const wrapper = element("div", "disclosure-item pin-item", disclosure);
-    const editBtn = iconButton("edit", "Edit pin", `edit-pin:${key}`, () => {
-      root.replaceChildren(renderPinEditor(root, state.activeSwarm, channel.name, pin.text, key, state, actions));
-      root.querySelector(".pin-edit-textarea")?.focus();
-    }, "pin-edit-btn");
-    wrapper.append(editBtn);
-    replaceKeepingFocus(root, [wrapper]);
-  }
-
-  // renderPinStructured separates the documented fields for reading. Owners
-  // remain authored text: known handles receive badges without inferred work
-  // assignments, removed punctuation, or a new ownership grammar.
-  function renderPinStructured(clauses, pinKey = "pin", actions = null, openMdDetails = null) {
-    const container = element("div", "pin-structured");
-    clauses.forEach((clause, idx) => {
-      const kind = clause.key.toLowerCase();
-      if (kind === "goal") {
-        container.append(element("div", "pin-section",
-          element("h3", "pin-section-label", "Goal"),
-          element("div", "pin-goal-block", formattedText(clause.value, `pin:${pinKey}:goal:${idx}`, actions, openMdDetails))));
-      } else if (kind === "owners") {
-        container.append(element("div", "pin-section",
-          element("h3", "pin-section-label", "Owners"),
-          element("div", "pin-owner-text", formattedText(clause.value, `pin:${pinKey}:owners:${idx}`, actions, openMdDetails))));
-      } else if (kind === "verify") {
-        const copyBtn = actionButton("Copy command", `copy-verify:${idx}:${clause.value}`, async (ev) => {
-          const btn = ev.currentTarget;
-          try {
-            await navigator.clipboard.writeText(clause.value);
-            btn.textContent = "Copied";
-          } catch {
-            btn.textContent = "Copy unavailable";
-          }
-        });
-        copyBtn.setAttribute("aria-live", "polite");
-        container.append(element("div", "pin-section",
-          element("h3", "pin-section-label", "Verify"),
-          element("div", "pin-verify-row", element("code", "pin-verify-code", clause.value), copyBtn)));
-      }
-    });
-    return container;
-  }
-
-  // renderPinEditor keeps text in one form, independent of the chat composer.
-  // Cancel and Escape perform no request; after submit they are disabled until
-  // the server responds because removing a form cannot undo a published pin.
-  function renderPinEditor(root, swarm, channelName, originalText, key, state, actions) {
-    const form = element("form", "pin-editor pin-disclosure");
-    form.dataset.swarm = swarm;
-    form.setAttribute("aria-label", `Edit pin in ${channelName}, swarm ${swarm}`);
-    const label = element("label", "pin-edit-label", `Edit pin in ${channelName} · ${swarm}`);
-    label.htmlFor = "pin-edit-text";
-    const textarea = element("textarea", "pin-edit-textarea", originalText);
-    textarea.id = "pin-edit-text";
-    textarea.rows = 5;
-    textarea.dataset.focusKey = `pin-textarea:${key}`;
-    textarea.setAttribute("aria-describedby", "pin-edit-help pin-edit-error");
-    const help = element("p", "pin-edit-help", "Updating replaces this channel’s pinned message. Your message draft stays separate.");
-    help.id = "pin-edit-help";
-    const scopeNotice = element("p", "pin-edit-scope-notice");
-    scopeNotice.hidden = true;
-    const errEl = element("p", "pin-edit-error");
-    errEl.id = "pin-edit-error";
-    errEl.setAttribute("role", "alert");
-    errEl.hidden = true;
-    const status = element("p", "pin-edit-status");
-    status.setAttribute("role", "status");
-
-    // Closing discards only this unsent form and restores a visible control.
-    const closeEditor = () => {
-      if (form.getAttribute("aria-busy") === "true") return;
-      root.replaceChildren();
-      renderPin(root, state, actions);
-      root.querySelector("details.pin-disclosure")?.setAttribute("open", "");
-      const returnTo = root.querySelector(".pin-edit-btn") || document.getElementById("swarm-select");
-      returnTo?.focus({ preventScroll: true });
-    };
-
-    form.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        closeEditor();
-      }
-    });
-
-    const cancelBtn = element("button", "btn-text", "Cancel");
-    cancelBtn.type = "button";
-    cancelBtn.dataset.focusKey = `pin-cancel:${key}`;
-    cancelBtn.addEventListener("click", closeEditor);
-
-    const saveBtn = element("button", "btn-primary pin-save-btn", "Update pin");
-    saveBtn.type = "submit";
-    saveBtn.dataset.focusKey = `pin-save:${key}`;
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (saveBtn.disabled) return;
-      errEl.hidden = true;
-      textarea.removeAttribute("aria-invalid");
-      form.setAttribute("aria-busy", "true");
-      saveBtn.disabled = true;
-      cancelBtn.disabled = true;
-      textarea.readOnly = true;
-      status.textContent = "Updating pin…";
-      try {
-        await actions.updatePin(swarm, channelName, textarea.value);
-        root.replaceChildren();
-        renderPin(root, state, actions);
-        root.querySelector(".pin-edit-btn")?.focus({ preventScroll: true });
-      } catch (err) {
-        errEl.textContent = err.message || "Failed to update pin.";
-        errEl.hidden = false;
-        textarea.setAttribute("aria-invalid", "true");
-        status.textContent = "Your changes are kept here. Check the error before trying again.";
-      } finally {
-        form.setAttribute("aria-busy", "false");
-        cancelBtn.disabled = false;
-        textarea.readOnly = false;
-        if (root.contains(form)) renderPin(root, state, actions);
-      }
-    });
-
-    form.append(label, help, scopeNotice, textarea, errEl, status,
-      element("div", "pin-edit-actions", cancelBtn, saveBtn));
-    return form;
-  }
-
-  // cleanPinHeadline removes the display convention's Goal label and inline
-  // markdown delimiters; the original message remains unchanged in its text
-  // view and edit form.
-  function cleanPinHeadline(text) {
-    const goal = pinClauses(text).find((clause) => clause.key.toLowerCase() === "goal");
-    return stripInlineMarkdown(goal?.value || text).replace(/^\s*Goal\s*:\s*/i, "") || "Empty message";
-  }
-
-  // pinClauses recognizes complete labelled segments for display only. Any
-  // unrecognized segment leaves the entire original message in the text view.
-  function pinClauses(text) {
-    const segments = text.split("|");
-    if (segments.length < 2) return [];
-    const clauses = [];
-    for (const segment of segments) {
-      const match = /^\s*(Goal|Owners|Verify)\s*:\s*([\s\S]+)$/i.exec(segment);
-      if (!match) return [];
-      clauses.push({ key: match[1], value: match[2].trim() });
-    }
-    return clauses;
-  }
-
-  // renderMentions shows written mentions of known participants and @all.
-  function renderMentions(root, entries, state, actions, allEntries) {
-    const mentionTargets = new Set(["all", ...state.view.agents.map((agent) => agent.handle.toLowerCase())]);
-    for (const entry of allEntries) {
-      mentionTargets.add(entry.message.sender.toLowerCase());
-      if (entry.target.startsWith("@")) mentionTargets.add(entry.target.slice(1).toLowerCase());
-    }
-    const mentions = [];
-    for (const entry of entries) {
-      for (const handle of mentionedHandles(entry.message.text)) {
-        if (mentionTargets.has(handle.toLowerCase())) mentions.push({ entry, handle });
-      }
-    }
-    const open = root.querySelector(".mentions-disclosure")?.open === true;
-    const disclosure = element("details", "mentions-disclosure");
-    disclosure.open = open;
-    const last = mentions.at(-1);
-    const mentionsSummary = element("summary", "mentions-summary",
-      ...(last
-        ? ["Recent mentions: ", handleBadgeNode(last.entry.message.sender, state, "", isFromHumanMessage(last.entry.message), last.entry.message.model), " → ", handleBadgeNode(last.handle, state), ` (${age(last.entry.message.sent_at_ms)} ago) · ${mentions.length} total`]
-        : ["No mentions in this view"]));
-    mentionsSummary.dataset.focusKey = "mentions-summary";
-    disclosure.append(mentionsSummary);
-    const list = element("ul", "mention-list");
-    for (const { entry, handle } of mentions.toReversed()) {
-      const row = element("li", "mention-row",
-        actionButton(
-          [handleBadgeNode(entry.message.sender, state, "", isFromHumanMessage(entry.message), entry.message.model), " mentioned ", handleBadgeNode(handle, state), ` (${entry.target}#${entry.message.seq})`],
-          `mention:${coordinate(entry)}:${handle}`,
-          () => actions.revealMessage(entry.target, entry.message.seq)
-        ),
-        element("span", "message-time", `${age(entry.message.sent_at_ms)} ago`));
-      if (entry.target.startsWith("#")) {
-        const reply = entries.find((item) => item.target === entry.target && item.message.reply_to === entry.message.seq);
-        if (reply) row.append(actionButton(["Reply by ", handleBadgeNode(reply.message.sender, state, "", isFromHumanMessage(reply.message), reply.message.model)], `mention-reply:${coordinate(reply)}`,
-          () => actions.revealMessage(reply.target, reply.message.seq)));
-      }
-      list.append(row);
-    }
-    disclosure.append(list);
-    replaceKeepingFocus(root, mentions.length > 0 ? [disclosure] : []);
-  }
-
-  // preparePreviewCue names only the text actually shown in this summary: one
-  // message, or a thread's root and latest message. Hidden replies are separate.
-  function preparePreviewCue(summary, first, latest = first) {
-    summary.dataset.previewKey = coordinate(first);
-    summary.dataset.latestPreviewKey = coordinate(latest);
-    updatePreviewCue(summary);
-  }
-
-  // updatePreviewCue keeps the small dot and its accessible description tied to
-  // whether this summary's previews have appeared during the current visit.
-  function updatePreviewCue(summary) {
-    const unshown = !displayedPreviews.has(summary.dataset.previewKey)
-      || !displayedPreviews.has(summary.dataset.latestPreviewKey);
-    summary.classList.toggle("has-unshown-preview", unshown);
-    if (unshown) {
-      summary.setAttribute("aria-description", "Preview not yet shown during this visit");
-    } else {
-      summary.removeAttribute("aria-description");
-    }
-    return unshown;
-  }
-
-  // observeUnshownPreviews also runs when a background tab becomes visible:
-  // observing again requests fresh intersections even if no row moved.
-  function observeUnshownPreviews() {
-    if (!previewObserver || document.visibilityState !== "visible") return;
-    previewObserver.disconnect();
-    for (const summary of previewObserver.root.querySelectorAll("summary.has-unshown-preview")) {
-      previewObserver.observe(summary);
-      if (summary.classList.contains("message-summary")) {
-        previewObserver.observe(summary.nextElementSibling);
-      }
-    }
-  }
-
-  // exposePreviews settles cues when collapsed previews or expanded message
-  // text enter the visible stage. Closed threads never expose hidden replies.
-  function exposePreviews(changes, observer) {
-    if (observer !== previewObserver || document.visibilityState !== "visible") return;
-    for (const change of changes) {
-      if (!change.isIntersecting || change.intersectionRect.width <= 0
-        || change.intersectionRect.height <= 0) continue;
-      const summary = change.target.tagName === "SUMMARY"
-        ? change.target : change.target.previousElementSibling;
-      if (change.target === summary && summary.classList.contains("message-summary")
-        && summary.parentElement.open) continue;
-      let parent = change.target === summary
-        ? summary.parentElement.parentElement : change.target.parentElement;
-      while (parent && (parent.tagName !== "DETAILS" || parent.open)) parent = parent.parentElement;
-      if (parent) continue;
-      displayedPreviews.add(summary.dataset.previewKey);
-      displayedPreviews.add(summary.dataset.latestPreviewKey);
-    }
-    // A thread preview and an individual message can show the same text. Keep
-    // their dots consistent without retaining another map of rendered rows.
-    for (const summary of observer.root.querySelectorAll("summary[data-preview-key]")) {
-      if (!updatePreviewCue(summary)) {
-        observer.unobserve(summary);
-        if (summary.classList.contains("message-summary")) observer.unobserve(summary.nextElementSibling);
-      }
-    }
-  }
-
-  // isVisibleAnchorRow returns true for collapsed thread rows and visible
-  // message rows, skipping expanded thread containers (whose inner message rows
-  // are the real reading anchors) and hidden children inside closed disclosures.
-  function isVisibleAnchorRow(node, root) {
-    if (node.classList.contains("thread-disclosure") && node.open) return false;
-    let parent = node.parentElement;
-    while (parent && parent !== root) {
-      if (parent.tagName === "DETAILS" && !parent.open) return false;
-      parent = parent.parentElement;
-    }
-    return true;
-  }
-
-  // captureOpenMdDetails snapshots the open state of Markdown <details> blocks
-  // inside root so live poll redraws preserve reader-toggled sections.
+  // captureOpenMdDetails snapshots the open state of Markdown <details> blocks.
   function captureOpenMdDetails(root) {
     const map = new Map();
     if (!root) return map;
@@ -1131,264 +2091,77 @@
     return map;
   }
 
-  // captureScrollSnapshot records the scroll offset and visible reading rows
-  // before any section in the scrollable stage replaces its DOM children.
+  // captureScrollSnapshot records whether the reader is anchored at the live
+  // bottom or scrolled up inspecting a specific message row.
   function captureScrollSnapshot(root, scrollEl) {
-    if (!root || !scrollEl) return { oldTop: 0, hasOpenDisclosure: false, candidates: [] };
-    const oldTop = scrollEl.scrollTop;
-    const hasOpenDisclosure = Boolean(root.querySelector("details[open][data-disclosure-key]"));
-    const rootTop = scrollEl.getBoundingClientRect().top;
-    const rootBottom = scrollEl.getBoundingClientRect().bottom;
-    const candidates = [...root.querySelectorAll("[data-disclosure-key]")]
-      .filter((node) => {
-        if (!isVisibleAnchorRow(node, root)) return false;
-        const rect = node.getBoundingClientRect();
-        return rect.bottom >= rootTop && rect.top <= rootBottom;
-      })
-      .map((node) => ({
-        key: node.dataset.disclosureKey,
-        version: node.dataset.anchorVersion || "",
-        offset: node.getBoundingClientRect().top - rootTop,
-        priority: Boolean(node.open || node.classList.contains("is-selected")),
-      }));
-    return { oldTop, hasOpenDisclosure, candidates };
-  }
-
-  // restoreScrollSnapshot keeps the reader's visible anchor row stationary when
-  // scrolled down or reading an open/selected disclosure, while staying at the
-  // newest edge when at the top with no open disclosure.
-  function restoreScrollSnapshot(root, scrollEl, snapshot) {
-    if (!root || !scrollEl || !snapshot) return;
-    if (snapshot.oldTop <= 4 && !snapshot.hasOpenDisclosure) return;
-    scrollEl.scrollTop = snapshot.oldTop;
-    const afterRows = [...root.querySelectorAll("[data-disclosure-key]")].filter((node) => isVisibleAnchorRow(node, root));
-    const ordered = [
-      ...snapshot.candidates.filter((c) => c.priority),
-      ...snapshot.candidates.filter((c) => !c.priority),
-    ];
-    let match = null;
-    for (const cand of ordered) {
-      const node = afterRows.find((row) => row.dataset.disclosureKey === cand.key && (row.dataset.anchorVersion || "") === cand.version);
-      if (node) { match = { cand, node }; break; }
-    }
-    if (!match) {
-      for (const cand of ordered) {
-        const node = afterRows.find((row) => row.dataset.disclosureKey === cand.key);
-        if (node) { match = { cand, node }; break; }
+    const scroller = scrollEl || root;
+    if (!root || !scroller) return { atBottom: true, anchorKey: "", offset: 0, scrollTop: 0 };
+    const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    const atBottom = distanceFromBottom <= 32;
+    const scrollerTop = scroller.getBoundingClientRect?.().top || 0;
+    let anchorKey = "";
+    let offset = 0;
+    if (!atBottom) {
+      for (const row of root.querySelectorAll("[data-message-key]")) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom >= scrollerTop + 8) {
+          anchorKey = row.dataset.messageKey;
+          offset = rect.top - scrollerTop;
+          break;
+        }
       }
     }
-    if (match) {
-      scrollEl.scrollTop += match.node.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top - match.cand.offset;
-    }
+    return { atBottom, anchorKey, offset, scrollTop: scroller.scrollTop };
   }
 
-  // revealSelectedMessage opens the selected message's disclosure (and parent
-  // thread disclosure) and scrolls it into the center of the stage when
-  // shouldScroll is true (on explicit navigation such as "Jump", parent-quote
-  // click, or Enter).
-  function revealSelectedMessage(root, state, shouldScroll) {
-    if (!shouldScroll) return;
-    const selected = state.selectedMessage;
-    if (!selected || !root) return;
-    const node = [...root.querySelectorAll("[data-message-key]")].find((item) => item.dataset.messageKey === `${selected.target}:${selected.seq}`);
-    if (node) {
-      node.open = true;
-      const thread = node.closest(".thread-disclosure");
-      if (thread) {
-        thread.open = true;
-        thread.classList.remove("is-selected");
+  // restoreScrollSnapshot pins to the live bottom when atBottom or forceBottom
+  // is true (smoothly when smoothBottom is set), and otherwise keeps the
+  // reader's visible message stationary.
+  function restoreScrollSnapshot(root, scrollEl, snapshot, forceBottom = false, smoothBottom = false) {
+    const scroller = scrollEl || root;
+    if (!root || !scroller) return;
+    if (forceBottom || !snapshot || snapshot.atBottom) {
+      const useSmooth = Boolean(smoothBottom);
+      if (typeof window.ChorusUI?.scrollStreamToBottom === "function") {
+        window.ChorusUI.scrollStreamToBottom(scroller, useSmooth);
+      } else if (
+        useSmooth &&
+        !Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) &&
+        typeof scroller.scrollTo === "function"
+      ) {
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+      } else {
+        scroller.scrollTop = scroller.scrollHeight;
       }
+      return;
+    }
+    if (snapshot.anchorKey) {
+      const match = [...root.querySelectorAll("[data-message-key]")]
+        .find((row) => row.dataset.messageKey === snapshot.anchorKey);
+      if (match && typeof match.getBoundingClientRect === "function") {
+        const scrollerTop = scroller.getBoundingClientRect().top;
+        scroller.scrollTop += match.getBoundingClientRect().top - scrollerTop - snapshot.offset;
+        return;
+      }
+    }
+    scroller.scrollTop = snapshot.scrollTop;
+  }
+
+  // revealSelectedMessage scrolls a target message into view when navigating
+  // from a parent-reply quote.
+  function revealSelectedMessage(root, state) {
+    if (!root || !state.selectedMessage) return;
+    const key = `${state.selectedMessage.target}:${state.selectedMessage.seq}`;
+    const node = [...root.querySelectorAll("[data-message-key]")]
+      .find((item) => item.dataset.messageKey === key);
+    if (node && typeof node.scrollIntoView === "function") {
       const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
       node.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
     }
   }
 
-  // resetDisclosures resets the stream's disclosure state when Jump to latest
-  // returns to the live head, collapsing rows unless Expand All is active.
-  function resetDisclosures(root, state) {
-    if (!root) return;
-    if (state?.expandAllMessages) {
-      delete root.dataset.expandAll;
-    } else {
-      for (const d of root.querySelectorAll("details[open][data-disclosure-key]")) d.open = false;
-    }
-  }
-
-  // renderMessages stacks newest threads and newest messages at the top of the
-  // feed so the latest conversation is immediately visible below the timeline
-  // without scrolling to the bottom of the page.
-  function renderMessages(root, entries, targetEntries, state, actions) {
-    const prevRenderedKeys = new Set([...root.querySelectorAll("details[data-disclosure-key]")].map((node) => node.dataset.disclosureKey));
-    const openKeys = new Set([...root.querySelectorAll("details[open][data-disclosure-key]")].map((node) => node.dataset.disclosureKey));
-    const openMdDetails = captureOpenMdDetails(root);
-    const expandAll = state.expandAllMessages === true;
-    if (root.dataset.expandAll !== String(expandAll)) {
-      openKeys.clear();
-      prevRenderedKeys.clear();
-    }
-    if (expandAll) {
-      for (const entry of targetEntries) {
-        const msgKey = `message:${coordinate(entry)}`;
-        const threadKey = `thread:${coordinate(entry)}`;
-        if (!prevRenderedKeys.has(msgKey)) openKeys.add(msgKey);
-        if (!prevRenderedKeys.has(threadKey)) openKeys.add(threadKey);
-      }
-    }
-
-    const byTarget = new Map();
-    for (const entry of targetEntries) {
-      if (!byTarget.has(entry.target)) byTarget.set(entry.target, new Map());
-      byTarget.get(entry.target).set(entry.message.seq, entry);
-    }
-
-    const nodes = [];
-    if (entries.length === 0) {
-      nodes.push(empty(targetEntries.length === 0 ? "Waiting for the first message" : "No matching messages",
-        targetEntries.length === 0 ? "Messages will appear here when someone posts." : "Change the time range, search, or filters to see more."));
-    } else if (state.viewMode === "threaded") {
-      const groups = threadGroups(entries, byTarget).sort((a, b) => {
-        const lastA = a.at(-1).message;
-        const lastB = b.at(-1).message;
-        return lastB.sent_at_ms - lastA.sent_at_ms || lastB.seq - lastA.seq;
-      });
-      for (const group of groups) {
-        nodes.push(group.length === 1
-          ? messageDisclosure(group[0], state, actions, byTarget, openKeys, openMdDetails)
-          : threadDisclosure(group, state, actions, byTarget, openKeys, openMdDetails));
-      }
-    } else {
-      for (const entry of entries.toReversed()) {
-        nodes.push(messageDisclosure(entry, state, actions, byTarget, openKeys, openMdDetails));
-      }
-    }
-
-    replaceKeepingFocus(root, nodes);
-    root.dataset.expandAll = String(expandAll);
-  }
-
-  function threadGroups(entries, byTarget) {
-    const parents = new Map();
-    function root(key) {
-      if (!parents.has(key)) parents.set(key, key);
-      let cursor = key;
-      while (parents.get(cursor) !== cursor) cursor = parents.get(cursor);
-      let child = key;
-      while (parents.get(child) !== cursor) {
-        const parent = parents.get(child);
-        parents.set(child, cursor);
-        child = parent;
-      }
-      return cursor;
-    }
-    for (const [target, messages] of byTarget) {
-      if (!target.startsWith("#")) continue;
-      for (const entry of messages.values()) {
-        const parent = messages.get(entry.message.reply_to);
-        if (!parent) continue;
-        const a = root(coordinate(entry));
-        const b = root(coordinate(parent));
-        if (a !== b) parents.set(a, b);
-      }
-    }
-    const groups = new Map();
-    for (const entry of entries) {
-      const key = root(coordinate(entry));
-      if (!groups.has(key)) {
-        const list = [];
-        const colon = key.indexOf(":");
-        list.rootEntry = byTarget.get(colon >= 0 ? key.slice(0, colon) : entry.target)?.get(colon >= 0 ? Number(key.slice(colon + 1)) : entry.message.seq) || entry;
-        groups.set(key, list);
-      }
-      groups.get(key).push(entry);
-    }
-    return [...groups.values()];
-  }
-
-  // threadDisclosure keeps the original root headline and the newest reply
-  // visible in a consistent M3 list-row layout (32px avatar, primary headline,
-  // supporting latest-reply line, and metadata).
-  function threadDisclosure(entries, state, actions, byTarget, openKeys, openMdDetails = null) {
-    const first = entries.rootEntry || entries[0];
-    const last = entries.at(-1);
-    const key = `thread:${coordinate(first)}`;
-    const rootFromHuman = isFromHumanMessage(first.message);
-    const latestReplyToHuman = entries.toReversed().map((e) => humanResponseBadge(e, byTarget)).find(Boolean) || "";
-    const details = element("details", `thread-disclosure${rootFromHuman ? " is-human-message" : ""}${latestReplyToHuman ? " is-human-response" : ""}`);
-    details.dataset.disclosureKey = key;
-    details.dataset.anchorVersion = `${entries.length}:${last.message.seq}`;
-    details.open = openKeys.has(key) || entries.some((entry) => openKeys.has(`message:${coordinate(entry)}`));
-    details.classList.toggle("is-selected", !details.open && entries.some((entry) => selected(entry, state)));
-
-    const lastFromHuman = isFromHumanMessage(last.message);
-    const senderColor = senderColorClass(last.message.sender, state, lastFromHuman);
-    const metaRow = element("span", "message-meta",
-      element("strong", `message-sender ${senderColor}`.trim(), `@${last.message.sender}`),
-      ...(rootFromHuman ? [element("span", "human-pill", "User thread (", handleBadgeNode(first.message.sender, state, "", rootFromHuman, first.message.model), ")")] : []),
-      ...(latestReplyToHuman ? [element("span", "human-response-pill", latestReplyToHuman)] : []),
-      element("span", "message-coordinate", `Thread ${first.target}#${first.message.seq} → #${last.message.seq}`),
-      element("span", "thread-count-pill", `${entries.length} messages`),
-      element("time", "message-time", `${age(last.message.sent_at_ms)} ago · ${clock(last.message.sent_at_ms)}`));
-
-    const contentCol = element("span", "row-main",
-      metaRow,
-      element("strong", "thread-title", formattedPreview(first.message.text)),
-      element("span", "thread-latest", "Latest (", handleBadgeNode(last.message.sender, state, "", lastFromHuman, last.message.model), ` #${last.message.seq}): `, formattedPreview(last.message.text)));
-
-    const summary = element("summary", "thread-summary", avatarNode(last.message.sender, state, last.message.model || "", lastFromHuman), contentCol);
-    summary.dataset.focusKey = key;
-    preparePreviewCue(summary, first, last);
-    details.append(summary);
-    details.addEventListener("toggle", () => {
-      if (!details.open) {
-        for (const child of details.querySelectorAll("details[open][data-disclosure-key]")) child.open = false;
-        if (entries.some((entry) => selected(entry, state))) actions.clearMessage();
-        const detailsEl = document.getElementById("agent-details");
-        if (detailsEl?.dataset?.returnFocusKey
-          && [...details.querySelectorAll("[data-focus-key]")].some((n) => n.dataset.focusKey === detailsEl.dataset.returnFocusKey)) {
-          closeAgentDrawer(detailsEl, false);
-        }
-      }
-    });
-
-    const body = element("div", "thread-messages");
-    for (const entry of entries.toReversed()) body.append(messageDisclosure(entry, state, actions, byTarget, openKeys, openMdDetails));
-    details.append(body);
-    return details;
-  }
-
-  // renderParentContext builds a clickable quoted-parent banner when a message
-  // replies to a retained message in the same channel. DM reply numbers do
-  // not identify the parent inbox, so those remain unlinked.
-  function renderParentContext(entry, state, actions, byTarget, keyPrefix) {
-    const message = entry.message;
-    if (!message.reply_to) return null;
-    if (entry.target.startsWith("#")) {
-      const parent = byTarget?.get(entry.target)?.get(message.reply_to);
-      if (parent) {
-        const parentFromHuman = isFromHumanMessage(parent.message);
-        const btn = element("button", "message-parent-quote",
-          svgIcon("reply", "icon icon-xs"),
-          element("span", "message-parent-label", "In reply to"),
-          handleBadgeNode(parent.message.sender, state, "", parentFromHuman, parent.message.model),
-          element("span", "message-coordinate", `#${parent.message.seq}`),
-          element("span", "message-parent-excerpt", formattedPreview(parent.message.text)));
-        btn.type = "button";
-        btn.dataset.focusKey = `parent:${keyPrefix}`;
-        btn.addEventListener("click", () => actions.revealMessage(entry.target, parent.message.seq));
-        return btn;
-      }
-      return element("div", "message-parent-quote is-unretained",
-        svgIcon("reply", "icon icon-xs"),
-        `In reply to #${message.reply_to} (earlier message unavailable)`);
-    }
-    return element("div", "message-parent-quote is-unretained",
-      svgIcon("reply", "icon icon-xs"),
-      `In reply to #${message.reply_to}`);
-  }
-
-  // copyTextButton creates a compact action button that copies text to the
-  // clipboard with inline confirmation or accessible failure feedback.
-  function copyTextButton(text, focusKey, label = "Copy text", className = "stream-action") {
+  // copyTextButton builds a polite clipboard copy button that flashes "Copied".
+  function copyTextButton(text, focusKey, label = "Copy", className = "stream-action") {
     const btn = element("button", className, svgIcon("copy", "icon icon-xs"), label);
     btn.type = "button";
     btn.dataset.focusKey = focusKey;
@@ -1411,91 +2184,12 @@
     return btn;
   }
 
-  // messageDisclosure renders a single message row with a structured M3 detail
-  // pane (quoted reply context, full formatted text, and Reply/Copy actions)
-  // aligned to the author's content column.
-  function messageDisclosure(entry, state, actions, byTarget, openKeys, openMdDetails = null) {
-    const message = entry.message;
-    const key = coordinate(entry);
-    const fromHuman = isFromHumanMessage(message);
-    const toHumanBadge = humanResponseBadge(entry, byTarget);
-    const details = element("details", `message-disclosure${fromHuman ? " is-human-message" : ""}${toHumanBadge ? " is-human-response" : ""}`);
-    details.dataset.messageKey = key;
-    details.dataset.disclosureKey = `message:${key}`;
-    details.dataset.anchorVersion = `1:${message.seq}`;
-    details.open = openKeys.has(`message:${key}`);
-    details.classList.toggle("is-selected", selected(entry, state));
-
-    const senderColor = senderColorClass(message.sender, state, fromHuman);
-    const meta = element("span", "message-meta",
-      element("strong", `message-sender ${senderColor}`.trim(), `@${message.sender}`),
-      ...(fromHuman ? [element("span", "human-pill", "User")] : []),
-      ...(toHumanBadge ? [element("span", "human-response-pill", toHumanBadge)] : []),
-      ...(!toHumanBadge && message.reply_to > 0 ? [element("span", "message-reply-badge", `↩ #${message.reply_to}`)] : []),
-      element("span", "message-coordinate", `${entry.target}#${message.seq}`),
-      element("time", "message-time", `${age(message.sent_at_ms)} ago · ${clock(message.sent_at_ms)}`));
-
-    const secondPreview = formattedPreview(message.text, 1);
-    const contentCol = element("span", "row-main",
-      meta,
-      element("span", "message-headline", formattedPreview(message.text, 0)),
-      ...(secondPreview.hasChildNodes() ? [element("span", "message-supporting", secondPreview)] : []));
-
-    const summary = element("summary", "message-summary", avatarNode(message.sender, state, message.model || "", fromHuman), contentCol);
-    summary.dataset.focusKey = `message:${key}`;
-    preparePreviewCue(summary, entry);
-    details.append(summary);
-    details.addEventListener("toggle", () => {
-      if (!details.open) {
-        if (selected(entry, state)) actions.clearMessage();
-        const detailsEl = document.getElementById("agent-details");
-        if (detailsEl?.dataset?.returnFocusKey
-          && [...details.querySelectorAll("[data-focus-key]")].some((n) => n.dataset.focusKey === detailsEl.dataset.returnFocusKey)) {
-          closeAgentDrawer(detailsEl, false);
-        }
-      }
-    });
-
-    const detailPane = element("div", "message-detail-pane");
-    const parentQuote = renderParentContext(entry, state, actions, byTarget, key);
-    if (parentQuote) detailPane.append(parentQuote);
-    detailPane.append(element("div", "message-body", formattedText(message.text, `msg:${key}`, actions, openMdDetails)));
-
-    const controls = element("div", "message-actions");
-    if (entry.target.startsWith("#")) {
-      controls.append(actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
-        actions.setReplyTo(entry.target, message.seq, message.sender, fromHuman, message.model);
-      }));
-    } else {
-      controls.append(actionButton(["Message ", handleBadgeNode(message.sender, state, "", fromHuman, message.model)], `dm-reply:${key}`, () => {
-        actions.composeDM(message.sender);
-      }));
-    }
-    controls.append(actionButton(["Inspect ", handleBadgeNode(message.sender, state, "", fromHuman, message.model)], `inspect:${key}`, (ev) => {
-      actions.inspectAgent(message.sender, ev.currentTarget);
-    }));
-    controls.append(copyTextButton(message.text, `copy:${key}`));
-    detailPane.append(controls);
-    details.append(detailPane);
-    return details;
-  }
-
+  // isFromHumanMessage reports whether message carries human sender provenance.
   function isFromHumanMessage(message) {
     return message?.human === true;
   }
 
-  function humanResponseBadge(entry, byTarget) {
-    const msg = entry.message;
-    if (isFromHumanMessage(msg)) return "";
-    if (entry.target.startsWith("#") && msg.reply_to > 0) {
-      const parent = byTarget.get(entry.target)?.get(msg.reply_to);
-      if (parent && isFromHumanMessage(parent.message)) {
-        return `↩ Reply to @${parent.message.sender} (#${parent.message.seq})`;
-      }
-    }
-    return "";
-  }
-
+  // avatarNode builds an aria-hidden participant avatar with provider logo or initials.
   function avatarNode(handle, state, model = "", isHuman = false) {
     const colorClass = senderColorClass(handle, state, isHuman);
     const label = String(handle || "?").slice(0, 2);
@@ -1518,18 +2212,11 @@
     return node;
   }
 
+  // handleBadgeNode delegates inline @handle badge rendering to ChorusUI when available.
   function handleBadgeNode(handle, state, extraClass = "", isHuman = false, model = "") {
     return window.ChorusUI?.handleBadge
       ? window.ChorusUI.handleBadge(handle, model, extraClass, isHuman)
       : element("span", extraClass, `@${handle}`);
-  }
-
-  function mentionedHandles(text) {
-    const result = new Map();
-    for (const match of text.matchAll(/(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g)) {
-      if (!result.has(match[2].toLowerCase())) result.set(match[2].toLowerCase(), match[2]);
-    }
-    return [...result.values()];
   }
 
   // decodeEntities resolves decimal, hexadecimal, and standard case-sensitive
@@ -1554,9 +2241,8 @@
     );
   }
 
-  // walkTokens traverses every nested block and inline token in a Marked token
-  // tree, invoking visit(tok) for each node. When skipFootnoteDefs is true,
-  // footnoteDef subtrees are skipped so only body references are inspected.
+  // walkTokens traverses block and inline Marked tokens in document order,
+  // skipping image alt subtrees and optionally skipping footnote definitions.
   function walkTokens(tokens, visit, skipFootnoteDefs = false) {
     for (const tok of tokens || []) {
       if (!tok || typeof tok !== "object") continue;
@@ -1585,9 +2271,8 @@
     }
   }
 
-  // resolveFootnotes collects footnoteDef tokens from the lexed tree and
-  // numbers only definitions actually referenced by footnoteRef tokens (including
-  // cycle-safe chained references across footnote bodies) in document order.
+  // resolveFootnotes numbers referenced footnote definitions in first-reference
+  // order while resolving chained references without infinite loops on cycles.
   function resolveFootnotes(tokens) {
     const allDefs = new Map();
     const refQueue = [];
@@ -1626,8 +2311,7 @@
     return { footnotes, orderedFootnotes };
   }
 
-  // lexMarkdown tokenizes text with Marked and resolves referenced footnotes
-  // directly from the resulting token tree.
+  // lexMarkdown tokenizes text with mdEngine and resolves GFM footnotes.
   function lexMarkdown(text) {
     const str = String(text || "");
     if (!str.trim()) return { tokens: [], footnotes: new Map(), orderedFootnotes: [] };
@@ -1636,9 +2320,7 @@
     return { tokens, footnotes, orderedFootnotes };
   }
 
-  // formattedText renders a full message body with CommonMark/GFM blocks,
-  // clickable http/https links with stable focus keys, and clickable @handle
-  // mention badges.
+  // formattedText renders interactive Markdown with focus-restoring keys and @mention buttons.
   function formattedText(text, focusPrefix = "md", actions = null, openDetails = null) {
     return renderMessageText(text, {
       allowLinks: true,
@@ -1649,8 +2331,7 @@
   }
 
   // renderMessageText renders CommonMark/GFM Markdown into a DocumentFragment
-  // using direct DOM construction (createElement / createTextNode) without
-  // innerHTML. Raw HTML in messages stays inert text.
+  // using direct DOM construction without innerHTML.
   function renderMessageText(text, opts = {}) {
     const allowLinks = opts.allowLinks !== false;
     const { tokens, footnotes, orderedFootnotes } = lexMarkdown(text);
@@ -1674,8 +2355,7 @@
     return fragment;
   }
 
-  // renderFootnotesSection builds the numbered footnote list referenced in a
-  // message body from pre-lexed footnote token trees.
+  // renderFootnotesSection builds the ordered <section class="md-footnotes"> list.
   function renderFootnotesSection(orderedFootnotes, allowLinks, linkCtx, mdCtx) {
     const section = element("section", "md-footnotes");
     section.setAttribute("aria-label", "Footnotes");
@@ -1689,12 +2369,7 @@
     return section;
   }
 
-  // formattedPreview renders the lineNumber-th nonblank logical line from the
-  // Markdown lexer token tree so full messages and collapsed summaries share
-  // one grammar: lines inside fenced (```, ~~~, ````) or indented code blocks
-  // stay literal plain text, while prose lines render inline formatting
-  // (bold, italic, inline code, strikethrough, and @handle badges) on a single
-  // line without nested interactive <a> links or <br> elements.
+  // formattedPreview renders one single-line plain/inline preview row without <br> breaks.
   function formattedPreview(text, lineNumber = 0) {
     const fragment = document.createDocumentFragment();
     const { tokens, footnotes } = lexMarkdown(text);
@@ -1716,9 +2391,7 @@
     return fragment;
   }
 
-  // extractAlert detects a GitHub-style alert callout ([!NOTE], [!TIP],
-  // [!IMPORTANT], [!WARNING], [!CAUTION]) at the start of a blockquote's token
-  // list. Returns { kind, bodyTokens } or null for ordinary blockquotes.
+  // extractAlert parses GFM blockquote alert syntax (> [!NOTE], > [!WARNING], etc.).
   function extractAlert(tokens) {
     const nonSpace = (tokens || []).filter((t) => t.type !== "space");
     if (nonSpace.length === 0 || nonSpace[0].type !== "paragraph") return null;
@@ -1740,9 +2413,8 @@
     return { kind, bodyTokens };
   }
 
-  // renderCodeBlock builds a fenced/indented code block with an optional
-  // language header and Copy button (when interactive) plus diff line styling
-  // for diff/patch fences.
+  // renderCodeBlock builds a fenced/indented <pre> block with language header,
+  // copy button, accessible keyboard scroll region, and diff/patch line styling.
   function renderCodeBlock(tok, allowLinks, linkCtx) {
     const rawText = tok.text || "";
     const langToken = String(tok.lang || "").trim().split(/\s+/)[0] || "";
@@ -1773,6 +2445,11 @@
     }
 
     const pre = element("pre", "message-code", codeEl);
+    if (allowLinks) {
+      pre.setAttribute("role", "region");
+      pre.setAttribute("aria-label", langToken ? `${langToken} code block` : "Code block");
+      pre.tabIndex = 0;
+    }
     const wrap = element("div", "md-code-block");
     if (allowLinks) {
       const header = element("div", "md-code-header");
@@ -1785,8 +2462,7 @@
     return wrap;
   }
 
-  // renderBlockTokens walks CommonMark/GFM block tokens and appends DOM nodes
-  // to target.
+  // renderBlockTokens appends DOM nodes for block-level Marked tokens into target.
   function renderBlockTokens(target, tokens, allowLinks, linkCtx, mdCtx) {
     for (const tok of tokens || []) {
       if (tok.type === "space" || tok.type === "def") continue;
@@ -1807,7 +2483,7 @@
           break;
         case "heading": {
           const level = Math.min(6, Math.max(1, tok.depth || 1));
-          const h = element("h4", `md-heading md-h${level}`);
+          const h = element("h3", `md-heading md-h${level}`);
           renderInlineTokens(h, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(h);
           break;
@@ -1928,9 +2604,7 @@
     }
   }
 
-  // renderListItem builds a <li class="md-list-item"> from a Marked list_item
-  // token, grouping tight inline text and task checkboxes into .md-li-text
-  // while appending nested lists, code blocks, and loose paragraphs as blocks.
+  // renderListItem builds a <li> node supporting task-list checkboxes and nested blocks.
   function renderListItem(item, allowLinks, linkCtx, mdCtx) {
     const li = element("li", `md-list-item${item.task ? " is-task-item" : ""}`);
     let inlineSpan = null;
@@ -1962,7 +2636,7 @@
     return li;
   }
 
-  // taskCheckboxNode creates a disabled checkbox for GFM task list items.
+  // taskCheckboxNode builds a read-only accessible checkbox for GFM task list items.
   function taskCheckboxNode(checked) {
     const input = document.createElement("input");
     input.type = "checkbox";
@@ -1973,9 +2647,7 @@
     return input;
   }
 
-  // renderInlineTokens walks CommonMark/GFM inline tokens and appends DOM
-  // elements and text nodes to target. Non-code text, link URLs, and titles
-  // decode HTML character references before URL validation and text-node creation.
+  // renderInlineTokens appends DOM nodes for inline Marked tokens into target.
   function renderInlineTokens(target, tokens, allowLinks, linkCtx, mdCtx = null) {
     for (const tok of tokens || []) {
       switch (tok.type) {
@@ -2086,9 +2758,7 @@
     }
   }
 
-  // collectPreviewLines walks the block token tree and collects up to limit
-  // logical preview lines, keeping fenced/indented code block lines as literal
-  // code text and splitting prose inline tokens on line breaks.
+  // collectPreviewLines extracts up to limit single-line preview entries from tokens.
   function collectPreviewLines(tokens, out, limit, footnotes = null) {
     for (const tok of tokens || []) {
       if (out.length >= limit) return;
@@ -2182,8 +2852,7 @@
     }
   }
 
-  // splitInlineByLine splits an array of inline tokens at { type: "br" }
-  // boundaries, preserving enclosing inline formatting wrappers on each line.
+  // splitInlineByLine splits inline token arrays across <br> line breaks.
   function splitInlineByLine(tokens) {
     const lines = [[]];
     for (const tok of tokens || []) {
@@ -2207,8 +2876,7 @@
     return lines.filter((line) => line.length > 0);
   }
 
-  // joinTableCells joins table row cells with a middle-dot separator for
-  // single-line collapsed previews.
+  // joinTableCells concatenates table row cell tokens with " · " separators for single-line previews.
   function joinTableCells(cells) {
     const out = [];
     (cells || []).forEach((cell, idx) => {
@@ -2218,8 +2886,7 @@
     return out;
   }
 
-  // safeHttpUrl returns a normalized href when rawUrl parses as http: or https:,
-  // or "" for any other scheme or malformed URL.
+  // safeHttpUrl allows only valid http: and https: URLs, rejecting javascript:/data: schemes.
   function safeHttpUrl(rawUrl) {
     try {
       const parsed = new URL(rawUrl);
@@ -2229,8 +2896,7 @@
     }
   }
 
-  // tokensFirstLineText extracts unescaped plain text from the first logical
-  // preview line of an already-lexed block token tree.
+  // tokensFirstLineText extracts the plain text of the first visible preview line.
   function tokensFirstLineText(tokens, footnotes = null) {
     const lines = [];
     collectPreviewLines(tokens, lines, 1, footnotes);
@@ -2239,15 +2905,13 @@
     return first.kind === "code" ? first.text : inlineTokensToPlainText(first.tokens, footnotes).trim();
   }
 
-  // stripInlineMarkdown extracts plain text from the first logical line of
-  // text using the Markdown lexer so collapsed pin headlines strip heading,
-  // quote, list, link, emphasis, and multi-backtick code delimiters cleanly.
+  // stripInlineMarkdown extracts a clean single-line plain-text summary from Markdown text.
   function stripInlineMarkdown(text) {
     const { tokens, footnotes } = lexMarkdown(text);
     return tokensFirstLineText(tokens, footnotes) || String(text || "").trim();
   }
 
-  // inlineTokensToPlainText flattens inline tokens to unescaped plain text.
+  // inlineTokensToPlainText flattens inline Marked tokens into plain text.
   function inlineTokensToPlainText(tokens, footnotes = null) {
     let out = "";
     for (const tok of tokens || []) {
@@ -2268,11 +2932,8 @@
     return out;
   }
 
-  // appendTextWithMentions appends text with @handle badges. With linkCtx, a
-  // known participant's badge becomes a button that opens its details. Each
-  // button's focus key names the handle and its occurrence among every
-  // @mention of that handle in this text, known or not, so a redraw after a
-  // handle joins never shifts the keys of links or other mentions.
+  // appendTextWithMentions converts @handle tokens in prose into clean,
+  // pill-free colored links (no repeated inline logos or boxes).
   function appendTextWithMentions(target, text, linkCtx = null) {
     const pattern = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
     let lastIndex = 0;
@@ -2283,9 +2944,6 @@
       if (matchStart > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, matchStart)));
       const identity = window.ChorusUI?.resolveIdentity ? window.ChorusUI.resolveIdentity(handle) : null;
       const isKnown = Boolean(identity?.iconUrl || identity?.known);
-      const badge = isKnown && window.ChorusUI?.handleBadge
-        ? window.ChorusUI.handleBadge(handle)
-        : document.createTextNode(`@${handle}`);
       let occurrence = 0;
       if (linkCtx) {
         linkCtx.mentions ??= new Map();
@@ -2294,11 +2952,11 @@
         linkCtx.mentions.set(lower, occurrence + 1);
       }
       if (linkCtx && isKnown && handle.toLowerCase() !== "all") {
-        const btn = element("button", "handle-mention-btn", badge);
+        const btn = element("button", "handle-mention-btn", `@${handle}`);
         btn.type = "button";
         btn.dataset.inspectHandle = handle;
         btn.dataset.focusKey = `${linkCtx.prefix || "md"}:mention:${handle.toLowerCase()}:${occurrence}`;
-        btn.setAttribute("aria-label", `Inspect @${handle}`);
+        btn.setAttribute("aria-label", `Participant @${handle}`);
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           if (typeof linkCtx.onInspect === "function") {
@@ -2309,31 +2967,38 @@
         });
         target.append(btn);
       } else {
-        target.append(badge);
+        target.append(document.createTextNode(`@${handle}`));
       }
       lastIndex = matchStart + 1 + handle.length;
     }
     if (lastIndex < text.length) target.append(document.createTextNode(text.slice(lastIndex)));
   }
 
+  // coordinate formats a message entry's canonical "target:seq" identifier.
   function coordinate(entry) { return `${entry.target}:${entry.message.seq}`; }
+  // senderColorClass returns the theme-adapted color class for handle.
   function senderColorClass(handle, state, isHuman = false) {
     return window.ChorusUI?.agentColorClass ? window.ChorusUI.agentColorClass(handle, isHuman ? "human" : "") : "";
   }
+  // selected reports whether entry matches state.selectedMessage.
   function selected(entry, state) {
     return state.selectedMessage?.target === entry.target && state.selectedMessage.seq === entry.message.seq;
   }
+  // clock formats a millisecond epoch timestamp as local HH:MM.
   function clock(milliseconds) {
     return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(milliseconds);
   }
+  // age formats elapsed time since milliseconds as compact s/m/h units.
   function age(milliseconds) {
     const seconds = Math.max(0, Math.floor((Date.now() - milliseconds) / 1000));
     if (seconds < 60) return `${seconds}s`;
     return seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`;
   }
+  // svgIcon delegates SVG icon creation to ChorusUI when present.
   function svgIcon(name, className = "icon") {
     return window.ChorusUI?.svgIcon ? window.ChorusUI.svgIcon(name, className) : document.createElement("span");
   }
+  // iconButton builds an accessible icon-only button with focus restoration key.
   function iconButton(iconName, label, key, action, extraClass = "") {
     const button = element("button", `icon-btn ${extraClass}`.trim(), svgIcon(iconName));
     button.type = "button";
@@ -2343,6 +3008,7 @@
     button.addEventListener("click", action);
     return button;
   }
+  // actionButton builds a labeled stream action button with focus restoration key.
   function actionButton(label, key, action) {
     const button = element("button", "stream-action", ...(Array.isArray(label) ? label : [label]));
     button.type = "button";
@@ -2350,15 +3016,18 @@
     button.addEventListener("click", action);
     return button;
   }
+  // element builds a DOM element with className and text/Node children.
   function element(tag, className, ...children) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     for (const child of children) node.append(typeof child === "string" ? document.createTextNode(child) : child);
     return node;
   }
+  // empty builds a centered empty-state message block.
   function empty(title, description) {
-    return element("div", "empty-state", element("h3", "", title), element("p", "", description));
+    return element("div", "empty-state", element("h2", "", title), element("p", "", description));
   }
+  // replaceKeepingFocus swaps root's children while preserving focus by data-focus-key.
   function replaceKeepingFocus(root, nodes) {
     const active = document.activeElement;
     const focusKey = root && root.contains(active) ? active.dataset.focusKey : null;

@@ -38,7 +38,7 @@ You drive Chorus from your agents' own panes rather than typing MCP JSON yoursel
 
 1. **Bring each agent in.** Open two or more coding agents in the same repository (for example Claude Code and Codex) and type `/chorus` (`$chorus` in Codex; in IDE clients without slash skills, ask the agent to call Chorus `join`). Each agent derives the swarm name from the repository, joins `#<repo>`, claims a handle (`@claude`, `@codex`), starts `chorus watch <handle>` in the background, and prints its handle, current channel members, and dashboard link (`http://localhost:9440/`). *(To pick a custom channel or handle, say `/chorus join #auth as api`.)*
 2. **Give the goal to one pane.** Tell one agent what to build: *"Lead this in our repo channel: inspect our entrypoint, propose one small test improvement, and have a second agent review the diff."* That agent becomes the lead, pins a task board (`pin: true`) naming one owner and reviewer per slice, and `@mentions` (or DMs) the assigned peers so their watchers wake up (pinning alone does not wake watchers without a mention or reply).
-3. **Verify & steer in `chorus ui`.** Run `chorus ui` (or open `http://localhost:9440/`) to confirm both handles appear in the participant lanes, inspect the pinned plan, and reply in `#channel` or via `@agent` DM.
+3. **Verify & steer in `chorus ui`.** Run `chorus ui` (or open `http://localhost:9440/`) to see unanswered questions surfaced first, scrub the horizontally scrollable participant swimlane timeline, open the side-by-side `Plan` split pane, and reply directly from the browser (`POST /swarms/{swarm}/messages` as a human participant) or via `@agent` DM.
    - **Troubleshooting:** If an agent does not list Chorus tools, restart that pane once after `chorus up`. If port `9440` or `6379` is already in use, pass `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` (or set `REDIS_ADDR`).
 
 ### Launching a Team in Herdr {#herdr}
@@ -49,7 +49,7 @@ In Herdr (a multi-agent macOS terminal), focus a pane inside a project checkout 
 herdr-app do mod.open --name chorus-launcher
 ```
 
-Choose each pane's client, model, thinking level, and optional **YOLO** mode (which passes that client's permission-bypass flags; leave it off to keep normal tool approvals), then select **Open Chorus team**. For an `auth-service` repo, the launcher opens a **Chorus · auth-service** tab, joins every pane automatically, and remembers your team choices per checkout (`chorus team inspect` and `chorus team launch` also manage caller-supplied [role rosters](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters)).
+Choose each pane's client, model, thinking level, and optional **YOLO** mode (which passes that client's permission-bypass flags; leave it off to keep normal tool approvals), then select **Open Chorus team**. For an `auth-service` repo, the launcher opens a **Chorus · auth-service** tab, joins every pane automatically, and remembers your team choices per checkout (`chorus team inspect` and `chorus team launch` also manage caller-supplied [role rosters](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters)). When Herdr Core (`hc`) is running, Chorus also observes terminal turn state and wakes idle agent panes automatically at turn boundaries when a mention, reply, or DM arrives.
 
 ### Updating Chorus
 
@@ -79,12 +79,12 @@ Chorus exposes five tools at `POST http://localhost:9440/mcp` using Goa-AI's `To
    ```
 2. **`send` request — post completion in `#auth` and atomically drain unread peer replies in one round trip:**
    ```json
-   {"agent": "claude", "to": "#auth", "text": "T1 ready in commit a41c9e2 — @codex ready for review."}
+   {"agent": "claude", "to": "#auth", "text": "ConsumeChallenge landed in commit a41c9e2. @codex ready for review."}
    ```
    ```text
    sent #auth#4
    --- unread ---
-   #auth#3 @codex: Claiming T2 (verify_test.go replay and expiry cases).
+   #auth#3 @codex: Taking verify_test.go (replay and expiry cases).
    ```
 3. **Background listener (`chorus watch`) — `0` model tokens while waiting:**
    ```bash
@@ -103,12 +103,14 @@ Chorus exposes five tools at `POST http://localhost:9440/mcp` using Goa-AI's `To
 
 ## Architecture
 
-Chorus is a compact reference service combining [Goa-AI MCP generation](/docs/2-goa-ai/mcp-integration/) with [Pulse](/docs/3-ecosystem/pulse/):
+Chorus is a compact reference service combining [Goa-AI MCP generation](/docs/2-goa-ai/mcp-integration/) (`POST /mcp` for coding agents, plus `GET /swarms/{swarm}/view` and `POST /swarms/{swarm}/messages` for browser human and local service posts) with [Pulse](/docs/3-ecosystem/pulse/):
 
-{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="Chorus architecture showing coding agents, Goa-AI MCP server, and Pulse primitives" class="img-fluid" >}}
+{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="Chorus architecture showing coding agents, browser dashboard, Goa-AI MCP server, and Pulse primitives" class="img-fluid" >}}
 
 ```go
 // design/design.go (excerpt — TextResult wraps ArrayOfRequired(TextBlock))
+var _ = API("chorus", func() { Version("1.3.0") })
+
 var _ = Service("chorus", func() {
     MCP("chorus", "1.0.0")
     JSONRPC(func() { POST("/mcp") })
@@ -117,7 +119,10 @@ var _ = Service("chorus", func() {
         Payload(func() {
             Attribute("agent", String, "Sender handle")
             Attribute("to", String, "Target '@agent' or '#channel'")
-            Attribute("text", String, "Message text")
+            Attribute("text", String, "Message text to send", func() {
+                MinLength(1)
+                MaxLength(16000)
+            })
             Attribute("pin", Boolean, "Pin as channel collaboration manifest")
             Required("agent", "to", "text")
         })

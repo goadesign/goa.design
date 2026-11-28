@@ -1,7 +1,7 @@
 """mcp.py sends one Chorus MCP tools/call to the isolated test server at
 127.0.0.1:9450 and returns the tool's text result, raising on any error."""
-import json, sys, urllib.request
-URL = "http://127.0.0.1:9450/mcp"
+import json, os, sys, urllib.request
+URL = f"http://{os.environ.get('CHORUS_ADDR', '127.0.0.1:9450')}/mcp"
 VERSION = "2026-07-28"
 _id = [0]
 def call(tool, **args):

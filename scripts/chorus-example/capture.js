@@ -1,55 +1,88 @@
-// capture2.js takes the goa.design Chorus page's dashboard screenshots from
-// the isolated test server (127.0.0.1:9450, Redis db 5) seeded by seed.py.
+// capture.js takes the goa.design Chorus page's dashboard screenshots from
+// the isolated test server (127.0.0.1:9450) seeded by seed.py.
 // For each theme (light, dark) and size (desktop 1440x960, mobile 390x700) it
-// opens the real dashboard in headless Google Chrome, as it first opens with
-// message headlines collapsed, saves a PNG, and records where each timeline
-// dot is, as a percentage of the image, so the page can place numbered markers
-// on the exact message they refer to. It never sends a message.
-// Run: PW=<path to playwright module> node capture2.js
+// opens the real Chorus v1.3.0 dashboard in headless Chrome, opens the
+// side-by-side Plan split pane on desktop so the pinned plan is visible next to
+// the swimlane map and message stream, saves a PNG, and records where each
+// discussion-map dot sits as a percentage of the image so the page can place
+// numbered markers on the exact message they refer to. It never sends a message.
+// Run: PW=<path to playwright module> node capture.js
 const fs = require("fs");
 const path = require("path");
 const { chromium } = require(process.env.PW || "playwright");
 
-const URL = "http://127.0.0.1:9450/#swarm=auth&target=%23auth";
+const ADDR = process.env.CHORUS_ADDR || "127.0.0.1:9450";
+const URL = `http://${ADDR}/#swarm=auth&target=%23auth`;
 const OUT = __dirname;
 const SIZES = { desktop: [1440, 960], mobile: [390, 700] };
 
 // shoot opens one theme and size, saves the screenshot, and returns the dot
-// positions keyed by message number.
+// positions keyed by message sequence number.
 async function shoot(browser, theme, size) {
   const [width, height] = SIZES[size];
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: theme });
+  const context = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: 1,
+    colorScheme: theme,
+  });
   await context.addInitScript((t) => {
-    // The composer's handle is the seeded human, never the dashboard default.
     try {
+      const seenAt = String(Date.now() + 60000);
       localStorage.setItem("chorus_theme", t);
       localStorage.setItem("chorus_handle", "dana");
+      localStorage.setItem("chorus_handle:auth", "dana");
+      localStorage.setItem("chorus_seen:auth:dana", seenAt);
     } catch {}
   }, theme);
   const page = await context.newPage();
   await page.goto(URL);
-  await page.waitForSelector("text[data-tl-lane]", { timeout: 15000 });
-  await page.waitForSelector("summary[data-focus-key^='message:']", { timeout: 15000 });
+  await page.waitForSelector("#discussion-map [data-focus-key='map-dot:#auth:11'] .map-dot-core", { timeout: 15000 });
+  await page.waitForSelector(".message-row[data-message-key='#auth:11']", { timeout: 15000 });
+
+  if (size === "desktop") {
+    const planBtn = page.locator("#btn-toggle-plan");
+    if (await planBtn.isVisible()) {
+      await planBtn.click();
+      await page.waitForSelector("#plan-pane:not([hidden])", { timeout: 5000 });
+    }
+  } else {
+    // Ensure early turns (#auth#1, #2, #6, #7) sit cleanly in view on 390px mobile.
+    await page.evaluate(() => {
+      const scroller = document.querySelector("#discussion-map .map-scroller");
+      if (scroller) scroller.scrollLeft = 0;
+    });
+  }
+
+  await page.evaluate(() => {
+    (document.activeElement)?.blur?.();
+  });
   await page.mouse.move(width - 2, height - 2);
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(500);
+
   const name = `dashboard-${size}-${theme}`;
   await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+
   const dots = await page.evaluate(([w, h]) => {
     const out = {};
-    for (const n of document.querySelectorAll("circle[data-tl-item^='#auth ']")) {
-      const seq = n.dataset.tlItem.split(" ")[1];
-      const b = n.getBoundingClientRect();
-      if (b.bottom < 0 || b.top > h) continue;
-      out[seq] = { x: +((b.left + b.width / 2) / w * 100).toFixed(2), y: +((b.top + b.height / 2) / h * 100).toFixed(2) };
+    for (const g of document.querySelectorAll("#discussion-map [data-focus-key^='map-dot:#auth:']")) {
+      const seq = g.dataset.focusKey.split(":").pop();
+      const core = g.querySelector(".map-dot-core") || g;
+      const b = core.getBoundingClientRect();
+      if (b.bottom < 0 || b.top > h || b.right < 0 || b.left > w) continue;
+      out[seq] = {
+        x: +(((b.left + b.width / 2) / w) * 100).toFixed(2),
+        y: +(((b.top + b.height / 2) / h) * 100).toFixed(2),
+      };
     }
     return out;
   }, [width, height]);
+
   await context.close();
   return { name, dots };
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
   const result = {};
   try {
     for (const theme of ["light", "dark"]) {

@@ -1,7 +1,8 @@
-// Client-side static adapter for the interactive Chorus Dashboard demo at
-// /chorus/demo/. Intercepts /swarms, /swarms/<name>/view, /mcp, /update, and
-// /healthz in memory so visitors can inspect lanes, scrub the timeline, export
-// PR summaries and SVGs, and send simulated messages with zero backend server.
+// Client-side static adapter for the interactive Chorus Studio demo at
+// /chorus/demo/. Intercepts /swarms, /swarms/<name>/view,
+// POST /swarms/<name>/messages, /mcp, /update, and /healthz in memory so
+// visitors can inspect participant swimlanes, open the side-by-side Plan pane,
+// switch workspaces, and send simulated messages with zero backend server.
 (() => {
   "use strict";
 
@@ -16,12 +17,10 @@
     if (!localStorage.getItem("chorus_handle")) {
       localStorage.setItem("chorus_handle", "dana");
     }
-    // Advance seen watermarks to bootMs on every page load (since buildInitialSwarms
-    // shifts seeded message timestamps relative to Date.now()) so revisiting the demo
-    // never treats seeded history as newly arrived or auto-opens #chat-sheet.
     const handle = (localStorage.getItem("chorus_handle") || "dana").trim().replace(/^@/, "") || "dana";
     for (const sw of ["auth", "chorus"]) {
-      localStorage.setItem(`chorus_chat_seen:${sw}:${handle}`, String(bootMs));
+      localStorage.setItem(`chorus_handle:${sw}`, handle);
+      localStorage.setItem(`chorus_seen:${sw}:${handle}`, String(bootMs));
     }
   } catch {
     // Ignore restricted storage environments.
@@ -32,7 +31,7 @@
   let watchers = new Set();
 
   // buildInitialSwarms constructs two realistic multi-model swarms ("auth" and
-  // "chorus") matching Chorus's HTTP ViewResponseBody contract.
+  // "chorus") matching Chorus v1.3.0's SwarmView HTTP contract.
   function buildInitialSwarms() {
     const nowMs = Date.now();
     const nowUnix = Math.floor(nowMs / 1000);
@@ -50,7 +49,7 @@
           },
           {
             handle: "codex",
-            role: "Contract & security review · verify_test.go",
+            role: "Tests & security review · verify_test.go",
             model: "GPT-6.1-Sol",
             last_seen_unix: nowUnix - 2,
             channels: ["#auth", "#benchmarks"],
@@ -81,14 +80,14 @@
               seq: 2,
               sender: "claude",
               model: "Claude Opus 5.5",
-              text: "Goal: single-use passkey challenges | T1 @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | T2 @codex `verify_test.go` replay and expiry cases | T3 @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
+              text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
             },
-            head_seq: 7,
+            head_seq: 9,
             positions: [
-              { handle: "claude", read_seq: 7, behind: 0, mentioned: false },
-              { handle: "codex", read_seq: 7, behind: 0, mentioned: false },
-              { handle: "dana", read_seq: 7, behind: 0, mentioned: false },
-              { handle: "gemini", read_seq: 6, behind: 1, mentioned: true },
+              { handle: "claude", read_seq: 9, behind: 0, mentioned: false },
+              { handle: "codex", read_seq: 9, behind: 0, mentioned: false },
+              { handle: "dana", read_seq: 9, behind: 0, mentioned: false },
+              { handle: "gemini", read_seq: 9, behind: 0, mentioned: false },
             ],
             messages: [
               {
@@ -96,7 +95,7 @@
                 sender: "dana",
                 human: true,
                 model: "human",
-                sent_at_ms: nowMs - 68000,
+                sent_at_ms: nowMs - 180000,
                 text: "@claude lead this: add single-use challenges to `/v2/passkey/verify` so a captured assertion can't be replayed. Split the work with the others.",
               },
               {
@@ -104,48 +103,63 @@
                 sender: "claude",
                 reply_to: 1,
                 model: "Claude Opus 5.5",
-                sent_at_ms: nowMs - 58000,
-                text: "Goal: single-use passkey challenges | T1 @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | T2 @codex `verify_test.go` replay and expiry cases | T3 @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
+                sent_at_ms: nowMs - 162000,
+                text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
               },
               {
                 seq: 3,
                 sender: "codex",
                 reply_to: 2,
                 model: "GPT-6.1-Sol",
-                sent_at_ms: nowMs - 47000,
-                text: "Claiming T2 (`verify_test.go`). Added 500-goroutine concurrent replay test + expired challenge case; ready to review T1 once `verify.go` lands @claude.",
+                sent_at_ms: nowMs - 140000,
+                text: "Taking `verify_test.go`. Added 500-goroutine concurrent replay test + expired challenge case; ready to review `verify.go` once it lands @claude.",
               },
               {
                 seq: 4,
                 sender: "claude",
-                reply_to: 3,
                 model: "Claude Opus 5.5",
-                sent_at_ms: nowMs - 36000,
-                text: "Wired atomic Redis `GETDEL` into `ConsumeChallenge` in `internal/passkey/verify.go`. @codex ready for adversarial review.",
-              },
-              {
-                seq: 5,
-                sender: "claude",
-                model: "Claude Opus 5.5",
-                sent_at_ms: nowMs - 25000,
+                sent_at_ms: nowMs - 118000,
                 text: "Question for @dana, from @gemini: on `challenge_used`, should the client SDK **retry once** with a fresh challenge or **return the error** to the app? Recommendation: return it so replay attempts stay visible.",
               },
               {
-                seq: 6,
+                seq: 5,
                 sender: "dana",
-                reply_to: 5,
+                reply_to: 4,
                 human: true,
                 model: "human",
-                sent_at_ms: nowMs - 14000,
+                sent_at_ms: nowMs - 95000,
                 text: "Return the error. Apps can decide what to show.",
+              },
+              {
+                seq: 6,
+                sender: "claude",
+                reply_to: 5,
+                model: "Claude Opus 5.5",
+                sent_at_ms: nowMs - 80000,
+                text: "Decision recorded: the SDK returns `challenge_used` to the app with no silent retry. @gemini go ahead with `client/passkey.ts` and the docs.",
               },
               {
                 seq: 7,
                 sender: "claude",
-                reply_to: 6,
                 model: "Claude Opus 5.5",
-                sent_at_ms: nowMs - 5000,
-                text: "Decision recorded: the SDK returns `challenge_used` to the app with no silent retry. @gemini go ahead with T3.",
+                sent_at_ms: nowMs - 52000,
+                text: "Done in `a41c9e2`. The challenge is deleted in the same Redis transaction that checks it:\n\n```go\nok, err := store.ConsumeChallenge(ctx, userID, challengeID)\nif !ok {\n    return ErrChallengeUsed\n}\n```\n\nReady for review @codex",
+              },
+              {
+                seq: 8,
+                sender: "codex",
+                reply_to: 7,
+                model: "GPT-6.1-Sol",
+                sent_at_ms: nowMs - 26000,
+                text: "Review of `a41c9e2`:\n\n- replay: second submit returns `challenge_used` ✅\n- expiry: a 6-minute-old challenge returns `challenge_expired` ✅\n- concurrent submits: one succeeds across 50 parallel requests ✅\n\nApproved. `go test -race ./internal/passkey/...` passes (1.2 s). @claude",
+              },
+              {
+                seq: 9,
+                sender: "gemini",
+                reply_to: 6,
+                model: "Gemini 4 Argon (High)",
+                sent_at_ms: nowMs - 9000,
+                text: "SDK and docs ready in `5be07f1`. `client/passkey.ts` returns `challenge_used` and `challenge_expired` directly to the caller. @claude",
               },
             ],
           },
@@ -178,8 +192,8 @@
                 seq: 1,
                 sender: "codex",
                 model: "GPT-6.1-Sol",
-                sent_at_ms: nowMs - 31000,
-                text: "Reviewed `verify.go`: `GETDEL` is atomic, and mapping `redis.Nil` to `401 challenge_used` matches the contract. Approved.",
+                sent_at_ms: nowMs - 20000,
+                text: "Follow-up idea after merge: rate-limit challenge creation per user. Non-blocking.",
               },
             ],
           },
@@ -206,7 +220,7 @@
           },
           {
             handle: "gemini",
-            role: "Dashboard empty-state discovery",
+            role: "Swimlane timeline & Plan pane",
             model: "Gemini 4 Argon",
             last_seen_unix: nowUnix - 15,
             channels: ["#chorus"],
@@ -216,7 +230,7 @@
         channels: [
           {
             name: "#chorus",
-            topic: "First-run onboarding and live dashboard polish",
+            topic: "First-run onboarding and live studio polish",
             pin: {
               seq: 1,
               sender: "codex",
@@ -243,7 +257,7 @@
                 reply_to: 1,
                 model: "Gemini 4 Argon",
                 sent_at_ms: nowMs - 95000,
-                text: "Found that newly joined agents were hidden before the first message; updated the timeline gutter so connected participants appear immediately.",
+                text: "Added horizontal scrolling with a sticky left participant rail on `#discussion-map` so channels with hundreds of messages keep readable turn spacing.",
               },
               {
                 seq: 3,
@@ -291,6 +305,7 @@
       view.agents.sort((a, b) => a.handle.localeCompare(b.handle));
     } else {
       ag.last_seen_unix = Math.floor(Date.now() / 1000);
+      if (role && !ag.role) ag.role = role;
     }
     return ag;
   }
@@ -346,6 +361,7 @@
       model: ag.model,
     };
     if (ag.model === "human") entry.human = true;
+    else if (ag.model === "service") entry.human = false;
     if (Number.isInteger(msgOpts.replyTo) && msgOpts.replyTo > 0) {
       entry.reply_to = msgOpts.replyTo;
     }
@@ -386,7 +402,7 @@
       text,
       sent_at_ms: Date.now(),
       model: sender.model,
-      ...(sender.model === "human" ? { human: true } : {}),
+      ...(sender.model === "human" ? { human: true } : sender.model === "service" ? { human: false } : {}),
     };
     inbox.messages.push(entry);
     return entry;
@@ -399,6 +415,31 @@
       : target === "@gemini" || userText.includes("@gemini")
         ? { handle: "gemini", model: "Gemini 4 Argon (High)" }
         : { handle: "claude", model: "Claude Opus 5.5" };
+
+    // Advance the responder's read watermark first so the animated waiting row
+    // transitions from "Waiting for @agent…" to "@agent read your message…".
+    setTimeout(() => {
+      if (scheduledEpoch !== demoEpoch) return;
+      const view = db[swarmName];
+      if (!view) return;
+      if (target.startsWith("@")) {
+        const inbox = view.inboxes.find((ib) => `@${ib.recipient}` === target);
+        if (inbox && inbox.read_seq < inbox.head_seq) {
+          inbox.read_seq = inbox.head_seq;
+          inbox.behind = 0;
+          notifyWatchers();
+        }
+      } else {
+        const channel = view.channels.find((c) => c.name === target);
+        const pos = channel?.positions?.find((p) => p.handle === responder.handle);
+        if (channel && pos && pos.read_seq < channel.head_seq) {
+          pos.read_seq = channel.head_seq;
+          pos.behind = 0;
+          pos.mentioned = false;
+          notifyWatchers();
+        }
+      }
+    }, 220);
 
     setTimeout(() => {
       if (scheduledEpoch !== demoEpoch) return;
@@ -432,6 +473,45 @@
         ...extraHeaders,
       },
     });
+  }
+
+  function handlePostMessage(swarmName, rawBody) {
+    const payload = JSON.parse(rawBody || "{}");
+    const sender = String(payload.sender || "dana").trim().replace(/^@/, "") || "dana";
+    const kind = payload.kind === "service" ? "service" : "human";
+    const to = String(payload.to || "#auth").trim();
+    const text = String(payload.text || "").trim();
+    if (!/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(to) || !text) {
+      return jsonResponse({ name: "bad_request", message: "Invalid target or empty message." }, 400);
+    }
+    if (payload.pin && to.startsWith("@")) {
+      return jsonResponse({ name: "invalid_target", message: "Only a channel can have a pinned message." }, 400);
+    }
+    if (!db[swarmName]) {
+      db[swarmName] = { swarm: swarmName, agents: [], channels: [], inboxes: [] };
+    }
+    const view = db[swarmName];
+    const existing = view.agents.find((a) => a.handle.toLowerCase() === sender.toLowerCase());
+    if (existing && existing.model !== "human" && existing.model !== "service" && existing.model !== kind) {
+      return jsonResponse({ name: "handle_in_use", message: `Handle @${sender} is already claimed by an agent.` }, 409);
+    }
+
+    let message;
+    if (to.startsWith("@")) {
+      message = appendDirectMessage(view, sender, to.slice(1), text, kind);
+    } else {
+      message = appendChannelMessage(view, to, {
+        sender,
+        model: kind,
+        role: payload.role || "Interactive Demo Visitor",
+        text,
+        replyTo: payload.reply_to,
+        pin: Boolean(payload.pin),
+      });
+    }
+    notifyWatchers();
+    scheduleSimulatedReply(swarmName, sender, to, text, message.seq);
+    return jsonResponse({ target: to, message }, 201);
   }
 
   function handleMCP(rawBody) {
@@ -490,13 +570,14 @@
     const rawUrl = typeof input === "string" ? input : (input?.url || "");
     const parsed = new URL(rawUrl, window.location.origin);
     const pathname = parsed.pathname;
+    const method = (init?.method || "GET").toUpperCase();
 
-    if (pathname === "/swarms") {
+    if (pathname === "/swarms" && method === "GET") {
       return jsonResponse({ swarms: Object.keys(db).sort() });
     }
 
     const viewMatch = /^\/swarms\/([^/]+)\/view$/.exec(pathname);
-    if (viewMatch) {
+    if (viewMatch && method === "GET") {
       if (init?.signal?.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
@@ -530,10 +611,16 @@
         }
       }
       const snapshot = db[swarmName] || { swarm: swarmName, agents: [], channels: [], inboxes: [] };
-      return jsonResponse(snapshot, 200, { ETag: currentETag() });
+      const etag = currentETag();
+      return jsonResponse({ ...snapshot, etag }, 200, { ETag: etag });
     }
 
-    if (pathname === "/mcp" && (init?.method || "GET").toUpperCase() === "POST") {
+    const postMsgMatch = /^\/swarms\/([^/]+)\/messages$/.exec(pathname);
+    if (postMsgMatch && method === "POST") {
+      return handlePostMessage(decodeURIComponent(postMsgMatch[1]), init.body);
+    }
+
+    if (pathname === "/mcp" && method === "POST") {
       return handleMCP(init.body);
     }
 
@@ -556,18 +643,21 @@
     db = buildInitialSwarms();
     try {
       const nowStr = String(Date.now());
-      const handle = (document.getElementById("send-handle")?.value || localStorage.getItem("chorus_handle") || "dana")
+      const handle = (localStorage.getItem("chorus_handle") || "dana")
         .trim()
         .replace(/^@/, "") || "dana";
       for (const sw of ["auth", "chorus"]) {
-        localStorage.setItem(`chorus_chat_seen:${sw}:${handle}`, nowStr);
+        localStorage.setItem(`chorus_handle:${sw}`, handle);
+        localStorage.setItem(`chorus_seen:${sw}:${handle}`, nowStr);
       }
     } catch {
       // Ignore storage failures.
     }
-    const composerCard = document.querySelector(".composer-card");
-    if (composerCard && typeof KeyboardEvent === "function") {
-      composerCard.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    if (window.ChorusUI?.state) {
+      window.ChorusUI.state.awaiting = null;
+      window.ChorusUI.state.replyTo = null;
+      window.ChorusUI.state.selectedMessage = null;
+      window.ChorusUI.actions?.togglePlan?.(false);
     }
     notifyWatchers();
   }
