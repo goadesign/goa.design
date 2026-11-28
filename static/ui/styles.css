@@ -57,6 +57,14 @@
   --c7: #0e7490;
   --c-human: #be123c;
 
+  /* Desktop reading-measure & resizable Plan split-pane geometry */
+  --sidebar-w: 248px;
+  --reading-max-w: 760px;
+  --prose-measure: 66ch;
+  --stage-min-w: 440px;
+  --plan-min-w: 352px;
+  --plan-default-w: clamp(400px, 32vw, 520px);
+
   accent-color: var(--accent);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
@@ -170,8 +178,14 @@
   box-sizing: border-box;
 }
 
-[hidden] {
+[hidden]:not(.sheet-backdrop) {
   display: none !important;
+}
+
+:root[data-resizing="plan"],
+:root[data-resizing="plan"] * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 [inert], [inert] * {
@@ -309,7 +323,7 @@ html, body {
 
 .app-shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr) auto;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) auto;
   block-size: 100dvh;
   inline-size: 100%;
   overflow: hidden;
@@ -999,7 +1013,7 @@ html, body {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
   padding: 14px clamp(12px, 2.5vw, 28px) 20px;
   display: flex;
   flex-direction: column;
@@ -1044,6 +1058,8 @@ html, body {
   display: flex;
   align-items: flex-start;
   gap: 12px;
+  inline-size: min(100%, var(--reading-max-w));
+  margin-inline: auto;
   padding: 9px 4px;
 }
 
@@ -1266,6 +1282,8 @@ html, body {
   display: flex;
   align-items: center;
   gap: 10px;
+  inline-size: min(100%, var(--reading-max-w));
+  margin-inline: auto;
   padding: 10px 4px 6px;
   margin-block-start: 2px;
   color: var(--text-secondary);
@@ -1421,6 +1439,8 @@ html, body {
   position: relative;
   display: flex;
   flex-direction: column;
+  inline-size: min(100%, var(--reading-max-w));
+  margin-inline: auto;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
@@ -1556,18 +1576,104 @@ html, body {
 }
 
 /* ==========================================================================
-   5. Right-Side Channel Plan Split Pane
+   5. Right-Side Channel Plan Split Pane (Resizable & Smooth Slide)
    ========================================================================== */
 
 .plan-pane {
-  inline-size: 360px;
+  --plan-max-w: max(302px, calc(100vw - var(--sidebar-w) - var(--stage-min-w)));
+  --plan-min-eff: min(var(--plan-min-w), var(--plan-max-w));
+  --plan-resolved-w: clamp(var(--plan-min-eff), var(--plan-user-w, var(--plan-default-w)), var(--plan-max-w));
+  position: relative;
+  inline-size: var(--plan-resolved-w);
   block-size: 100dvh;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
+  overflow: hidden;
   background: var(--bg-panel);
   border-inline-start: 1px solid var(--border);
   z-index: 25;
+  opacity: 1;
+  transition:
+    inline-size 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.plan-pane.is-resizing {
+  transition: none;
+}
+
+.plan-surface {
+  flex: 1 1 0;
+  min-block-size: 0;
+  inline-size: var(--plan-resolved-w);
+  min-inline-size: var(--plan-resolved-w);
+  display: flex;
+  flex-direction: column;
+  translate: 0 0;
+  transition: translate 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.plan-pane.is-resizing .plan-surface {
+  transition: none;
+}
+
+.plan-pane:not(.is-sheet)[data-closing] {
+  inline-size: 0px;
+  opacity: 0;
+  border-inline-start-color: transparent;
+  pointer-events: none;
+}
+
+.plan-pane:not(.is-sheet)[data-closing] .plan-surface {
+  translate: 20px 0;
+}
+
+.plan-pane:not(.is-sheet):dir(rtl)[data-closing] .plan-surface {
+  translate: -20px 0;
+}
+
+.plan-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 8px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.plan-resizer:focus-visible {
+  outline: none;
+}
+
+.plan-resizer::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 2px;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.plan-resizer:hover::before,
+.plan-resizer:focus-visible::before,
+.plan-pane.is-resizing .plan-resizer::before {
+  background: var(--accent);
+}
+
+.plan-resizer:focus-visible::before {
+  inline-size: 3px;
+}
+
+@media (forced-colors: active) {
+  .plan-resizer:hover::before,
+  .plan-resizer:focus-visible::before,
+  .plan-pane.is-resizing .plan-resizer::before {
+    background: Highlight;
+  }
 }
 
 .plan-header {
@@ -1576,7 +1682,7 @@ html, body {
   justify-content: space-between;
   gap: 8px;
   block-size: 48px;
-  padding-inline: 14px;
+  padding-inline: 18px 14px;
   border-block-end: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -1616,7 +1722,7 @@ html, body {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px;
+  padding: 16px 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1881,6 +1987,20 @@ html, body {
 .message-body > *:first-child { margin-block-start: 0; }
 .message-body > *:last-child { margin-block-end: 0; }
 
+/* Cap running prose blocks at ~66ch (~78-80 average characters) for comfortable
+   reading across wide screens and widened Plan panes, while code blocks and
+   tables (even nested inside lists or details) use the full column width. */
+.message-body :where(.md-p, .md-heading),
+.message-body :where(.md-list, .md-list-item, .md-quote, .md-alert, .md-details, .md-footnotes):not(:has(.md-code-block, .md-table-wrap)),
+.message-parent-quote {
+  max-inline-size: var(--prose-measure);
+}
+
+.message-body .md-list-item:has(.md-code-block, .md-table-wrap) > .md-li-text {
+  display: block;
+  max-inline-size: var(--prose-measure);
+}
+
 .md-p {
   margin: 0 0 8px;
 }
@@ -2111,25 +2231,120 @@ html, body {
   background: rgba(2, 6, 23, 0.72);
   backdrop-filter: blur(2px);
   z-index: 35;
+  opacity: 1;
+  transition: opacity 0.2s ease, display 0.2s;
+  transition-behavior: allow-discrete;
+}
+
+.sheet-backdrop[hidden] {
+  display: none;
+  opacity: 0;
+  pointer-events: none;
 }
 
 @media (max-width: 1120px) {
-  .app-shell {
-    grid-template-columns: 218px minmax(0, 1fr) auto;
-  }
-  .plan-pane {
-    inline-size: 320px;
+  :root {
+    --sidebar-w: 218px;
   }
 }
 
-@media (max-width: 959px) {
+@media (width < 960px) {
   .plan-pane.is-sheet {
     position: fixed;
     inset-block: 0;
     inset-inline-end: 0;
-    inline-size: min(400px, 92vw);
+    inline-size: min(440px, 92vw);
     z-index: 40;
     box-shadow: var(--shadow-lg);
+    translate: 0 0;
+    transition:
+      translate 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.18s ease;
+  }
+
+  .plan-pane.is-sheet .plan-resizer {
+    display: none;
+  }
+
+  .plan-pane.is-sheet .plan-surface {
+    inline-size: 100%;
+    min-inline-size: 0;
+    translate: none;
+    transition: none;
+  }
+
+  .plan-pane.is-sheet[data-closing] {
+    opacity: 0;
+    translate: 100% 0;
+    pointer-events: none;
+  }
+
+  .plan-pane.is-sheet:dir(rtl)[data-closing] {
+    translate: -100% 0;
+  }
+}
+
+/* Top-level @starting-style rules for discrete entry transitions */
+@starting-style {
+  .plan-pane:not(.is-sheet) {
+    inline-size: 0px;
+    opacity: 0;
+    border-inline-start-color: transparent;
+  }
+  .plan-pane:not(.is-sheet) .plan-surface {
+    translate: 20px 0;
+  }
+  .plan-pane:not(.is-sheet):dir(rtl) .plan-surface {
+    translate: -20px 0;
+  }
+  .plan-pane.is-sheet {
+    opacity: 0;
+    translate: 100% 0;
+  }
+  .plan-pane.is-sheet:dir(rtl) {
+    translate: -100% 0;
+  }
+  .sheet-backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan-pane,
+  .plan-pane.is-sheet,
+  .plan-surface,
+  .sheet-backdrop {
+    transition-duration: 0.1s;
+    translate: none;
+  }
+  .plan-pane:not(.is-sheet) {
+    transition-property: opacity, border-color;
+  }
+  .plan-pane:not(.is-sheet)[data-closing] {
+    inline-size: var(--plan-resolved-w);
+  }
+  .plan-pane.is-sheet {
+    transition-property: opacity;
+  }
+  .plan-pane:not(.is-sheet)[data-closing] .plan-surface,
+  .plan-pane:not(.is-sheet):dir(rtl)[data-closing] .plan-surface,
+  .plan-pane.is-sheet[data-closing],
+  .plan-pane.is-sheet:dir(rtl)[data-closing] {
+    translate: none;
+  }
+}
+
+@starting-style {
+  @media (prefers-reduced-motion: reduce) {
+    .plan-pane:not(.is-sheet) {
+      inline-size: var(--plan-resolved-w);
+    }
+    .plan-pane:not(.is-sheet) .plan-surface,
+    .plan-pane:not(.is-sheet):dir(rtl) .plan-surface,
+    .plan-pane.is-sheet,
+    .plan-pane.is-sheet:dir(rtl) {
+      translate: none;
+    }
   }
 }
 
@@ -2198,6 +2413,9 @@ html, body {
 }
 
 @media (pointer: coarse) {
+  .plan-resizer {
+    inline-size: 14px;
+  }
   .icon-btn:not(.icon-btn-sm) {
     min-inline-size: 44px;
     min-block-size: 44px;

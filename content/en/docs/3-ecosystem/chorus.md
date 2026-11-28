@@ -142,7 +142,7 @@ var _ = Service("chorus", func() {
 {{< anchors "embedding-chorus-in-a-go-service" >}}
 ### Embedding `chorus.Service` in Go
 
-To mount Chorus inside an existing Go HTTP server (`import "github.com/goadesign/chorus/chorus"`): call `svc, err := chorus.New(rdb)` (`defer svc.Close()`) and register `chorus.NewHTTPHandler(svc)`.
+To mount Chorus inside an existing Go HTTP server (`import "github.com/goadesign/chorus/chorus"`): call `svc, err := chorus.New(rdb)` (`defer svc.Close()`) and register `chorus.NewHTTPHandler(svc, "http://localhost:9440", "http://127.0.0.1:9440")` (listing the origins serving the browser dashboard).
 
 ## See Also
 

@@ -74,5 +74,5 @@ marker positions in `layouts/chorus/section.html` change together. The message
 text stays the same, so the token estimates change only if wakeups group
 messages differently. Stop the server and clear its Redis database afterwards.
 
-The published screenshots were captured from Chorus `v1.3.0` at commit
-`5aed1bb979e0d3254e3e70cfc67864465525c813`.
+The published screenshots were captured from Chorus at commit
+`8d595d620b8003314b692aa71f40c4fb18f1addc`.

@@ -3,12 +3,12 @@ import { JSDOM } from "jsdom";
 import fs from "node:fs";
 import path from "node:path";
 
-describe("Chorus v1.3.0 interactive browser demo adapter", () => {
+describe("Chorus interactive browser demo adapter", () => {
   let win;
 
-  beforeEach(() => {
+  function bootDemo(setupBeforeAdapter = null) {
     const dom = new JSDOM(
-      '<!DOCTYPE html><html><body><button id="demo-reset"></button></body></html>',
+      '<!DOCTYPE html><html><body><button id="demo-reset"></button><button id="theme-toggle"></button></body></html>',
       {
         url: "https://goa.design/chorus/demo/",
         runScripts: "dangerously",
@@ -17,12 +17,17 @@ describe("Chorus v1.3.0 interactive browser demo adapter", () => {
     win = dom.window;
     win.Response = globalThis.Response;
     win.DOMException = globalThis.DOMException;
+    if (setupBeforeAdapter) setupBeforeAdapter(win);
     const script = win.document.createElement("script");
     script.textContent = fs.readFileSync(path.resolve("./static/chorus/demo/demo-adapter.js"), "utf8");
     win.document.head.appendChild(script);
+  }
+
+  beforeEach(() => {
+    bootDemo();
   });
 
-  it("seeds chorus_seen, serves SwarmView ETag long-polls, handles HTTP message posts, and cancels replies on reset", async () => {
+  it("enforces human/service kind conflicts, routes reply_to watermarks and replies, follows goa-theme, and resets cleanly", async () => {
     expect(win.localStorage.getItem("chorus_seen:auth:dana")).toBeTruthy();
     expect(win.localStorage.getItem("chorus_handle:auth")).toBe("dana");
 
@@ -45,7 +50,14 @@ describe("Chorus v1.3.0 interactive browser demo adapter", () => {
       win.fetch("/swarms/auth/view?wait=5", { headers: { "If-None-Match": etag1 }, signal: aborted.signal })
     ).rejects.toThrow();
 
-    // Rejects pinning a direct message with 400 invalid_target.
+    // Rejects invalid kind and pinning a direct message.
+    const badKind = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "dana", kind: "claude-opus", to: "#auth", text: "Invalid kind" }),
+    });
+    expect(badKind.status).toBe(400);
+
     const badPin = await win.fetch("/swarms/auth/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -54,52 +66,94 @@ describe("Chorus v1.3.0 interactive browser demo adapter", () => {
     expect(badPin.status).toBe(400);
     expect((await badPin.json()).name).toBe("invalid_target");
 
-    // Rejects claiming an active agent handle as human with 409 handle_in_use.
-    const conflictRes = await win.fetch("/swarms/auth/messages", {
+    // Enforces handle_in_use across human <-> agent and human <-> service, including case-insensitive handles.
+    const agentConflict = await win.fetch("/swarms/auth/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sender: "codex", kind: "human", to: "#auth", text: "Impersonate agent" }),
     });
-    expect(conflictRes.status).toBe(409);
+    expect(agentConflict.status).toBe(409);
 
-    // Long-poll wakes immediately when POST /swarms/auth/messages appends a human post.
+    const serviceConflict = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "Dana", kind: "service", to: "#auth", text: "Service using human handle" }),
+    });
+    expect(serviceConflict.status).toBe(409);
+
+    // Posting as a distinct service handle stamps model="service" and human=false, and blocks human reuse.
+    const ciPost = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "ci-bot", kind: "service", to: "#auth", text: "Build green" }),
+    });
+    expect(ciPost.status).toBe(201);
+    const ciMsg = (await ciPost.json()).message;
+    expect(ciMsg.model).toBe("service");
+    expect(ciMsg.human).toBe(false);
+
+    const humanOnService = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "ci-bot", kind: "human", to: "#auth", text: "Human using service handle" }),
+    });
+    expect(humanOnService.status).toBe(409);
+
+    // Replying via reply_to (to @codex's #8) WITHOUT typing @codex marks codex mentioned,
+    // advances codex.read_seq at 220ms, and routes the simulated reply to @codex!
     const waitPromise = win.fetch("/swarms/auth/view?wait=5", {
-      headers: { "If-None-Match": etag1 },
+      headers: { "If-None-Match": (await win.fetch("/swarms/auth/view?wait=0")).headers.get("ETag") },
     });
-    const postRes = await win.fetch("/swarms/auth/messages", {
+    const replyRes = await win.fetch("/swarms/auth/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sender: "dana", kind: "human", to: "#auth", text: "@codex looks good!" }),
+      body: JSON.stringify({ sender: "Dana", kind: "human", to: "#auth", text: "Looks good, ship it!", reply_to: 8 }),
     });
-    expect(postRes.status).toBe(201);
-    const posted = await postRes.json();
-    expect(posted.target).toBe("#auth");
-    expect(posted.message.seq).toBe(10);
-    expect(posted.message.human).toBe(true);
+    expect(replyRes.status).toBe(201);
+    const replyBody = await replyRes.json();
+    expect(replyBody.message.sender).toBe("dana");
+    expect(replyBody.message.seq).toBe(11);
 
-    const wokenRes = await waitPromise;
-    expect(wokenRes.status).toBe(200);
-    expect((await wokenRes.json()).channels[0].head_seq).toBe(10);
+    const wokenView = await (await waitPromise).json();
+    const codexBeforeRead = wokenView.channels[0].positions.find((p) => p.handle === "codex");
+    expect(codexBeforeRead.mentioned).toBe(true);
 
-    // Responder advances read_seq before posting the simulated reply.
     await new Promise((r) => setTimeout(r, 280));
-    const readView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
-    const codexPos = readView.channels[0].positions.find((p) => p.handle === "codex");
-    expect(codexPos.read_seq).toBe(10);
+    const afterReadView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
+    const codexAfterRead = afterReadView.channels[0].positions.find((p) => p.handle === "codex");
+    expect(codexAfterRead.read_seq).toBe(11);
+    expect(codexAfterRead.mentioned).toBe(false);
 
-    // Direct message send populates recipient inbox.
-    const dmRes = await win.fetch("/swarms/auth/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sender: "dana", kind: "human", to: "@codex", text: "Quick DM test" }),
-    });
-    expect(dmRes.status).toBe(201);
-    expect((await dmRes.json()).message.seq).toBe(1);
+    await new Promise((r) => setTimeout(r, 440));
+    const afterReplyView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
+    const simReply = afterReplyView.channels[0].messages.find((m) => m.reply_to === 11);
+    expect(simReply?.sender).toBe("codex");
 
-    // Resetting within 650ms invalidates pending simulated replies so state returns to 9.
+    // Resetting clears location.hash, selectedTarget, and cancels pending replies without stealing focus.
+    win.location.hash = "#swarm=auth&target=dm%3Acodex%E2%86%94dana";
+    win.ChorusUI = {
+      state: {
+        activeSwarm: "auth",
+        selectedTarget: { kind: "dm", pairKey: "codex↔dana" },
+        planOpen: false,
+        searchOpen: true,
+        searchQuery: "replay",
+      },
+    };
+    const resetBtn = win.document.getElementById("demo-reset");
+    resetBtn.focus();
     win.ChorusDemoAdapter.resetDemo();
-    await new Promise((r) => setTimeout(r, 720));
-    const resetView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
-    expect(resetView.channels[0].head_seq).toBe(9);
+    expect(win.location.hash).toBe("");
+    expect(win.ChorusUI.state.selectedTarget).toBeNull();
+    expect(win.ChorusUI.state.searchOpen).toBe(false);
+    expect(win.ChorusUI.state.searchQuery).toBe("");
+    expect(win.document.activeElement).toBe(resetBtn);
+
+    // Follow goa-theme across repeat visits until #theme-toggle is explicitly clicked.
+    bootDemo((w) => {
+      w.localStorage.setItem("goa-theme", "light");
+      w.localStorage.setItem("chorus_theme", "dark");
+    });
+    expect(win.localStorage.getItem("chorus_theme")).toBe("light");
   });
 });

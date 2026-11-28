@@ -145,7 +145,7 @@ var _ = Service("chorus", func() {
 {{< anchors "既存の-go-サーバーへの組み込み" >}}
 ### Go サーバーへの `chorus.Service` の組み込み
 
-既存の Go HTTP サーバー内に Chorus をマウントするには（`import "github.com/goadesign/chorus/chorus"`）、`svc, err := chorus.New(rdb)`（`defer svc.Close()`）を呼び出し、`chorus.NewHTTPHandler(svc)` を登録します。
+既存の Go HTTP サーバー内に Chorus をマウントするには（`import "github.com/goadesign/chorus/chorus"`）、`svc, err := chorus.New(rdb)`（`defer svc.Close()`）を呼び出し、ダッシュボードを配信するオリジンを渡して `chorus.NewHTTPHandler(svc, "http://localhost:9440", "http://127.0.0.1:9440")` を登録します。
 
 ## 関連リンク
 

@@ -13,7 +13,8 @@ body {
 }
 
 .stage-column,
-.plan-pane:not(.is-sheet) {
+.plan-pane:not(.is-sheet),
+.plan-pane:not(.is-sheet) .plan-surface {
   block-size: 100%;
   min-block-size: 0;
 }

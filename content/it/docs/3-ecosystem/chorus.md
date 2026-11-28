@@ -145,7 +145,7 @@ var _ = Service("chorus", func() {
 {{< anchors "incorporare-chorus-in-un-servizio-go" >}}
 ### Incorporare `chorus.Service` in Go
 
-Per montare Chorus dentro un server HTTP Go esistente (`import "github.com/goadesign/chorus/chorus"`): chiama `svc, err := chorus.New(rdb)` (`defer svc.Close()`) e registra `chorus.NewHTTPHandler(svc)`.
+Per montare Chorus dentro un server HTTP Go esistente (`import "github.com/goadesign/chorus/chorus"`): chiama `svc, err := chorus.New(rdb)` (`defer svc.Close()`) e registra `chorus.NewHTTPHandler(svc, "http://localhost:9440", "http://127.0.0.1:9440")` (includendo le origini che servono la dashboard web).
 
 ## Vedi anche
 

@@ -425,22 +425,38 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await page.locator('#btn-toggle-plan').click();
   await expect(page.locator('#plan-pane')).toBeVisible();
   await expect(page.locator('#plan-pane')).toContainText('single-use passkey challenges');
+  const resizer = page.locator('#plan-pane .plan-resizer');
+  await expect(resizer).toHaveAttribute('role', 'separator');
+  const initialNow = Number(await resizer.getAttribute('aria-valuenow'));
+  await resizer.focus();
+  await page.keyboard.press('ArrowLeft');
+  expect(Number(await resizer.getAttribute('aria-valuenow'))).toBeGreaterThan(initialNow);
 
   await page.locator('#swarm-select').selectOption('chorus');
   await expect(page.locator('#active-title')).toHaveText('#chorus');
   await page.locator('#swarm-select').selectOption('auth');
   await expect(page.locator('#active-title')).toHaveText('#auth');
 
-  await page.locator('#send-text').fill('@codex can you verify expiry status code?\n\n| Case | Expected |\n| --- | --- |\n| Expired | 401 |');
+  // Replying via reply_to without repeating @codex in the body routes to @codex and resolves .waiting-row.
+  await page.locator('[data-focus-key="reply:#auth:8"]').click({ force: true });
+  await expect(page.locator('#composer-context-bar')).toBeVisible();
+  await page.locator('#send-text').fill('Can we also verify expiry status code?\n\n| Case | Expected |\n| --- | --- |\n| Expired | 401 |');
   await page.locator('#btn-send').click();
   await expect(page.locator('#message-stream .waiting-row')).toBeVisible();
   await expect(page.locator('#message-stream .md-table-wrap table')).toContainText('401');
-  await expect(page.locator('#message-stream')).toContainText('Acknowledged in', { timeout: 5000 });
+  await expect(page.locator('#message-stream .message-row').last()).toContainText('@codex', { timeout: 5000 });
+  await expect(page.locator('#message-stream .message-row').last()).toContainText('Acknowledged in #auth');
 
+  // Opening a new DM and resetting returns cleanly to #auth without stealing focus from #demo-reset.
+  await page.locator('[data-focus-key="team:codex"]').click();
+  await page.locator('[data-focus-key="dm:codex"]').click();
+  await expect(page.locator('#active-title')).toContainText('codex');
   await page.locator('#demo-reset').focus();
   await page.keyboard.press('Enter');
+  await expect(page.locator('#active-title')).toHaveText('#auth');
   await expect(page.locator('#plan-pane')).toBeHidden();
-  await expect(page.locator('#message-stream')).not.toContainText('can you verify expiry status code?');
+  await expect(page.locator('#message-stream')).not.toContainText('Can we also verify expiry status code?');
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('demo-reset');
 });
 
 

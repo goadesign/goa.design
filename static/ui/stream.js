@@ -14,6 +14,7 @@
     cleanPinHeadline,
     captureScrollSnapshot,
     restoreScrollSnapshot,
+    syncPlanResizer,
   });
 
   // GFM alert callout labels keyed by lowercase alert kind.
@@ -35,6 +36,264 @@
 
   // Track user-expanded long messages across live poll refreshes.
   const expandedLongMessages = new Set();
+
+  // Resizable Channel Plan split-pane bounds and localStorage key.
+  const PLAN_MIN_WIDTH_PX = 352;
+  const PLAN_SPLIT_FLOOR_PX = 302;
+  const PLAN_STAGE_FLOOR_PX = 440;
+  const PLAN_STEP_PX = 24;
+  const PLAN_LARGE_STEP_PX = 64;
+  const PLAN_WIDTH_STORAGE_KEY = "chorus_plan_width";
+
+  // planShells caches the persistent { resizer, surface, closeToken, clearAfterClose, cancelDrag }
+  // wrapper per #plan-pane node so live ETag polls never recreate the drag separator mid-gesture.
+  const planShells = new WeakMap();
+
+  // setCssCustomProp sets or removes a CSS custom property across real browsers and VM test doubles.
+  function setCssCustomProp(node, name, value) {
+    if (!node?.style) return;
+    if (value === null || value === undefined || value === "") {
+      if (typeof node.style.removeProperty === "function") node.style.removeProperty(name);
+      else delete node.style[name];
+      return;
+    }
+    if (typeof node.style.setProperty === "function") node.style.setProperty(name, value);
+    else node.style[name] = value;
+  }
+
+  // planWidthBounds computes [minW, maxW] and defaultW for the desktop Plan split pane,
+  // reading --sidebar-w when available so custom shell embeds stay aligned with styles.css.
+  function planWidthBounds(root) {
+    const vw = Number(window.innerWidth) || 1280;
+    const cssSidebar = root && typeof getComputedStyle === "function"
+      ? parseFloat(getComputedStyle(root).getPropertyValue?.("--sidebar-w"))
+      : NaN;
+    const sidebarW = vw < 768
+      ? 0
+      : (Number.isFinite(cssSidebar) && cssSidebar > 0 ? cssSidebar : (vw <= 1120 ? 218 : 248));
+    const maxW = Math.max(PLAN_SPLIT_FLOOR_PX, Math.round(vw - sidebarW - PLAN_STAGE_FLOOR_PX));
+    const minW = Math.min(PLAN_MIN_WIDTH_PX, maxW);
+    const defaultW = Math.min(maxW, Math.max(minW, Math.round(Math.min(520, Math.max(400, vw * 0.32)))));
+    return { minW, maxW, defaultW };
+  }
+
+  // applyPlanUserWidth applies and optionally persists a user-chosen Plan width in pixels.
+  function applyPlanUserWidth(root, px, persist = true) {
+    if (!root) return;
+    const { minW, maxW } = planWidthBounds(root);
+    const clamped = Math.min(maxW, Math.max(minW, Math.round(px)));
+    setCssCustomProp(root, "--plan-user-w", `${clamped}px`);
+    root.dataset.userWidth = String(clamped);
+    if (persist) {
+      try {
+        localStorage.setItem(PLAN_WIDTH_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage restrictions.
+      }
+    }
+    return clamped;
+  }
+
+  // clearPlanUserWidth resets #plan-pane back to its responsive default width.
+  function clearPlanUserWidth(root) {
+    if (!root) return;
+    setCssCustomProp(root, "--plan-user-w", "");
+    delete root.dataset.userWidth;
+    try {
+      localStorage.removeItem(PLAN_WIDTH_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
+
+  // syncPlanResizer updates ARIA range attributes on #plan-pane's vertical separator
+  // and cancels any in-flight desktop drag when entering < 960px sheet mode.
+  function syncPlanResizer(root) {
+    const shell = root ? planShells.get(root) : null;
+    if (!root || !shell) return;
+    if (root.classList.contains("is-sheet")) {
+      shell.cancelDrag();
+    }
+    const { minW, maxW, defaultW } = planWidthBounds(root);
+    const saved = Number(root.dataset?.userWidth) || 0;
+    const current = Math.min(maxW, Math.max(minW, saved > 0 ? saved : defaultW));
+    shell.resizer.setAttribute("aria-valuemin", String(minW));
+    shell.resizer.setAttribute("aria-valuemax", String(maxW));
+    shell.resizer.setAttribute("aria-valuenow", String(current));
+    shell.resizer.setAttribute("aria-valuetext", `${current} pixels`);
+  }
+
+  // ensurePlanShell lazily constructs the persistent resize handle and content
+  // surface inside #plan-pane, restoring any saved width from localStorage.
+  function ensurePlanShell(root) {
+    let shell = planShells.get(root);
+    if (shell) return shell;
+
+    try {
+      const stored = Number(localStorage.getItem(PLAN_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored >= PLAN_SPLIT_FLOOR_PX) {
+        setCssCustomProp(root, "--plan-user-w", `${Math.round(stored)}px`);
+        root.dataset.userWidth = String(Math.round(stored));
+      }
+    } catch {
+      // Ignore storage restrictions.
+    }
+
+    const resizer = element("div", "plan-resizer");
+    resizer.setAttribute("role", "separator");
+    resizer.setAttribute("aria-orientation", "vertical");
+    resizer.setAttribute("aria-controls", root.id || "plan-pane");
+    resizer.setAttribute("aria-label", "Resize Channel Plan pane");
+    resizer.title = "Drag to resize · Double-click to reset";
+    resizer.tabIndex = 0;
+    resizer.dataset.focusKey = "plan-resizer";
+
+    let dragPointerId = null;
+    let dragOriginWidth = 0;
+    let dragMoved = false;
+
+    // finishDragGesture clears active drag state, global resize cursor lock, and pointer capture
+    // (guarding against browsers that already deactivated the pointer before pointercancel/pointerup).
+    const finishDragGesture = () => {
+      const pid = dragPointerId;
+      dragPointerId = null;
+      dragMoved = false;
+      root.classList.remove("is-resizing");
+      if (document.documentElement?.dataset?.resizing === "plan") {
+        delete document.documentElement.dataset.resizing;
+      }
+      if (pid !== null && (!resizer.hasPointerCapture || resizer.hasPointerCapture(pid))) {
+        try {
+          resizer.releasePointerCapture?.(pid);
+        } catch {
+          // Pointer was already deactivated by the browser.
+        }
+      }
+    };
+
+    // commitDrag persists the user-chosen width only when the pointer moved during the gesture.
+    const commitDrag = (ev) => {
+      if (dragPointerId === null || (ev?.pointerId !== undefined && ev.pointerId !== dragPointerId)) return;
+      const moved = dragMoved;
+      finishDragGesture();
+      if (moved) {
+        const saved = Number(root.dataset.userWidth);
+        if (Number.isFinite(saved) && saved > 0) {
+          applyPlanUserWidth(root, saved, true);
+        }
+      }
+      syncPlanResizer(root);
+    };
+
+    // cancelDrag aborts an active drag without persisting, restoring pre-drag width in memory.
+    const cancelDrag = (ev) => {
+      if (dragPointerId === null) {
+        root.classList.remove("is-resizing");
+        if (document.documentElement?.dataset?.resizing === "plan") {
+          delete document.documentElement.dataset.resizing;
+        }
+        return;
+      }
+      if (ev?.pointerId !== undefined && ev.pointerId !== dragPointerId) return;
+      const prev = dragOriginWidth;
+      finishDragGesture();
+      if (prev > 0) {
+        setCssCustomProp(root, "--plan-user-w", `${prev}px`);
+        root.dataset.userWidth = String(prev);
+      } else {
+        setCssCustomProp(root, "--plan-user-w", "");
+        delete root.dataset.userWidth;
+      }
+      syncPlanResizer(root);
+    };
+
+    resizer.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      if (dragPointerId !== null || root.classList.contains("is-sheet")) return;
+      ev.preventDefault();
+      dragPointerId = ev.pointerId ?? 1;
+      dragOriginWidth = Number(root.dataset.userWidth) || 0;
+      dragMoved = false;
+      root.classList.add("is-resizing");
+      if (document.documentElement?.dataset) {
+        document.documentElement.dataset.resizing = "plan";
+      }
+      try {
+        resizer.setPointerCapture?.(dragPointerId);
+      } catch {
+        // Synthetic or already-released pointer events may not hold an active pointer entry.
+      }
+      resizer.focus?.({ preventScroll: true });
+    });
+
+    resizer.addEventListener("pointermove", (ev) => {
+      if (dragPointerId === null || (ev.pointerId !== undefined && ev.pointerId !== dragPointerId)) return;
+      if (root.classList.contains("is-sheet")) {
+        cancelDrag();
+        return;
+      }
+      dragMoved = true;
+      const shellEl = document.getElementById("app-shell") || root.parentElement;
+      const shellRect = shellEl?.getBoundingClientRect?.() || {
+        left: 0,
+        right: Number(window.innerWidth) || 1280,
+      };
+      const rtl = typeof getComputedStyle === "function" && getComputedStyle(root)?.direction === "rtl";
+      const proposed = rtl
+        ? (Number(ev.clientX) || 0) - shellRect.left
+        : shellRect.right - (Number(ev.clientX) || 0);
+      applyPlanUserWidth(root, proposed, false);
+      syncPlanResizer(root);
+    });
+
+    resizer.addEventListener("pointerup", commitDrag);
+    resizer.addEventListener("pointercancel", cancelDrag);
+    resizer.addEventListener("lostpointercapture", cancelDrag);
+
+    resizer.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      clearPlanUserWidth(root);
+      syncPlanResizer(root);
+    });
+
+    resizer.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && dragPointerId !== null) {
+        ev.preventDefault();
+        ev.stopPropagation?.();
+        cancelDrag();
+        return;
+      }
+      if (root.classList.contains("is-sheet")) return;
+      const { minW, maxW, defaultW } = planWidthBounds(root);
+      const rawSaved = Number(root.dataset.userWidth) || 0;
+      const cur = Math.min(maxW, Math.max(minW, rawSaved > 0 ? rawSaved : defaultW));
+      const step = ev.shiftKey ? PLAN_LARGE_STEP_PX : PLAN_STEP_PX;
+      const rtl = typeof getComputedStyle === "function" && getComputedStyle(root)?.direction === "rtl";
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+        ev.preventDefault();
+        const widen = rtl ? ev.key === "ArrowRight" : ev.key === "ArrowLeft";
+        applyPlanUserWidth(root, cur + (widen ? step : -step), true);
+        syncPlanResizer(root);
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        applyPlanUserWidth(root, maxW, true);
+        syncPlanResizer(root);
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        applyPlanUserWidth(root, minW, true);
+        syncPlanResizer(root);
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        clearPlanUserWidth(root);
+        syncPlanResizer(root);
+      }
+    });
+
+    const surface = element("div", "plan-surface");
+    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag };
+    planShells.set(root, shell);
+    return shell;
+  }
 
   // stepCodeFence updates a mutable { char, len } fenced-code-block tracker
   // for one line (at any list/blockquote indentation, including list-bullet
@@ -1424,29 +1683,77 @@
   }
 
   // renderPlanPane populates the read-only right-side Plan split pane (or sheet
-  // on compact/mobile) for the active channel's pinned plan.
+  // on compact/mobile) for the active channel's pinned plan, preserving rendered
+  // content during smooth exit transitions and keeping the drag separator mounted
+  // across live poll updates.
   function renderPlanPane(root, state, actions) {
     if (!root) return;
+    root.classList.toggle("is-sheet", (Number(window.innerWidth) || 1280) < 960);
+    const shell = ensurePlanShell(root);
     const channel = state.selectedTarget?.kind === "channel"
-      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
-      : (state.view?.channels || [])[0] || null;
+      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name) || null
+      : null;
 
     if (!state.planOpen || !channel?.pin) {
-      root.hidden = true;
+      shell.cancelDrag();
+      shell.clearAfterClose = !channel?.pin;
       root.inert = true;
-      root.replaceChildren();
-      delete root.dataset.pinKey;
-      delete root.dataset.pinSeq;
+      const clearUnpinnedSurface = () => {
+        if (shell.clearAfterClose) {
+          shell.surface.replaceChildren();
+          delete root.dataset.pinKey;
+          delete root.dataset.pinSeq;
+          shell.clearAfterClose = false;
+        }
+      };
+      if (root.hidden) {
+        clearUnpinnedSurface();
+        return;
+      }
+      if (root.getAttribute("data-closing") !== null) {
+        return;
+      }
+      root.setAttribute("data-closing", "");
+      const animations = typeof root.getAnimations === "function" ? root.getAnimations({ subtree: true }) : [];
+      if (animations.length === 0) {
+        root.removeAttribute("data-closing");
+        root.hidden = true;
+        clearUnpinnedSurface();
+        return;
+      }
+      const token = ++shell.closeToken;
+      let fallbackTimer = 0;
+      void Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((resolve) => {
+          fallbackTimer = setTimeout(resolve, 400);
+        }),
+      ]).finally(() => {
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+      }).then(() => {
+        if (shell.closeToken === token && root.getAttribute("data-closing") !== null) {
+          root.removeAttribute("data-closing");
+          root.hidden = true;
+          clearUnpinnedSurface();
+        }
+      });
       return;
     }
 
+    shell.closeToken += 1;
+    shell.clearAfterClose = false;
+    root.removeAttribute("data-closing");
     root.hidden = false;
     root.inert = false;
+    if (shell.resizer.parentElement !== root || shell.surface.parentElement !== root) {
+      root.replaceChildren(shell.resizer, shell.surface);
+    }
+    syncPlanResizer(root);
 
     const pin = channel.pin;
     const key = `${state.activeSwarm}:${channel.name}`;
     const samePin = root.dataset.pinKey === key && root.dataset.pinSeq === String(pin.seq);
-    const prevOpenMdDetails = samePin ? captureOpenMdDetails(root) : null;
+    const prevOpenMdDetails = samePin ? captureOpenMdDetails(shell.surface) : null;
     root.dataset.pinKey = key;
     root.dataset.pinSeq = String(pin.seq);
 
@@ -1470,7 +1777,7 @@
       : element("div", "pin-markdown-body message-body", formattedText(pin.text, `pin:${pinPrefix}:md`, actions, prevOpenMdDetails));
 
     const body = element("div", "plan-body scroller", authorLine, formatted);
-    replaceKeepingFocus(root, [header, body]);
+    replaceKeepingFocus(shell.surface, [header, body]);
   }
 
   // renderPinStructured separates Goal, Owners, and Verify sections cleanly.

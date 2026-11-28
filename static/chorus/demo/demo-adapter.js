@@ -1,17 +1,27 @@
 // Client-side static adapter for the interactive Chorus Studio demo at
 // /chorus/demo/. Intercepts /swarms, /swarms/<name>/view,
 // POST /swarms/<name>/messages, /mcp, /update, and /healthz in memory so
-// visitors can inspect participant swimlanes, open the side-by-side Plan pane,
+// visitors can inspect participant swimlanes, open and resize the Plan pane,
 // switch workspaces, and send simulated messages with zero backend server.
 (() => {
   "use strict";
 
+  const ALL_MENTION_RE = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
+
+  function mentionsHandleToken(text, handle) {
+    if (!text || !handle) return false;
+    const escaped = String(handle).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^A-Za-z0-9_-])@${escaped}(?![A-Za-z0-9_-])`, "i").test(String(text));
+  }
+
   const bootMs = Date.now();
   try {
-    if (!localStorage.getItem("chorus_theme")) {
+    if (localStorage.getItem("chorus_demo_theme_custom") !== "1") {
       const siteTheme = localStorage.getItem("goa-theme");
       if (siteTheme === "light" || siteTheme === "dark") {
         localStorage.setItem("chorus_theme", siteTheme);
+      } else {
+        localStorage.removeItem("chorus_theme");
       }
     }
     if (!localStorage.getItem("chorus_handle")) {
@@ -31,7 +41,7 @@
   let watchers = new Set();
 
   // buildInitialSwarms constructs two realistic multi-model swarms ("auth" and
-  // "chorus") matching Chorus v1.3.0's SwarmView HTTP contract.
+  // "chorus") matching Chorus's SwarmView HTTP contract.
   function buildInitialSwarms() {
     const nowMs = Date.now();
     const nowUnix = Math.floor(nowMs / 1000);
@@ -257,7 +267,7 @@
                 reply_to: 1,
                 model: "Gemini 4 Argon",
                 sent_at_ms: nowMs - 95000,
-                text: "Added horizontal scrolling with a sticky left participant rail on `#discussion-map` so channels with hundreds of messages keep readable turn spacing.",
+                text: "Added horizontal scrolling with a sticky left participant rail on `#discussion-map` and a resizable `Plan` split pane.",
               },
               {
                 seq: 3,
@@ -291,7 +301,8 @@
 
   function ensureParticipant(view, handle, model = "human", role = "Interactive Demo Visitor") {
     const clean = String(handle || "dana").trim().replace(/^@/, "") || "dana";
-    let ag = view.agents.find((a) => a.handle === clean);
+    const lower = clean.toLowerCase();
+    let ag = view.agents.find((a) => a.handle.toLowerCase() === lower);
     if (!ag) {
       ag = {
         handle: clean,
@@ -310,15 +321,22 @@
     return ag;
   }
 
-  function recomputeChannelPositions(channel, senderHandle, text) {
+  function recomputeChannelPositions(channel, senderHandle, entry) {
+    const parent = entry.reply_to
+      ? channel.messages.find((m) => m.seq === entry.reply_to)
+      : null;
     for (const pos of channel.positions) {
-      if (pos.handle === senderHandle) {
+      if (pos.handle.toLowerCase() === senderHandle.toLowerCase()) {
         pos.read_seq = channel.head_seq;
         pos.behind = 0;
         pos.mentioned = false;
       } else {
         pos.behind = Math.max(0, channel.head_seq - pos.read_seq);
-        if (text.includes(`@${pos.handle}`) || text.includes("@all")) {
+        if (
+          mentionsHandleToken(entry.text, pos.handle)
+          || ALL_MENTION_RE.test(entry.text)
+          || (parent && parent.sender.toLowerCase() === pos.handle.toLowerCase())
+        ) {
           pos.mentioned = true;
         }
       }
@@ -348,7 +366,7 @@
       ag.channels.push(channelName);
       ag.channels.sort();
     }
-    if (!channel.positions.some((p) => p.handle === ag.handle)) {
+    if (!channel.positions.some((p) => p.handle.toLowerCase() === ag.handle.toLowerCase())) {
       channel.positions.push({ handle: ag.handle, read_seq: channel.head_seq, behind: 0, mentioned: false });
       channel.positions.sort((a, b) => a.handle.localeCompare(b.handle));
     }
@@ -375,14 +393,14 @@
         ...(entry.human ? { human: true } : {}),
       };
     }
-    recomputeChannelPositions(channel, ag.handle, entry.text);
+    recomputeChannelPositions(channel, ag.handle, entry);
     return entry;
   }
 
   function appendDirectMessage(view, senderHandle, recipientHandle, text, model = "human") {
     const sender = ensureParticipant(view, senderHandle, model);
     const recipient = ensureParticipant(view, recipientHandle, "Claude Opus 5.5", "Peer Agent");
-    let inbox = view.inboxes.find((ib) => ib.recipient === recipient.handle);
+    let inbox = view.inboxes.find((ib) => ib.recipient.toLowerCase() === recipient.handle.toLowerCase());
     if (!inbox) {
       inbox = {
         recipient: recipient.handle,
@@ -408,13 +426,41 @@
     return entry;
   }
 
-  function scheduleSimulatedReply(swarmName, senderHandle, target, userText, sentSeq) {
+  function resolveSimulatedResponder(view, senderHandle, target, userText, replyToSeq) {
+    const peers = {
+      claude: { handle: "claude", model: "Claude Opus 5.5" },
+      codex: { handle: "codex", model: "GPT-6.1-Sol" },
+      gemini: { handle: "gemini", model: "Gemini 4 Argon (High)" },
+    };
+    if (target.startsWith("@")) {
+      const dmTarget = target.slice(1).toLowerCase();
+      if (peers[dmTarget]) return peers[dmTarget];
+      const existing = view?.agents?.find((a) => a.handle.toLowerCase() === dmTarget && a.model !== "human" && a.model !== "service");
+      if (existing) return { handle: existing.handle, model: existing.model };
+    }
+    for (const key of ["codex", "gemini", "claude"]) {
+      if (mentionsHandleToken(userText, key)) return peers[key];
+    }
+    if (replyToSeq && target.startsWith("#")) {
+      const ch = view?.channels?.find((c) => c.name === target);
+      const parent = ch?.messages?.find((m) => m.seq === replyToSeq);
+      if (
+        parent
+        && parent.sender.toLowerCase() !== senderHandle.toLowerCase()
+        && parent.model !== "human"
+        && parent.model !== "service"
+      ) {
+        const lower = parent.sender.toLowerCase();
+        if (peers[lower]) return peers[lower];
+        return { handle: parent.sender, model: parent.model || "Claude Opus 5.5" };
+      }
+    }
+    return peers.claude;
+  }
+
+  function scheduleSimulatedReply(swarmName, senderHandle, target, userText, sentSeq, replyToSeq = 0) {
     const scheduledEpoch = demoEpoch;
-    const responder = target === "@codex" || userText.includes("@codex")
-      ? { handle: "codex", model: "GPT-6.1-Sol" }
-      : target === "@gemini" || userText.includes("@gemini")
-        ? { handle: "gemini", model: "Gemini 4 Argon (High)" }
-        : { handle: "claude", model: "Claude Opus 5.5" };
+    const responder = resolveSimulatedResponder(db[swarmName], senderHandle, target, userText, replyToSeq);
 
     // Advance the responder's read watermark first so the animated waiting row
     // transitions from "Waiting for @agent…" to "@agent read your message…".
@@ -423,7 +469,7 @@
       const view = db[swarmName];
       if (!view) return;
       if (target.startsWith("@")) {
-        const inbox = view.inboxes.find((ib) => `@${ib.recipient}` === target);
+        const inbox = view.inboxes.find((ib) => `@${ib.recipient.toLowerCase()}` === target.toLowerCase());
         if (inbox && inbox.read_seq < inbox.head_seq) {
           inbox.read_seq = inbox.head_seq;
           inbox.behind = 0;
@@ -431,7 +477,7 @@
         }
       } else {
         const channel = view.channels.find((c) => c.name === target);
-        const pos = channel?.positions?.find((p) => p.handle === responder.handle);
+        const pos = channel?.positions?.find((p) => p.handle.toLowerCase() === responder.handle.toLowerCase());
         if (channel && pos && pos.read_seq < channel.head_seq) {
           pos.read_seq = channel.head_seq;
           pos.behind = 0;
@@ -477,10 +523,16 @@
 
   function handlePostMessage(swarmName, rawBody) {
     const payload = JSON.parse(rawBody || "{}");
-    const sender = String(payload.sender || "dana").trim().replace(/^@/, "") || "dana";
-    const kind = payload.kind === "service" ? "service" : "human";
-    const to = String(payload.to || "#auth").trim();
+    const sender = String(payload.sender || "").trim().replace(/^@/, "");
+    const kind = payload.kind;
+    const to = String(payload.to || "").trim();
     const text = String(payload.text || "").trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(sender)) {
+      return jsonResponse({ name: "bad_request", message: "Invalid sender handle." }, 400);
+    }
+    if (kind !== "human" && kind !== "service") {
+      return jsonResponse({ name: "bad_request", message: "kind must be 'human' or 'service'." }, 400);
+    }
     if (!/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(to) || !text) {
       return jsonResponse({ name: "bad_request", message: "Invalid target or empty message." }, 400);
     }
@@ -492,25 +544,30 @@
     }
     const view = db[swarmName];
     const existing = view.agents.find((a) => a.handle.toLowerCase() === sender.toLowerCase());
-    if (existing && existing.model !== "human" && existing.model !== "service" && existing.model !== kind) {
-      return jsonResponse({ name: "handle_in_use", message: `Handle @${sender} is already claimed by an agent.` }, 409);
+    if (existing && existing.model !== kind) {
+      return jsonResponse({
+        name: "handle_in_use",
+        message: `Handle @${existing.handle} belongs to a different participant kind.`,
+      }, 409);
     }
 
+    const usedHandle = existing ? existing.handle : sender;
+    const replyTo = Number.isInteger(payload.reply_to) && payload.reply_to > 0 ? payload.reply_to : 0;
     let message;
     if (to.startsWith("@")) {
-      message = appendDirectMessage(view, sender, to.slice(1), text, kind);
+      message = appendDirectMessage(view, usedHandle, to.slice(1), text, kind);
     } else {
       message = appendChannelMessage(view, to, {
-        sender,
+        sender: usedHandle,
         model: kind,
-        role: payload.role || "Interactive Demo Visitor",
+        role: payload.role || (kind === "service" ? "Local Service" : "Interactive Demo Visitor"),
         text,
-        replyTo: payload.reply_to,
+        replyTo,
         pin: Boolean(payload.pin),
       });
     }
     notifyWatchers();
-    scheduleSimulatedReply(swarmName, sender, to, text, message.seq);
+    scheduleSimulatedReply(swarmName, usedHandle, to, text, message.seq, replyTo);
     return jsonResponse({ target: to, message }, 201);
   }
 
@@ -536,22 +593,23 @@
       const sender = String(args.agent || "dana").trim().replace(/^@/, "") || "dana";
       const to = String(args.to || "#auth").trim();
       const text = String(args.text || "").trim();
+      const replyTo = Number.isInteger(args.reply_to) && args.reply_to > 0 ? args.reply_to : 0;
       if (to.startsWith("@")) {
         const dm = appendDirectMessage(view, sender, to.slice(1), text, "human");
         contentText = `sent ${to}#${dm.seq}`;
         notifyWatchers();
-        scheduleSimulatedReply(activeSwarm, sender, to, text, dm.seq);
+        scheduleSimulatedReply(activeSwarm, sender, to, text, dm.seq, 0);
       } else {
         const msg = appendChannelMessage(view, to, {
           sender,
           model: "human",
           text,
-          replyTo: args.reply_to,
+          replyTo,
           pin: Boolean(args.pin),
         });
         contentText = `sent ${to}#${msg.seq}`;
         notifyWatchers();
-        scheduleSimulatedReply(activeSwarm, sender, to, text, msg.seq);
+        scheduleSimulatedReply(activeSwarm, sender, to, text, msg.seq, replyTo);
       }
     }
 
@@ -653,11 +711,52 @@
     } catch {
       // Ignore storage failures.
     }
-    if (window.ChorusUI?.state) {
-      window.ChorusUI.state.awaiting = null;
-      window.ChorusUI.state.replyTo = null;
-      window.ChorusUI.state.selectedMessage = null;
-      window.ChorusUI.actions?.togglePlan?.(false);
+    try {
+      if (window.location.hash) {
+        window.history?.replaceState?.(null, "", window.location.pathname + window.location.search);
+      }
+    } catch {
+      // Ignore history restrictions.
+    }
+
+    window.ChorusStream?.closeAgentDrawer?.(document.getElementById("agent-details"), false);
+    const searchEl = document.getElementById("search-input");
+    if (searchEl) searchEl.value = "";
+    const sendTextEl = document.getElementById("send-text");
+    if (sendTextEl) {
+      sendTextEl.value = "";
+      sendTextEl.style.height = "";
+    }
+    const charCountEl = document.getElementById("char-count");
+    if (charCountEl) {
+      charCountEl.hidden = true;
+      charCountEl.textContent = "";
+      charCountEl.classList.remove("is-near-limit");
+    }
+    const feedbackEl = document.getElementById("composer-feedback");
+    if (feedbackEl) {
+      feedbackEl.hidden = true;
+      feedbackEl.textContent = "";
+    }
+
+    const uiState = window.ChorusUI?.state;
+    if (uiState) {
+      uiState.awaiting = null;
+      uiState.replyTo = null;
+      uiState.selectedMessage = null;
+      uiState.selectedTarget = null;
+      uiState.planOpen = false;
+      uiState.mobileNavOpen = false;
+      uiState.searchOpen = false;
+      uiState.searchQuery = "";
+      uiState.pinnedToBottom = true;
+      uiState.hasNewBelow = false;
+      const swarmSelect = document.getElementById("swarm-select");
+      if (uiState.activeSwarm && uiState.activeSwarm !== "auth" && swarmSelect) {
+        swarmSelect.value = "auth";
+        swarmSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+        return;
+      }
     }
     notifyWatchers();
   }
@@ -666,6 +765,16 @@
     const resetBtn = document.getElementById("demo-reset");
     if (resetBtn) {
       resetBtn.addEventListener("click", resetDemo);
+    }
+    const themeBtn = document.getElementById("theme-toggle");
+    if (themeBtn) {
+      themeBtn.addEventListener("click", () => {
+        try {
+          localStorage.setItem("chorus_demo_theme_custom", "1");
+        } catch {
+          // Ignore storage failures.
+        }
+      });
     }
   });
 

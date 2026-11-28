@@ -903,10 +903,12 @@
     toggleMobileNav(force) {
       const next = typeof force === "boolean" ? force : !state.mobileNavOpen;
       state.mobileNavOpen = next;
-      if (next) {
+      if (next && state.planOpen) {
         state.planOpen = false;
+        renderAll();
+      } else {
+        syncModalOverlays();
       }
-      syncModalOverlays();
       if (next) {
         document.getElementById("btn-close-sidebar")?.focus?.({ preventScroll: true });
       } else {
@@ -1431,9 +1433,7 @@
     }
     if (planPane) {
       planPane.classList.toggle("is-sheet", isSheetPlanViewport);
-      if (!planPane.hidden) {
-        planPane.inert = mobileNavModal;
-      }
+      planPane.inert = !state.planOpen || mobileNavModal;
     }
     if (stage) {
       stage.inert = mobileNavModal || mobilePlanModal;
@@ -2068,6 +2068,20 @@
     streamEl?.addEventListener("scroll", () => {
       updateJumpLatestButton({ fromScroll: true });
     }, { passive: true });
+    // Keep bottom scroll anchored as #stage-column widens or narrows during Plan slide/resize.
+    if (streamEl && typeof ResizeObserver === "function") {
+      let lastStreamW = Math.round(streamEl.clientWidth || 0);
+      const streamRo = new ResizeObserver(() => {
+        const nextW = Math.round(streamEl.clientWidth || 0);
+        if (nextW === lastStreamW) return;
+        lastStreamW = nextW;
+        if (state.pinnedToBottom && !smoothBottomScroll.active) {
+          scrollStreamToBottom(streamEl, false);
+        }
+        updateJumpLatestButton({ fromScroll: false });
+      });
+      streamRo.observe(streamEl);
+    }
     document.getElementById("btn-jump-latest")?.addEventListener("click", () => {
       actions.jumpToLatest();
     });
@@ -2141,6 +2155,7 @@
 
     window.addEventListener("resize", () => {
       syncModalOverlays();
+      window.ChorusStream?.syncPlanResizer?.(document.getElementById("plan-pane"));
       const streamEl = document.getElementById("message-stream");
       if (streamEl && state.pinnedToBottom) {
         scrollStreamToBottom(streamEl, false);
