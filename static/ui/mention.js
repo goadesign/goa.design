@@ -20,7 +20,6 @@
   const messageBox = document.getElementById("send-text");
   const list = document.getElementById("mention-suggestions");
   const status = document.getElementById("mention-status");
-  const chatSheet = document.getElementById("chat-sheet");
 
   // shown is null while the list is closed. Open, it holds where the @ sits
   // in the message, the handles listed, and the index of the highlighted one.
@@ -37,6 +36,25 @@
   // polls (such as 15-second presence heartbeats) do not detach option nodes
   // mid-click or reset the list's scroll position when nothing visible changed.
   let renderedSignature = "";
+
+  // activeTarget reads the composer's resolved target ("#channel" or "@agent").
+  function activeTarget() {
+    if (typeof window.ChorusUI?.composerTarget === "function") {
+      return String(window.ChorusUI.composerTarget() || "").trim();
+    }
+    return String(document.getElementById("send-target")?.value || "").trim();
+  }
+
+  // activeHandle reads the person's handle without a leading "@".
+  function activeHandle() {
+    const raw = typeof window.ChorusUI?.currentUserHandle === "function"
+      ? window.ChorusUI.currentUserHandle()
+      : "";
+    return String(raw || "")
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase();
+  }
 
   // refresh opens, updates, or closes the list to match the text before the
   // caret and the currently loaded swarm. When force is true (swarm poll or
@@ -86,8 +104,8 @@
     const view = window.ChorusUI?.state.view;
     if (!view) return [];
     const wanted = typed.toLowerCase();
-    const me = document.getElementById("send-handle").value.trim().replace(/^@/, "").toLowerCase();
-    const target = document.getElementById("send-target").value.trim();
+    const me = activeHandle();
+    const target = activeTarget();
     const position = (handle) => handle.toLowerCase().indexOf(wanted);
     const handles = (view.agents || [])
       .filter((agent) => {
@@ -137,7 +155,7 @@
   function draw(revealActive) {
     const { el, handleBadge, state } = window.ChorusUI;
     const agents = state.view?.agents || [];
-    const target = document.getElementById("send-target").value.trim();
+    const target = activeTarget();
     const specs = shown.handles.map((handle) => {
       const agent = handle === "all" ? null : agents.find((a) => a.handle === handle);
       return { handle, model: agent?.model || "", agent, note: suggestionNote(agent, target) };
@@ -179,8 +197,8 @@
     }
   }
 
-  // close hides the list, clears the live announcement, and restores the
-  // message box's ARIA attributes to describe the chat sheet.
+  // close hides the list, clears the live announcement, and removes popup ARIA
+  // attributes from the message box.
   function close() {
     if (!shown) return;
     shown = null;
@@ -189,9 +207,9 @@
     list.replaceChildren();
     if (status) status.textContent = "";
     messageBox.removeAttribute("aria-autocomplete");
-    messageBox.setAttribute("aria-controls", "chat-sheet");
-    messageBox.setAttribute("aria-expanded", String(!chatSheet.inert));
-    messageBox.setAttribute("aria-keyshortcuts", "ArrowUp Escape");
+    messageBox.removeAttribute("aria-controls");
+    messageBox.removeAttribute("aria-expanded");
+    messageBox.removeAttribute("aria-keyshortcuts");
   }
 
   // pick replaces the @ and the letters typed after it with @handle, followed
@@ -229,7 +247,8 @@
   // While the list is open it takes the unmodified keys that move through it,
   // choose from it, and close it. Refreshing first reconciles any caret move
   // that happened before keyup (such as key rollover after Home or ArrowLeft).
-  document.querySelector(".composer-card").addEventListener("keydown", (event) => {
+  const composerRoot = document.querySelector(".composer-card");
+  composerRoot.addEventListener("keydown", (event) => {
     if (!shown || event.target !== messageBox || event.isComposing) return;
     if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
     refresh();

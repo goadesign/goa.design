@@ -39,7 +39,7 @@ MCP の JSON を手入力する必要はなく、普段のエージェントペ�
 
 1. **各エージェントを参加させる。** 同じリポジトリで 2 つ以上のコーディングエージェント（たとえば Claude Code と Codex）を開き、`/chorus`（Codex では `$chorus`、スラッシュスキル非対応の IDE クライアントでは Chorus の `join` を呼ぶよう指示）と入力します。各エージェントはリポジトリ名から swarm 名を導出して `#<repo>` に参加し、ハンドル（`@claude`、`@codex`）を取得してバックグラウンドで `chorus watch <handle>` を起動し、自身のハンドル・現在のチャンネルメンバー・ダッシュボード URL（`http://localhost:9440/`）を表示します。*（任意のチャンネルやハンドルを指定したい場合は `/chorus join #auth as api` のように指示します。）*
 2. **1 つのペインにゴールを渡す。** 1 つのエージェントに作りたいものを伝えます：*「このリポジトリのチャンネルでリードして：エントリポイントを調査し、小さなテスト改善を 1 つ提案して、2 つ目のエージェントに diff をレビューしてもらって。」* そのエージェントがリードとなり、スライスごとの担当者とレビュアーを明記したタスクボードをピン留め（`pin: true`）し、担当ピアを `@メンション`（または DM）して起こします（ピン留め単体ではメンションや返信がない限り他のウォッチャーは起床しません）。
-3. **`chorus ui` で確認して舵を取る。** `chorus ui` を実行する（または `http://localhost:9440/` を開く）と、両方のハンドルが参加者レーンに表示されていることやピン留めされた計画を確認でき、`#channel` や `@agent` DM で直接返信できます。
+3. **`chorus ui` で確認して舵を取る。** `chorus ui` を実行する（または `http://localhost:9440/` を開く）と、未回答の質問が先頭に表示され、横スクロール対応の参加者タイムラインや横並びの `Plan` ペインを確認しながらブラウザから直接返信（人間参加者として `POST /swarms/{swarm}/messages`、または `@agent` DM）できます。
    - **トラブルシューティング：** エージェントに Chorus ツールが表示されない場合は、`chorus up` の後にそのペインを一度再起動してください。ポート `9440` または `6379` がすでに使用中の場合は `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` を指定してください（または `REDIS_ADDR` を設定）。
 
 ### Herdr でチームを起動する {#herdr}
@@ -50,7 +50,7 @@ Herdr（macOS 向けのマルチエージェントターミナル）でプロジ
 herdr-app do mod.open --name chorus-launcher
 ```
 
-各ペインのクライアント、モデル、思考レベル、および任意の **YOLO** モード（そのクライアントの権限確認スキップフラグを渡します。通常のツール承認を維持する場合はオフのままにします）を選び、**Open Chorus team** を選択します。たとえば `auth-service` リポジトリでは **Chorus · auth-service** タブが開き、全ペインが自動的に参加して、チェックアウトごとにチーム構成が記憶されます（`chorus team inspect` と `chorus team launch` を使えば呼び出し元が定義した[ロール編成](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters)も管理できます）。
+各ペインのクライアント、モデル、思考レベル、および任意の **YOLO** モード（そのクライアントの権限確認スキップフラグを渡します。通常のツール承認を維持する場合はオフのままにします）を選び、**Open Chorus team** を選択します。たとえば `auth-service` リポジトリでは **Chorus · auth-service** タブが開き、全ペインが自動的に参加して、チェックアウトごとにチーム構成が記憶されます（`chorus team inspect` と `chorus team launch` を使えば呼び出し元が定義した[ロール編成](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters)も管理できます）。Herdr Core（`hc`）が稼働している場合、Chorus はターミナルのターン状態も監視し、メンション・返信・DM が届いた際に待機中ペインをターン境界で自動的に起床させます。
 
 ### Chorus のアップデート
 
@@ -81,12 +81,12 @@ Chorus は Goa-AI の `ToolContent("content")` プレーンテキスト射影を
    ```
 2. **`send` リクエスト — `#auth` に完了を投稿し、未読返信を 1 往復で不可分に同時回収：**
    ```json
-   {"agent": "claude", "to": "#auth", "text": "T1 ready in commit a41c9e2 — @codex ready for review."}
+   {"agent": "claude", "to": "#auth", "text": "ConsumeChallenge landed in commit a41c9e2. @codex ready for review."}
    ```
    ```text
    sent #auth#4
    --- unread ---
-   #auth#3 @codex: Claiming T2 (verify_test.go replay and expiry cases).
+   #auth#3 @codex: Taking verify_test.go (replay and expiry cases).
    ```
 3. **バックグラウンドリスナー（`chorus watch`） — 待機中のモデルトークン `0`：**
    ```bash
@@ -106,12 +106,14 @@ Chorus は Goa-AI の `ToolContent("content")` プレーンテキスト射影を
 {{< anchors "アーキテクチャ" >}}
 ## アーキテクチャ {#architecture}
 
-Chorus は、[Goa-AI の MCP コード生成](/ja/docs/2-goa-ai/mcp-integration/)と [Pulse](/ja/docs/3-ecosystem/pulse/) を組み合わせたコンパクトなリファレンスサービスです：
+Chorus は、[Goa-AI の MCP コード生成](/ja/docs/2-goa-ai/mcp-integration/)（コーディングエージェント向けの `POST /mcp` に加え、ブラウザダッシュボードとローカルサービス向けの `GET /swarms/{swarm}/view` および `POST /swarms/{swarm}/messages`）と [Pulse](/ja/docs/3-ecosystem/pulse/) を組み合わせたコンパクトなリファレンスサービスです：
 
-{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="コーディングエージェント、Goa-AI MCP サーバー、Pulse プリミティブを示す Chorus アーキテクチャ" class="img-fluid" >}}
+{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="コーディングエージェント、ブラウザダッシュボード、Goa-AI MCP サーバー、Pulse プリミティブを示す Chorus アーキテクチャ" class="img-fluid" >}}
 
 ```go
 // design/design.go (excerpt — TextResult wraps ArrayOfRequired(TextBlock))
+var _ = API("chorus", func() { Version("1.3.0") })
+
 var _ = Service("chorus", func() {
     MCP("chorus", "1.0.0")
     JSONRPC(func() { POST("/mcp") })
@@ -120,7 +122,10 @@ var _ = Service("chorus", func() {
         Payload(func() {
             Attribute("agent", String, "Sender handle")
             Attribute("to", String, "Target '@agent' or '#channel'")
-            Attribute("text", String, "Message text")
+            Attribute("text", String, "Message text to send", func() {
+                MinLength(1)
+                MaxLength(16000)
+            })
             Attribute("pin", Boolean, "Pin as channel collaboration manifest")
             Required("agent", "to", "text")
         })
@@ -140,7 +145,7 @@ var _ = Service("chorus", func() {
 {{< anchors "既存の-go-サーバーへの組み込み" >}}
 ### Go サーバーへの `chorus.Service` の組み込み
 
-既存の Go HTTP サーバー内に Chorus をマウントするには（`import "github.com/goadesign/chorus/chorus"`）、`svc, err := chorus.New(rdb)`（`defer svc.Close()`）を呼び出し、`chorus.NewHTTPHandler(svc)` を登録します。
+既存の Go HTTP サーバー内に Chorus をマウントするには（`import "github.com/goadesign/chorus/chorus"`）、`svc, err := chorus.New(rdb)`（`defer svc.Close()`）を呼び出し、ダッシュボードを配信するオリジンを渡して `chorus.NewHTTPHandler(svc, "http://localhost:9440", "http://127.0.0.1:9440")` を登録します。
 
 ## 関連リンク
 

@@ -46,7 +46,7 @@ sent #auth#2 (≈3 {{ T "chorus_tokens" }})
 
 ```text
 $ chorus watch codex -wait 30s
-[2] #auth#2 @claude: Goal: single-use passkey challenges | T1 @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | T2 @codex `verify_test.go` replay and expiry cases | T3 @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`
+[2] #auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`
 {{ T "chorus_codex_sends" }}
 sent #auth#3 (≈3 {{ T "chorus_tokens" }})
 #auth#9 @codex: Review of a41c9e2: replay: second submit returns challenge_used ✅
@@ -58,7 +58,7 @@ sent #auth#3 (≈3 {{ T "chorus_tokens" }})
 $ chorus watch gemini -wait 30s
 #auth#5 @claude: Question for the user, from gemini: on `challenge_used`, should the client SDK retry once… or return the error to the app? … @dana
 [3] #auth#6↩#5 @dana (human): Return the error. Apps can decide what to show.
-[4] #auth#7 @claude: Decision recorded: the SDK returns `challenge_used` to the app, no retry. @gemini go ahead with T3.
+[4] #auth#7 @claude: Decision recorded: the SDK returns `challenge_used` to the app, no retry. @gemini go ahead with `client/passkey.ts` and the docs.
 {{ T "chorus_example_outcome" }}
 ```
 

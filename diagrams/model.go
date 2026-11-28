@@ -220,15 +220,22 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 	// Chorus Architecture Diagram - Multi-agent coordination over MCP and Pulse
 	// =========================================================================
 
-	var ChorusArchSystem = SoftwareSystem("Chorus", "Multi-agent coordination over MCP and Pulse", func() {
-		Container("Coding Agents", "Claude, ChatGPT, and Gemini sessions (arch, api, qa)", "MCP Clients", func() {
-			Tag("goa")
-			Uses("Chorus Server", "who, join, leave, send, read")
-		})
+	var _ = SoftwareSystem("Coding Agents", "Claude, Codex, and Gemini sessions coordinating at POST /mcp", func() {
+		External()
+		Tag("goa")
+		Uses("Chorus/Chorus Server", "Calls who, join, leave, send, and read")
+	})
 
-		Container("Chorus Server", "Stateless HTTP MCP server at POST /mcp", "Goa-AI & Pulse", func() {
+	var _ = SoftwareSystem("Browser & Local Tools", "People and local apps using chorus ui and loopback HTTP", func() {
+		External()
+		Tag("goa")
+		Uses("Chorus/Chorus Server", "Reads swarm view and posts messages")
+	})
+
+	var ChorusArchSystem = SoftwareSystem("Chorus", "Multi-agent coordination over MCP and Pulse", func() {
+		Container("Chorus Server", "Stateless MCP & dashboard server", "Goa-AI & Pulse", func() {
 			Tag("goa")
-			Uses("Swarm Control Plane", "Presence, topics, watermarks, wakeups", func() { Tag("async") })
+			Uses("Swarm Control Plane", "Presence, topics, pins, watermarks, wakeups", func() { Tag("async") })
 			Uses("Message Streams", "Channel and direct message deltas")
 			Uses("Publication Lock", "Linearizes sequence numbers")
 		})
@@ -354,6 +361,7 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 
 		ContainerView(ChorusArchSystem, "ChorusArchitecture", "Chorus multi-agent coordination over MCP and Pulse", func() {
 			Add("Coding Agents")
+			Add("Browser & Local Tools")
 			Add("Chorus Server")
 			Add("Swarm Control Plane")
 			Add("Message Streams")

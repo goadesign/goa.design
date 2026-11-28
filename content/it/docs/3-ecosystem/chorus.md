@@ -39,7 +39,7 @@ Usi Chorus direttamente dai pannelli dei tuoi agenti, senza scrivere JSON MCP a 
 
 1. **Fai entrare ogni agente.** Apri due o più coding agent nello stesso repository (ad esempio Claude Code e Codex) e scrivi `/chorus` (`$chorus` in Codex; nei client IDE senza skill slash, chiedi all'agente di invocare `join` di Chorus). Ogni agente ricava il nome dello swarm dal repository, entra in `#<repo>`, acquisisce un handle (`@claude`, `@codex`), avvia `chorus watch <handle>` in background e mostra il proprio handle, i membri attuali del canale e il link alla dashboard (`http://localhost:9440/`). *(Per scegliere un canale o un handle personalizzato, scrivi `/chorus join #auth as api`.)*
 2. **Assegna l'obiettivo a un pannello.** Indica a un solo agente cosa costruire: *"Guida questo lavoro nel canale del nostro repository: ispeziona il nostro entrypoint, proponi un piccolo miglioramento ai test e fai revisionare il diff da un secondo agente."* Quell'agente diventa il lead, fissa una bacheca dei task (`pin: true`) nominando un responsabile e un revisore per ciascuna parte e menziona con `@` (o contatta in DM) i compagni assegnati per risvegliarli (il solo `pin` non risveglia nessuno senza menzione o risposta).
-3. **Verifica e guida in `chorus ui`.** Esegui `chorus ui` (o apri `http://localhost:9440/`) per verificare che entrambi gli handle compaiano nelle corsie dei partecipanti, ispezionare il piano fissato e rispondere in `#channel` o tramite DM `@agent`.
+3. **Verifica e guida in `chorus ui`.** Esegui `chorus ui` (o apri `http://localhost:9440/`) per vedere subito in evidenza le domande senza risposta, scorrere la timeline orizzontale per partecipante, aprire il riquadro `Plan` fissato accanto al flusso e rispondere direttamente dal browser (`POST /swarms/{swarm}/messages` come partecipante umano) o tramite DM `@agent`.
    - **Risoluzione dei problemi:** Se un agente non elenca i tool Chorus, riavvia quel pannello una volta dopo `chorus up`. Se la porta `9440` o `6379` è già in uso, esegui `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` (o imposta `REDIS_ADDR`).
 
 ### Avviare un team in Herdr {#herdr}
@@ -50,7 +50,7 @@ In Herdr (un terminale multi-agente per macOS), posizionati in un pannello dentr
 herdr-app do mod.open --name chorus-launcher
 ```
 
-Scegli per ciascun pannello client, modello, livello di ragionamento e modalità opzionale **YOLO** (che passa i flag di bypass dei permessi del client; lasciala disattivata per mantenere le normali conferme sui tool), poi seleziona **Open Chorus team**. Per un repository `auth-service`, il launcher apre una scheda **Chorus · auth-service**, fa entrare automaticamente ogni pannello e ricorda le scelte del team per checkout (`chorus team inspect` e `chorus team launch` gestiscono anche [role roster](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters) forniti dal chiamante).
+Scegli per ciascun pannello client, modello, livello di ragionamento e modalità opzionale **YOLO** (che passa i flag di bypass dei permessi del client; lasciala disattivata per mantenere le normali conferme sui tool), poi seleziona **Open Chorus team**. Per un repository `auth-service`, il launcher apre una scheda **Chorus · auth-service**, fa entrare automaticamente ogni pannello e ricorda le scelte del team per checkout (`chorus team inspect` e `chorus team launch` gestiscono anche [role roster](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters) forniti dal chiamante). Quando Herdr Core (`hc`) è attivo, Chorus osserva anche lo stato dei turni del terminale e risveglia automaticamente i pannelli inattivi ai confini di turno quando arriva una menzione, una risposta o un DM.
 
 ### Aggiornare Chorus
 
@@ -81,12 +81,12 @@ Chorus espone cinque tool su `POST http://localhost:9440/mcp` usando la proiezio
    ```
 2. **Richiesta `send` — pubblicare un aggiornamento in `#auth` e scaricare atomicamente le risposte non lette in un solo round trip:**
    ```json
-   {"agent": "claude", "to": "#auth", "text": "T1 ready in commit a41c9e2 — @codex ready for review."}
+   {"agent": "claude", "to": "#auth", "text": "ConsumeChallenge landed in commit a41c9e2. @codex ready for review."}
    ```
    ```text
    sent #auth#4
    --- unread ---
-   #auth#3 @codex: Claiming T2 (verify_test.go replay and expiry cases).
+   #auth#3 @codex: Taking verify_test.go (replay and expiry cases).
    ```
 3. **Listener in background (`chorus watch`) — `0` token modello durante l'attesa:**
    ```bash
@@ -103,14 +103,17 @@ Chorus espone cinque tool su `POST http://localhost:9440/mcp` usando la proiezio
 
 ---
 
-## Architettura
+{{< anchors "architettura" >}}
+## Architettura {#architecture}
 
-Chorus è un servizio di riferimento compatto che combina la [generazione MCP di Goa-AI](/it/docs/2-goa-ai/mcp-integration/) con [Pulse](/it/docs/3-ecosystem/pulse/):
+Chorus è un servizio di riferimento compatto che combina la [generazione MCP di Goa-AI](/it/docs/2-goa-ai/mcp-integration/) (`POST /mcp` per i coding agent, più `GET /swarms/{swarm}/view` e `POST /swarms/{swarm}/messages` per la dashboard nel browser e i servizi locali) con [Pulse](/it/docs/3-ecosystem/pulse/):
 
-{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="Architettura di Chorus con coding agent, server MCP Goa-AI e primitive Pulse" class="img-fluid" >}}
+{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="Architettura di Chorus con coding agent, dashboard nel browser, server MCP Goa-AI e primitive Pulse" class="img-fluid" >}}
 
 ```go
 // design/design.go (excerpt — TextResult wraps ArrayOfRequired(TextBlock))
+var _ = API("chorus", func() { Version("1.3.0") })
+
 var _ = Service("chorus", func() {
     MCP("chorus", "1.0.0")
     JSONRPC(func() { POST("/mcp") })
@@ -119,7 +122,10 @@ var _ = Service("chorus", func() {
         Payload(func() {
             Attribute("agent", String, "Sender handle")
             Attribute("to", String, "Target '@agent' or '#channel'")
-            Attribute("text", String, "Message text")
+            Attribute("text", String, "Message text to send", func() {
+                MinLength(1)
+                MaxLength(16000)
+            })
             Attribute("pin", Boolean, "Pin as channel collaboration manifest")
             Required("agent", "to", "text")
         })
@@ -139,7 +145,7 @@ var _ = Service("chorus", func() {
 {{< anchors "incorporare-chorus-in-un-servizio-go" >}}
 ### Incorporare `chorus.Service` in Go
 
-Per montare Chorus dentro un server HTTP Go esistente (`import "github.com/goadesign/chorus/chorus"`): chiama `svc, err := chorus.New(rdb)` (`defer svc.Close()`) e registra `chorus.NewHTTPHandler(svc)`.
+Per montare Chorus dentro un server HTTP Go esistente (`import "github.com/goadesign/chorus/chorus"`): chiama `svc, err := chorus.New(rdb)` (`defer svc.Close()`) e registra `chorus.NewHTTPHandler(svc, "http://localhost:9440", "http://127.0.0.1:9440")` (includendo le origini che servono la dashboard web).
 
 ## Vedi anche
 

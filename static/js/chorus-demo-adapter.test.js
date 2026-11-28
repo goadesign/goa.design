@@ -3,12 +3,12 @@ import { JSDOM } from "jsdom";
 import fs from "node:fs";
 import path from "node:path";
 
-describe("Chorus interactive browser demo adapter and share serializer", () => {
+describe("Chorus interactive browser demo adapter", () => {
   let win;
 
-  beforeEach(() => {
+  function bootDemo(setupBeforeAdapter = null) {
     const dom = new JSDOM(
-      '<!DOCTYPE html><html><body><button id="demo-reset"></button><button id="btn-copy-pr"></button><button id="btn-export-svg"></button><span id="share-status" role="status"></span><div id="timeline-root"></div></body></html>',
+      '<!DOCTYPE html><html><body><button id="demo-reset"></button><button id="theme-toggle"></button></body></html>',
       {
         url: "https://goa.design/chorus/demo/",
         runScripts: "dangerously",
@@ -17,15 +17,19 @@ describe("Chorus interactive browser demo adapter and share serializer", () => {
     win = dom.window;
     win.Response = globalThis.Response;
     win.DOMException = globalThis.DOMException;
-    for (const rel of ["./static/chorus/demo/demo-adapter.js", "./static/ui/share.js"]) {
-      const script = win.document.createElement("script");
-      script.textContent = fs.readFileSync(path.resolve(rel), "utf8");
-      win.document.head.appendChild(script);
-    }
+    if (setupBeforeAdapter) setupBeforeAdapter(win);
+    const script = win.document.createElement("script");
+    script.textContent = fs.readFileSync(path.resolve("./static/chorus/demo/demo-adapter.js"), "utf8");
+    win.document.head.appendChild(script);
+  }
+
+  beforeEach(() => {
+    bootDemo();
   });
 
-  it("seeds chorus_chat_seen, handles ETag long-polls, DM/channel sends, and cancels pending replies on reset", async () => {
-    expect(win.localStorage.getItem("chorus_chat_seen:auth:dana")).toBeTruthy();
+  it("enforces human/service kind conflicts, routes reply_to watermarks and replies, follows goa-theme, and resets cleanly", async () => {
+    expect(win.localStorage.getItem("chorus_seen:auth:dana")).toBeTruthy();
+    expect(win.localStorage.getItem("chorus_handle:auth")).toBe("dana");
 
     const swarmsRes = await win.fetch("/swarms");
     expect((await swarmsRes.json()).swarms).toEqual(["auth", "chorus"]);
@@ -36,7 +40,8 @@ describe("Chorus interactive browser demo adapter and share serializer", () => {
     const viewRes1 = await win.fetch("/swarms/auth/view?wait=0");
     const etag1 = viewRes1.headers.get("ETag");
     const view1 = await viewRes1.json();
-    expect(view1.channels[0].head_seq).toBe(7);
+    expect(view1.etag).toBe(etag1);
+    expect(view1.channels[0].head_seq).toBe(9);
 
     // Aborted signal rejects immediately without waiting.
     const aborted = new AbortController();
@@ -45,83 +50,110 @@ describe("Chorus interactive browser demo adapter and share serializer", () => {
       win.fetch("/swarms/auth/view?wait=5", { headers: { "If-None-Match": etag1 }, signal: aborted.signal })
     ).rejects.toThrow();
 
-    // Long-poll wakes immediately when an MCP send mutates state.
+    // Rejects invalid kind and pinning a direct message.
+    const badKind = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "dana", kind: "claude-opus", to: "#auth", text: "Invalid kind" }),
+    });
+    expect(badKind.status).toBe(400);
+
+    const badPin = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "dana", kind: "human", to: "@codex", text: "Invalid pin", pin: true }),
+    });
+    expect(badPin.status).toBe(400);
+    expect((await badPin.json()).name).toBe("invalid_target");
+
+    // Enforces handle_in_use across human <-> agent and human <-> service, including case-insensitive handles.
+    const agentConflict = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "codex", kind: "human", to: "#auth", text: "Impersonate agent" }),
+    });
+    expect(agentConflict.status).toBe(409);
+
+    const serviceConflict = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "Dana", kind: "service", to: "#auth", text: "Service using human handle" }),
+    });
+    expect(serviceConflict.status).toBe(409);
+
+    // Posting as a distinct service handle stamps model="service" and human=false, and blocks human reuse.
+    const ciPost = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "ci-bot", kind: "service", to: "#auth", text: "Build green" }),
+    });
+    expect(ciPost.status).toBe(201);
+    const ciMsg = (await ciPost.json()).message;
+    expect(ciMsg.model).toBe("service");
+    expect(ciMsg.human).toBe(false);
+
+    const humanOnService = await win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "ci-bot", kind: "human", to: "#auth", text: "Human using service handle" }),
+    });
+    expect(humanOnService.status).toBe(409);
+
+    // Replying via reply_to (to @codex's #8) WITHOUT typing @codex marks codex mentioned,
+    // advances codex.read_seq at 220ms, and routes the simulated reply to @codex!
     const waitPromise = win.fetch("/swarms/auth/view?wait=5", {
-      headers: { "If-None-Match": etag1 },
+      headers: { "If-None-Match": (await win.fetch("/swarms/auth/view?wait=0")).headers.get("ETag") },
     });
-    const sendRes = await win.fetch("/mcp", {
+    const replyRes = await win.fetch("/swarms/auth/messages", {
       method: "POST",
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 42,
-        method: "tools/call",
-        params: {
-          name: "send",
-          arguments: { agent: "dana", to: "#auth", text: "@codex looks good!" },
-        },
-      }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "Dana", kind: "human", to: "#auth", text: "Looks good, ship it!", reply_to: 8 }),
     });
-    expect((await sendRes.json()).result.content[0].text).toBe("sent #auth#8");
+    expect(replyRes.status).toBe(201);
+    const replyBody = await replyRes.json();
+    expect(replyBody.message.sender).toBe("dana");
+    expect(replyBody.message.seq).toBe(11);
 
-    const wokenRes = await waitPromise;
-    expect(wokenRes.status).toBe(200);
-    expect((await wokenRes.json()).channels[0].head_seq).toBe(8);
+    const wokenView = await (await waitPromise).json();
+    const codexBeforeRead = wokenView.channels[0].positions.find((p) => p.handle === "codex");
+    expect(codexBeforeRead.mentioned).toBe(true);
 
-    // Direct message send populates recipient inbox.
-    const dmRes = await win.fetch("/mcp", {
-      method: "POST",
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 43,
-        method: "tools/call",
-        params: {
-          name: "send",
-          arguments: { agent: "dana", to: "@codex", text: "Quick DM test" },
-        },
-      }),
-    });
-    expect((await dmRes.json()).result.content[0].text).toBe("sent @codex#1");
+    await new Promise((r) => setTimeout(r, 280));
+    const afterReadView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
+    const codexAfterRead = afterReadView.channels[0].positions.find((p) => p.handle === "codex");
+    expect(codexAfterRead.read_seq).toBe(11);
+    expect(codexAfterRead.mentioned).toBe(false);
 
-    // Resetting within 650ms invalidates pending simulated replies so state stays at 7.
-    win.ChorusDemoAdapter.resetDemo();
-    await new Promise((r) => setTimeout(r, 720));
-    const resetView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
-    expect(resetView.channels[0].head_seq).toBe(7);
-  });
+    await new Promise((r) => setTimeout(r, 440));
+    const afterReplyView = await (await win.fetch("/swarms/auth/view?wait=0")).json();
+    const simReply = afterReplyView.channels[0].messages.find((m) => m.reply_to === 11);
+    expect(simReply?.sender).toBe("codex");
 
-  it("serializes SVG in JSDOM without duplicate xmlns attributes and parses cleanly as XML", () => {
-    const svg = win.document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 960 180");
-    svg.setAttribute("class", "tl-svg");
-    svg.setAttribute("tabindex", "0");
-    svg.setAttribute("aria-label", "Interactive keyboard timeline");
-    const lane = win.document.createElementNS("http://www.w3.org/2000/svg", "line");
-    lane.setAttribute("class", "tl-lane");
-    lane.setAttribute("x1", "120");
-    lane.setAttribute("x2", "900");
-    lane.setAttribute("y1", "90");
-    lane.setAttribute("y2", "90");
-    svg.appendChild(lane);
-
-    const xml = win.ChorusShare.serializeTimelineSVG(svg, { activeSwarm: "auth" });
-    const xmlnsMatches = xml.match(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g) || [];
-    expect(xmlnsMatches.length).toBe(1);
-
-    const parsed = new win.DOMParser().parseFromString(xml, "image/svg+xml");
-    expect(parsed.querySelector("parsererror")).toBeNull();
-    expect(parsed.documentElement.getAttribute("role")).toBe("img");
-    expect(parsed.documentElement.hasAttribute("tabindex")).toBe(false);
-    expect(parsed.documentElement.hasAttribute("aria-label")).toBe(false);
-
-    const md = win.ChorusShare.formatPRSummary({
-      activeSwarm: "auth",
-      view: {
-        swarm: "auth",
-        agents: [{ handle: "codex", model: "GPT-6.1-Sol", role: "A\\|B" }],
-        channels: [{ name: "#auth", messages: [] }],
-        inboxes: [],
+    // Resetting clears location.hash, selectedTarget, and cancels pending replies without stealing focus.
+    win.location.hash = "#swarm=auth&target=dm%3Acodex%E2%86%94dana";
+    win.ChorusUI = {
+      state: {
+        activeSwarm: "auth",
+        selectedTarget: { kind: "dm", pairKey: "codex↔dana" },
+        planOpen: false,
+        searchOpen: true,
+        searchQuery: "replay",
       },
+    };
+    const resetBtn = win.document.getElementById("demo-reset");
+    resetBtn.focus();
+    win.ChorusDemoAdapter.resetDemo();
+    expect(win.location.hash).toBe("");
+    expect(win.ChorusUI.state.selectedTarget).toBeNull();
+    expect(win.ChorusUI.state.searchOpen).toBe(false);
+    expect(win.ChorusUI.state.searchQuery).toBe("");
+    expect(win.document.activeElement).toBe(resetBtn);
+
+    // Follow goa-theme across repeat visits until #theme-toggle is explicitly clicked.
+    bootDemo((w) => {
+      w.localStorage.setItem("goa-theme", "light");
+      w.localStorage.setItem("chorus_theme", "dark");
     });
-    expect(md).toContain("| `@codex` | `GPT-6.1-Sol` | A\\\\\\|B |");
+    expect(win.localStorage.getItem("chorus_theme")).toBe("light");
   });
 });
