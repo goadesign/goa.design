@@ -454,12 +454,14 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await expect(page.locator('#message-stream .message-row').last()).toContainText('@codex', { timeout: 5000 });
   await expect(page.locator('#message-stream .message-row').last()).toContainText('Acknowledged in #auth');
 
-  // Collapsing Timeline, opening a new DM, and resetting returns cleanly to #auth with Timeline expanded and default Plan width without stealing focus from #demo-reset.
+  // Collapsing Timeline, opening a new DM, switching to the chorus workspace, and resetting returns cleanly to #auth with Timeline expanded and default Plan width without stealing focus from #demo-reset.
   await page.locator('#btn-toggle-map').click();
   await expect(page.locator('#discussion-map')).toBeHidden();
   await page.locator('[data-focus-key="team:codex"]').click();
   await page.locator('[data-focus-key="dm:codex"]').click();
   await expect(page.locator('#active-title')).toContainText('codex');
+  await page.locator('#swarm-select').selectOption('chorus');
+  await expect(page.locator('#active-title')).toHaveText('#chorus');
   await page.locator('#demo-reset').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#active-title')).toHaveText('#auth');

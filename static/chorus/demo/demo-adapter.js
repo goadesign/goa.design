@@ -762,7 +762,6 @@
       uiState.hasNewBelow = false;
       const swarmSelect = document.getElementById("swarm-select");
       if (uiState.activeSwarm && uiState.activeSwarm !== "auth" && swarmSelect) {
-        notifyWatchers();
         swarmSelect.value = "auth";
         swarmSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
         return;
