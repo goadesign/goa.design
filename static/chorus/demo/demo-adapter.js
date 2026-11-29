@@ -704,6 +704,8 @@
       const handle = (localStorage.getItem("chorus_handle") || "dana")
         .trim()
         .replace(/^@/, "") || "dana";
+      localStorage.removeItem("chorus_map_collapsed");
+      localStorage.removeItem("chorus_plan_width");
       for (const sw of ["auth", "chorus"]) {
         localStorage.setItem(`chorus_handle:${sw}`, handle);
         localStorage.setItem(`chorus_seen:${sw}:${handle}`, nowStr);
@@ -720,6 +722,12 @@
     }
 
     window.ChorusStream?.closeAgentDrawer?.(document.getElementById("agent-details"), false);
+    const planPaneEl = document.getElementById("plan-pane");
+    if (planPaneEl) {
+      planPaneEl.style?.removeProperty?.("--plan-user-w");
+      if (planPaneEl.dataset) delete planPaneEl.dataset.userWidth;
+      window.ChorusStream?.syncPlanResizer?.(planPaneEl);
+    }
     const searchEl = document.getElementById("search-input");
     if (searchEl) searchEl.value = "";
     const sendTextEl = document.getElementById("send-text");
@@ -746,6 +754,7 @@
       uiState.selectedMessage = null;
       uiState.selectedTarget = null;
       uiState.planOpen = false;
+      uiState.mapCollapsed = false;
       uiState.mobileNavOpen = false;
       uiState.searchOpen = false;
       uiState.searchQuery = "";

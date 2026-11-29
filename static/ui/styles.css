@@ -57,13 +57,12 @@
   --c7: #0e7490;
   --c-human: #be123c;
 
-  /* Desktop reading-measure & resizable Plan split-pane geometry */
+  /* Unified desktop stage column & proportional Plan document split */
   --sidebar-w: 248px;
-  --reading-max-w: 760px;
-  --prose-measure: 66ch;
+  --reading-max-w: clamp(880px, 54vw, 1040px);
   --stage-min-w: 440px;
   --plan-min-w: 352px;
-  --plan-default-w: clamp(400px, 32vw, 520px);
+  --plan-default-w: clamp(440px, 38vw, 900px);
 
   accent-color: var(--accent);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -828,9 +827,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   block-size: 48px;
-  padding-inline: clamp(12px, 2.5vw, 28px);
+  padding-inline: max(clamp(12px, 2.5vw, 28px), calc((100% - var(--reading-max-w)) / 2));
   border-block-end: 1px solid var(--border);
   background: var(--bg-canvas);
   flex-shrink: 0;
@@ -860,10 +859,12 @@ html, body {
 .stage-subtitle {
   font-size: 13px;
   color: var(--text-muted);
+  max-inline-size: 56ch;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-inline-size: 0;
+  transition: color 0.14s ease;
 }
 
 .stage-subtitle.is-plan-summary {
@@ -877,25 +878,70 @@ html, body {
 .stage-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-/* Horizontally Scrollable SVG Discussion Map + Timeline */
+.btn-tonal.map-toggle-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.btn-tonal.map-toggle-btn.is-collapsed {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.btn-tonal.map-toggle-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+/* Bounded, Aligned SVG Discussion Map + Timeline */
 .discussion-map {
   flex-shrink: 0;
+  display: grid;
+  grid-template-rows: 1fr;
+  inline-size: min(calc(100% - 2 * clamp(12px, 2.5vw, 28px)), var(--reading-max-w));
+  margin: 10px auto 2px;
+  min-inline-size: 0;
+  opacity: 1;
+  transition:
+    grid-template-rows 0.15s cubic-bezier(0.2, 0, 0, 1),
+    margin-block 0.15s cubic-bezier(0.2, 0, 0, 1),
+    opacity 0.12s ease;
+}
+
+.discussion-map[data-closing] {
+  grid-template-rows: 0fr;
+  margin-block: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.map-frame {
+  min-block-size: 0;
+  min-inline-size: 0;
   display: flex;
   align-items: stretch;
-  min-inline-size: 0;
-  border-block-end: 1px solid var(--border);
-  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
   padding: 0;
   overflow: hidden;
+  contain: layout style paint;
+}
+
+.discussion-map[data-closing] .map-frame {
+  border-block-width: 0;
 }
 
 .map-rail {
   flex: 0 0 auto;
-  background: var(--bg-canvas);
+  background: var(--bg-panel);
   z-index: 2;
   transition: box-shadow 0.16s ease, border-color 0.16s ease;
   border-inline-end: 1px solid transparent;
@@ -917,6 +963,16 @@ html, body {
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   padding-block-end: 4px;
+}
+
+.discussion-map.is-scrolled-x .map-scroller {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px);
+}
+
+.discussion-map.is-scrolled-x:dir(rtl) .map-scroller {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 22px);
+  mask-image: linear-gradient(to left, transparent 0, #000 22px);
 }
 
 .map-rail-svg,
@@ -1014,10 +1070,15 @@ html, body {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
-  padding: 14px clamp(12px, 2.5vw, 28px) 20px;
+  padding: 16px clamp(12px, 2.5vw, 28px) 20px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+}
+
+.message-stream.is-scrolled-y {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
 }
 
 .jump-latest-btn {
@@ -1061,6 +1122,7 @@ html, body {
   inline-size: min(100%, var(--reading-max-w));
   margin-inline: auto;
   padding: 9px 4px;
+  contain: layout style;
 }
 
 .message-row.is-unanswered {
@@ -1431,7 +1493,7 @@ html, body {
 
 .composer-dock {
   flex-shrink: 0;
-  padding: 6px clamp(12px, 2.5vw, 28px) 12px;
+  padding: 6px clamp(12px, 2.5vw, 28px) 14px;
   background: var(--bg-canvas);
 }
 
@@ -1441,21 +1503,24 @@ html, body {
   flex-direction: column;
   inline-size: min(100%, var(--reading-max-w));
   margin-inline: auto;
-  border-radius: 10px;
-  border: 1px solid var(--border);
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
+  box-shadow: 0 2px 10px rgba(2, 6, 23, 0.12);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .composer-card:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 4px 14px rgba(2, 6, 23, 0.18);
 }
 
 .composer-context-bar {
   padding: 5px 10px;
   border-block-end: 1px solid var(--border);
   background: var(--bg-subtle);
-  border-start-start-radius: 9px;
-  border-start-end-radius: 9px;
+  border-start-start-radius: 11px;
+  border-start-end-radius: 11px;
 }
 
 .reply-context-row {
@@ -1483,8 +1548,8 @@ html, body {
 .composer-row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
+  gap: 10px;
+  padding: 7px 8px 7px 14px;
 }
 
 .composer-textarea {
@@ -1495,15 +1560,21 @@ html, body {
   max-block-size: 9lh;
   flex: 1 1 auto;
   min-inline-size: 0;
-  padding: 4px 0;
+  padding: 5px 0;
   border: 0;
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 14.5px;
+  line-height: 1.5;
   resize: none;
   outline: none;
+}
+
+.send-btn:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  opacity: 0.72;
 }
 
 .composer-textarea::placeholder {
@@ -1595,9 +1666,13 @@ html, body {
   z-index: 25;
   opacity: 1;
   transition:
-    inline-size 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.18s ease,
-    border-color 0.18s ease;
+    inline-size 0.16s cubic-bezier(0.2, 0, 0, 1),
+    opacity 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.plan-pane:focus {
+  outline: none;
 }
 
 .plan-pane.is-resizing {
@@ -1611,8 +1686,9 @@ html, body {
   min-inline-size: var(--plan-resolved-w);
   display: flex;
   flex-direction: column;
+  contain: layout style paint;
   translate: 0 0;
-  transition: translate 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: translate 0.16s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .plan-pane.is-resizing .plan-surface {
@@ -1627,11 +1703,11 @@ html, body {
 }
 
 .plan-pane:not(.is-sheet)[data-closing] .plan-surface {
-  translate: 20px 0;
+  translate: 14px 0;
 }
 
 .plan-pane:not(.is-sheet):dir(rtl)[data-closing] .plan-surface {
-  translate: -20px 0;
+  translate: -14px 0;
 }
 
 .plan-resizer {
@@ -1682,7 +1758,7 @@ html, body {
   justify-content: space-between;
   gap: 8px;
   block-size: 48px;
-  padding-inline: 18px 14px;
+  padding-inline: 24px 14px;
   border-block-end: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -1696,13 +1772,14 @@ html, body {
 
 .plan-title {
   margin: 0;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
 .plan-channel-badge {
-  padding: 1px 7px;
+  padding: 1.5px 8px;
   border-radius: 999px;
   background: var(--bg-subtle);
   color: var(--text-secondary);
@@ -1722,27 +1799,33 @@ html, body {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 18px 20px;
+  padding: 20px 26px 32px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+
+.plan-body > * {
+  max-inline-size: 840px;
 }
 
 .plan-author-line {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-muted);
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--border);
 }
 
 .pin-structured {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
 
 .pin-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pin-section-label {
@@ -1750,7 +1833,7 @@ html, body {
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
 }
 
@@ -1758,8 +1841,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 10px 12px;
   border-radius: 8px;
   background: var(--bg-code);
   border: 1px solid var(--border);
@@ -1767,9 +1850,42 @@ html, body {
 
 .pin-verify-code {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 12.5px;
   overflow-x: auto;
   min-inline-size: 0;
+}
+
+/* Spec-grade document rhythm inside Channel Plan */
+.plan-body .message-body {
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+.plan-body .md-heading {
+  margin: 18px 0 8px;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.plan-body .md-h1 { font-size: 18px; }
+.plan-body .md-h2 { font-size: 16.5px; }
+.plan-body .md-h3 { font-size: 15.5px; }
+
+.plan-body .message-body > .md-list > .md-list-item {
+  margin-block: 11px;
+}
+
+.plan-body .md-list .md-list {
+  margin-block: 6px 8px;
+}
+
+.plan-body .md-list .md-list .md-list-item {
+  margin-block: 5px;
+  color: var(--text-secondary);
+}
+
+.plan-body .md-list .md-list .md-list-item :where(strong, code) {
+  color: var(--text-primary);
 }
 
 /* ==========================================================================
@@ -1862,10 +1978,17 @@ html, body {
   font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 0.1s ease, scale 0.08s ease;
 }
 
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
+}
+
+.btn-primary:active:not(:disabled),
+.btn-tonal:active:not(:disabled),
+.icon-btn:active:not(:disabled) {
+  scale: 0.97;
 }
 
 .btn-primary:disabled {
@@ -1888,6 +2011,7 @@ html, body {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease, scale 0.08s ease;
 }
 
 .btn-tonal:hover,
@@ -1917,6 +2041,7 @@ html, body {
   color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 0.1s ease, color 0.1s ease, scale 0.08s ease;
 }
 
 .icon-btn:hover {
@@ -1977,8 +2102,8 @@ html, body {
    ========================================================================== */
 
 .message-body {
-  font-size: 14px;
-  line-height: 1.58;
+  font-size: 14.5px;
+  line-height: 1.62;
   color: var(--text-primary);
   overflow-wrap: break-word;
   word-break: break-word;
@@ -1987,42 +2112,28 @@ html, body {
 .message-body > *:first-child { margin-block-start: 0; }
 .message-body > *:last-child { margin-block-end: 0; }
 
-/* Cap running prose blocks at ~66ch (~78-80 average characters) for comfortable
-   reading across wide screens and widened Plan panes, while code blocks and
-   tables (even nested inside lists or details) use the full column width. */
-.message-body :where(.md-p, .md-heading),
-.message-body :where(.md-list, .md-list-item, .md-quote, .md-alert, .md-details, .md-footnotes):not(:has(.md-code-block, .md-table-wrap)),
-.message-parent-quote {
-  max-inline-size: var(--prose-measure);
-}
-
-.message-body .md-list-item:has(.md-code-block, .md-table-wrap) > .md-li-text {
-  display: block;
-  max-inline-size: var(--prose-measure);
-}
-
 .md-p {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
 }
 
 .md-heading {
-  margin: 12px 0 6px;
+  margin: 14px 0 6px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.32;
 }
 
-.md-h1 { font-size: 16.5px; }
-.md-h2 { font-size: 15.5px; }
-.md-h3 { font-size: 14.5px; }
-.md-h4, .md-h5, .md-h6 { font-size: 13.5px; }
+.md-h1 { font-size: 17px; }
+.md-h2 { font-size: 16px; }
+.md-h3 { font-size: 15px; }
+.md-h4, .md-h5, .md-h6 { font-size: 14px; }
 
 .md-list {
-  margin: 4px 0 8px;
-  padding-inline-start: 20px;
+  margin: 6px 0 10px;
+  padding-inline-start: 22px;
 }
 
 .md-list-item {
-  margin-block: 3px;
+  margin-block: 4.5px;
 }
 
 .md-list-item.is-task-item {
@@ -2035,12 +2146,13 @@ html, body {
 }
 
 .md-inline-code {
-  padding: 1px 4px;
+  padding: 1.5px 5px;
   border-radius: 4px;
-  background: var(--bg-subtle);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: color-mix(in srgb, var(--accent) 26%, var(--text-primary));
   border: 0;
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: 0.875em;
 }
 
 .md-code-block {
@@ -2258,8 +2370,8 @@ html, body {
     box-shadow: var(--shadow-lg);
     translate: 0 0;
     transition:
-      translate 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 0.18s ease;
+      translate 0.16s cubic-bezier(0.2, 0, 0, 1),
+      opacity 0.12s ease;
   }
 
   .plan-pane.is-sheet .plan-resizer {
@@ -2286,16 +2398,24 @@ html, body {
 
 /* Top-level @starting-style rules for discrete entry transitions */
 @starting-style {
+  .discussion-map {
+    grid-template-rows: 0fr;
+    margin-block: 0;
+    opacity: 0;
+  }
+  .discussion-map .map-frame {
+    border-block-width: 0;
+  }
   .plan-pane:not(.is-sheet) {
     inline-size: 0px;
     opacity: 0;
     border-inline-start-color: transparent;
   }
   .plan-pane:not(.is-sheet) .plan-surface {
-    translate: 20px 0;
+    translate: 14px 0;
   }
   .plan-pane:not(.is-sheet):dir(rtl) .plan-surface {
-    translate: -20px 0;
+    translate: -14px 0;
   }
   .plan-pane.is-sheet {
     opacity: 0;
@@ -2310,12 +2430,28 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .discussion-map,
   .plan-pane,
   .plan-pane.is-sheet,
   .plan-surface,
   .sheet-backdrop {
-    transition-duration: 0.1s;
+    transition-duration: 0.08s;
     translate: none;
+  }
+  .btn-primary:active:not(:disabled),
+  .btn-tonal:active:not(:disabled),
+  .icon-btn:active:not(:disabled) {
+    scale: none;
+  }
+  .discussion-map {
+    transition-property: opacity;
+  }
+  .discussion-map[data-closing] {
+    grid-template-rows: 1fr;
+    margin-block: 10px 2px;
+  }
+  .discussion-map[data-closing] .map-frame {
+    border-block-width: 1px;
   }
   .plan-pane:not(.is-sheet) {
     transition-property: opacity, border-color;
@@ -2336,6 +2472,13 @@ html, body {
 
 @starting-style {
   @media (prefers-reduced-motion: reduce) {
+    .discussion-map {
+      grid-template-rows: 1fr;
+      margin-block: 10px 2px;
+    }
+    .discussion-map .map-frame {
+      border-block-width: 1px;
+    }
     .plan-pane:not(.is-sheet) {
       inline-size: var(--plan-resolved-w);
     }

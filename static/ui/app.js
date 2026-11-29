@@ -31,6 +31,12 @@
     cleanup: null,
   };
 
+  // lastStreamScrollTop records #message-stream's scrollTop after each scroll
+  // event or programmatic bottom pin so updateJumpLatestButton unpins only when
+  // the reader actually scrolls upward, never when layout grows or the viewport
+  // shrinks beneath an unchanged scrollTop (Timeline expand, Plan slide, rewrap).
+  let lastStreamScrollTop = 0;
+
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
     swarms: [],
@@ -48,6 +54,7 @@
     selectedTarget: null,
     selectedMessage: null, // null | { target, seq }
     planOpen: false,
+    mapCollapsed: false,
     mobileNavOpen: false,
     searchOpen: false,
     searchQuery: "",
@@ -882,21 +889,65 @@
       return !same;
     },
 
-    // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet).
-    togglePlan(force) {
+    // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet)
+    // directly without re-rendering #sidebar or #message-stream, routing visible
+    // button focus only on keyboard activation so pointer clicks stay clean.
+    togglePlan(force, { viaKeyboard = false } = {}) {
       const ch = state.selectedTarget?.kind === "channel"
         ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
         : null;
       const requested = typeof force === "boolean" ? force : !state.planOpen;
       const next = requested && Boolean(ch?.pin);
+      const planPane = document.getElementById("plan-pane");
+      const hadFocusInPlan = Boolean(planPane && document.activeElement && planPane.contains(document.activeElement));
       state.planOpen = next;
       if (next) state.mobileNavOpen = false;
-      renderAll();
-      if (next) {
-        document.getElementById("plan-pane")?.querySelector("button")?.focus?.({ preventScroll: true });
+      if (window.ChorusStream?.syncPlanToggle) {
+        window.ChorusStream.syncPlanToggle(stageEls(), state, actions);
       } else {
-        document.getElementById("btn-toggle-plan")?.focus?.({ preventScroll: true });
+        renderAll();
       }
+      syncModalOverlays();
+      window.ChorusStream?.syncAgentPopover?.(document.getElementById("agent-details"));
+      const streamEl = document.getElementById("message-stream");
+      if (streamEl && state.pinnedToBottom && !smoothBottomScroll.active) {
+        scrollStreamToBottom(streamEl, false);
+      }
+      updateJumpLatestButton({ fromScroll: false });
+      if (next) {
+        if (viaKeyboard) {
+          planPane?.querySelector("button")?.focus?.({ preventScroll: true });
+        } else {
+          planPane?.focus?.({ preventScroll: true });
+        }
+      } else if (viaKeyboard) {
+        document.getElementById("btn-toggle-plan")?.focus?.({ preventScroll: true });
+      } else if (hadFocusInPlan) {
+        document.getElementById("active-title")?.focus?.({ preventScroll: true });
+      }
+    },
+
+    // toggleMap expands or collapses the channel SVG discussion timeline above
+    // the stream directly without re-rendering #sidebar or #message-stream.
+    toggleMap(force) {
+      const next = typeof force === "boolean" ? force : !state.mapCollapsed;
+      state.mapCollapsed = next;
+      try {
+        if (next) localStorage.setItem("chorus_map_collapsed", "1");
+        else localStorage.removeItem("chorus_map_collapsed");
+      } catch {
+        // Ignore storage restrictions.
+      }
+      if (window.ChorusStream?.syncMapToggle) {
+        window.ChorusStream.syncMapToggle(stageEls(), state, actions);
+      } else {
+        renderAll();
+      }
+      const streamEl = document.getElementById("message-stream");
+      if (streamEl && state.pinnedToBottom && !smoothBottomScroll.active) {
+        scrollStreamToBottom(streamEl, false);
+      }
+      updateJumpLatestButton({ fromScroll: false });
     },
 
     // toggleMobileNav opens or closes the <768px slide-over workspace navigation drawer.
@@ -1287,7 +1338,15 @@
       if (typeof streamEl.scrollTo === "function") {
         streamEl.scrollTo({ top: streamEl.scrollTop, behavior: "auto" });
       }
-      if (syncPin) updateJumpLatestButton({ fromScroll: true });
+      if (syncPin) {
+        // The reader interrupted the glide (wheel, touch, keyboard, or scrollbar press), so
+        // stay pinned only when already within BOTTOM_PIN_THRESHOLD_PX of the bottom.
+        const dist = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
+        state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
+        if (state.pinnedToBottom) state.hasNewBelow = false;
+        lastStreamScrollTop = streamEl.scrollTop;
+        updateJumpLatestButton({ fromScroll: false });
+      }
     }
   }
 
@@ -1307,18 +1366,12 @@
       smoothBottomScroll.cleanup();
       smoothBottomScroll.cleanup = null;
     }
-    if (!smooth || prefersReducedMotion() || typeof streamEl.scrollTo !== "function") {
+    if (!smooth || prefersReducedMotion() || typeof streamEl.scrollTo !== "function" || maxScroll - streamEl.scrollTop <= 1) {
       smoothBottomScroll.token++;
       smoothBottomScroll.active = false;
       smoothBottomScroll.targetMax = 0;
       streamEl.scrollTop = streamEl.scrollHeight;
-      return;
-    }
-    if (maxScroll - streamEl.scrollTop <= 1) {
-      smoothBottomScroll.token++;
-      smoothBottomScroll.active = false;
-      smoothBottomScroll.targetMax = 0;
-      streamEl.scrollTop = streamEl.scrollHeight;
+      lastStreamScrollTop = streamEl.scrollTop;
       return;
     }
 
@@ -1390,15 +1443,23 @@
           state.pinnedToBottom = true;
           state.hasNewBelow = false;
         }
+      } else if (dist <= BOTTOM_PIN_THRESHOLD_PX) {
+        state.pinnedToBottom = true;
+        state.hasNewBelow = false;
+      } else if (state.pinnedToBottom && streamEl.scrollTop >= lastStreamScrollTop) {
+        // The viewport shrank or content grew beneath a pinned reader whose scrollTop
+        // did not move up (a queued scroll event measured mid-transition): stay pinned.
+        scrollStreamToBottom(streamEl, false);
       } else {
-        state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
-        if (state.pinnedToBottom) state.hasNewBelow = false;
+        state.pinnedToBottom = false;
       }
+      lastStreamScrollTop = streamEl.scrollTop;
     } else if (maxScroll <= BOTTOM_PIN_THRESHOLD_PX) {
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
     }
     const hasMessages = Boolean(state.lastTailKey);
+    streamEl.classList.toggle("is-scrolled-y", (streamEl.scrollTop || 0) > 6);
     btn.hidden = state.pinnedToBottom || !hasMessages;
     btn.textContent = state.hasNewBelow ? "↓ New messages" : "↓ Latest";
     btn.classList.toggle("has-new", Boolean(state.hasNewBelow));
@@ -1477,6 +1538,23 @@
     return `${swarm}:${target.kind}`;
   }
 
+  // stageEls collects the primary conversation stage DOM nodes shared across
+  // full renders and O(1) Plan / Timeline toggles.
+  function stageEls() {
+    const streamEl = document.getElementById("message-stream");
+    return {
+      scrollEl: streamEl,
+      streamEl,
+      discussionMapEl: document.getElementById("discussion-map"),
+      mapToggleBtn: document.getElementById("btn-toggle-map"),
+      planPaneEl: document.getElementById("plan-pane"),
+      planToggleBtn: document.getElementById("btn-toggle-plan"),
+      detailsEl: document.getElementById("agent-details"),
+      titleEl: document.getElementById("active-title"),
+      subtitleEl: document.getElementById("active-subtitle"),
+    };
+  }
+
   // renderAll reconciles state and updates sidebar, composer, stream, and modal overlays.
   function renderAll(opts = {}) {
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
@@ -1523,14 +1601,7 @@
     if (window.ChorusStream?.render) {
       window.ChorusStream.render(
         {
-          scrollEl: streamEl,
-          streamEl,
-          discussionMapEl: document.getElementById("discussion-map"),
-          planPaneEl: document.getElementById("plan-pane"),
-          planToggleBtn: document.getElementById("btn-toggle-plan"),
-          detailsEl: document.getElementById("agent-details"),
-          titleEl: document.getElementById("active-title"),
-          subtitleEl: document.getElementById("active-subtitle"),
+          ...stageEls(),
           scrollSnapshot,
           forceBottom: shouldPinBottom,
           smoothBottom,
@@ -1997,14 +2068,17 @@
       }
     });
 
-    document.getElementById("btn-toggle-plan")?.addEventListener("click", () => {
-      actions.togglePlan();
+    document.getElementById("btn-toggle-map")?.addEventListener("click", () => {
+      actions.toggleMap();
     });
-    document.getElementById("active-subtitle")?.addEventListener("click", () => {
+    document.getElementById("btn-toggle-plan")?.addEventListener("click", (ev) => {
+      actions.togglePlan(undefined, { viaKeyboard: ev.detail === 0 });
+    });
+    document.getElementById("active-subtitle")?.addEventListener("click", (ev) => {
       const ch = state.selectedTarget?.kind === "channel"
         ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
         : null;
-      if (ch?.pin) actions.togglePlan();
+      if (ch?.pin) actions.togglePlan(undefined, { viaKeyboard: ev.detail === 0 });
     });
 
     document.getElementById("btn-open-sidebar")?.addEventListener("click", () => {
@@ -2068,13 +2142,25 @@
     streamEl?.addEventListener("scroll", () => {
       updateJumpLatestButton({ fromScroll: true });
     }, { passive: true });
-    // Keep bottom scroll anchored as #stage-column widens or narrows during Plan slide/resize.
+    // Keep bottom scroll anchored as #stage-column widens/narrows during Plan slide/resize
+    // or changes height during Timeline collapse/expand, skipping intermediate width frames
+    // when both widths exceed the centered --reading-max-w column + gutters (>= 1120px).
     if (streamEl && typeof ResizeObserver === "function") {
       let lastStreamW = Math.round(streamEl.clientWidth || 0);
+      let lastStreamH = Math.round(streamEl.clientHeight || 0);
       const streamRo = new ResizeObserver(() => {
         const nextW = Math.round(streamEl.clientWidth || 0);
-        if (nextW === lastStreamW) return;
+        const nextH = Math.round(streamEl.clientHeight || 0);
+        if (nextW === lastStreamW && nextH === lastStreamH) return;
+        const heightChanged = nextH !== lastStreamH;
+        const measureChanged = Math.min(nextW, 1120) !== Math.min(lastStreamW, 1120);
         lastStreamW = nextW;
+        lastStreamH = nextH;
+        const detailsEl = document.getElementById("agent-details");
+        if (detailsEl && !detailsEl.hidden) {
+          window.ChorusStream?.syncAgentPopover?.(detailsEl);
+        }
+        if (!heightChanged && !measureChanged) return;
         if (state.pinnedToBottom && !smoothBottomScroll.active) {
           scrollStreamToBottom(streamEl, false);
         }
@@ -2145,7 +2231,7 @@
         }
         if (state.planOpen) {
           e.preventDefault();
-          actions.togglePlan(false);
+          actions.togglePlan(false, { viaKeyboard: true });
         }
       }
     });
@@ -2156,6 +2242,10 @@
     window.addEventListener("resize", () => {
       syncModalOverlays();
       window.ChorusStream?.syncPlanResizer?.(document.getElementById("plan-pane"));
+      const detailsEl = document.getElementById("agent-details");
+      if (detailsEl && !detailsEl.hidden) {
+        window.ChorusStream?.syncAgentPopover?.(detailsEl);
+      }
       const streamEl = document.getElementById("message-stream");
       if (streamEl && state.pinnedToBottom) {
         scrollStreamToBottom(streamEl, false);
@@ -2209,6 +2299,11 @@
   // boot initializes listeners, preloads brand icons, starts update checks, and
   // launches the workspace long-polling loop.
   function boot() {
+    try {
+      state.mapCollapsed = localStorage.getItem("chorus_map_collapsed") === "1";
+    } catch {
+      state.mapCollapsed = false;
+    }
     initEvents();
     void preloadBrandIcons();
     window.ChorusUpdate?.start?.();

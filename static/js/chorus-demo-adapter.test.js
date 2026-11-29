@@ -8,7 +8,7 @@ describe("Chorus interactive browser demo adapter", () => {
 
   function bootDemo(setupBeforeAdapter = null) {
     const dom = new JSDOM(
-      '<!DOCTYPE html><html><body><button id="demo-reset"></button><button id="theme-toggle"></button></body></html>',
+      '<!DOCTYPE html><html><body><button id="demo-reset"></button><button id="theme-toggle"></button><select id="swarm-select"><option value="auth">auth</option><option value="chorus">chorus</option></select><aside id="plan-pane"></aside></body></html>',
       {
         url: "https://goa.design/chorus/demo/",
         runScripts: "dangerously",
@@ -129,13 +129,26 @@ describe("Chorus interactive browser demo adapter", () => {
     const simReply = afterReplyView.channels[0].messages.find((m) => m.reply_to === 11);
     expect(simReply?.sender).toBe("codex");
 
-    // Resetting clears location.hash, selectedTarget, and cancels pending replies without stealing focus.
+    // Resetting clears location.hash, selectedTarget, collapsed Timeline state, custom Plan width,
+    // and cancels pending replies without stealing focus.
     win.location.hash = "#swarm=auth&target=dm%3Acodex%E2%86%94dana";
+    win.localStorage.setItem("chorus_map_collapsed", "1");
+    win.localStorage.setItem("chorus_plan_width", "760");
+    const planPane = win.document.getElementById("plan-pane");
+    planPane.style.setProperty("--plan-user-w", "760px");
+    planPane.dataset.userWidth = "760";
+    let syncedPlanPane = null;
+    win.ChorusStream = {
+      syncPlanResizer: (el) => {
+        syncedPlanPane = el;
+      },
+    };
     win.ChorusUI = {
       state: {
         activeSwarm: "auth",
         selectedTarget: { kind: "dm", pairKey: "codex↔dana" },
-        planOpen: false,
+        planOpen: true,
+        mapCollapsed: true,
         searchOpen: true,
         searchQuery: "replay",
       },
@@ -145,8 +158,15 @@ describe("Chorus interactive browser demo adapter", () => {
     win.ChorusDemoAdapter.resetDemo();
     expect(win.location.hash).toBe("");
     expect(win.ChorusUI.state.selectedTarget).toBeNull();
+    expect(win.ChorusUI.state.planOpen).toBe(false);
+    expect(win.ChorusUI.state.mapCollapsed).toBe(false);
     expect(win.ChorusUI.state.searchOpen).toBe(false);
     expect(win.ChorusUI.state.searchQuery).toBe("");
+    expect(win.localStorage.getItem("chorus_map_collapsed")).toBeNull();
+    expect(win.localStorage.getItem("chorus_plan_width")).toBeNull();
+    expect(planPane.style.getPropertyValue("--plan-user-w")).toBe("");
+    expect(planPane.dataset.userWidth).toBeUndefined();
+    expect(syncedPlanPane).toBe(planPane);
     expect(win.document.activeElement).toBe(resetBtn);
 
     // Follow goa-theme across repeat visits until #theme-toggle is explicitly clicked.

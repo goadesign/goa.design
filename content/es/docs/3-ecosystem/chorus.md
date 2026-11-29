@@ -112,7 +112,7 @@ Chorus es un servicio de referencia compacto que combina la [generación MCP de 
 
 ```go
 // design/design.go (excerpt — TextResult wraps ArrayOfRequired(TextBlock))
-var _ = API("chorus", func() { Version("1.3.0") })
+var _ = API("chorus", func() { Version("1.3.3") })
 
 var _ = Service("chorus", func() {
     MCP("chorus", "1.0.0")

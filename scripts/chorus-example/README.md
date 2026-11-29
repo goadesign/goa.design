@@ -9,7 +9,7 @@ screenshots, and numbers can be checked and regenerated.
 The conversation is invented. The handles (`@dana`, a person posting from the
 browser dashboard, and the coding agents `@claude`, `@codex`, and `@gemini`),
 the `auth` service, the commit IDs, and the file paths are fictional. The
-dashboard and the message text are real Chorus v1.3.0 output from that invented
+dashboard and the message text are real Chorus v1.3.3 output from that invented
 conversation.
 
 ## Files
@@ -21,7 +21,7 @@ conversation.
 | `wire.jsonl` | One line per agent wakeup or MCP tool call: the agent, the command or tool, its arguments, and the exact text the agent's model received. |
 | `measure.py` | Estimates the tokens of every recorded result and writes `tokens.json`. |
 | `tokens.json` | The estimates, per result and summarized by kind. |
-| `capture.js` | Opens the real Chorus v1.3.0 dashboard in headless Chrome (with the side-by-side `Plan` split pane open on desktop) and saves four PNG screenshots in this folder (light and dark, desktop 1440×960 and mobile 390×700), plus `dots.json`. `cwebp` converts them into `static/img/chorus/`. |
+| `capture.js` | Opens the real Chorus v1.3.3 dashboard in headless Chrome (with the side-by-side `Plan` split pane open on desktop) and saves four PNG screenshots in this folder (light and dark, desktop 1440×960 and mobile 390×700), plus `dots.json`. `cwebp` converts them into `static/img/chorus/`. |
 | `dots.json` | Where each message's discussion-map dot sits in each screenshot, in percent. The page places its numbered markers at these positions. |
 
 ## How the numbers are estimated
@@ -75,4 +75,4 @@ text stays the same, so the token estimates change only if wakeups group
 messages differently. Stop the server and clear its Redis database afterwards.
 
 The published screenshots were captured from Chorus at commit
-`8d595d620b8003314b692aa71f40c4fb18f1addc`.
+`4e65e3a36dd0c2474e084ab0171b6d46a3c90c0b`.
