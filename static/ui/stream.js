@@ -7,6 +7,9 @@
   // rendering entrypoints used by app.js and unit tests.
   window.ChorusStream = Object.freeze({
     render,
+    syncPlanToggle,
+    syncMapToggle,
+    syncAgentPopover,
     inspectAgent,
     closeAgentDrawer,
     renderMessageText,
@@ -45,9 +48,49 @@
   const PLAN_LARGE_STEP_PX = 64;
   const PLAN_WIDTH_STORAGE_KEY = "chorus_plan_width";
 
-  // planShells caches the persistent { resizer, surface, closeToken, clearAfterClose, cancelDrag }
-  // wrapper per #plan-pane node so live ETag polls never recreate the drag separator mid-gesture.
+  // planShells caches the persistent { resizer, surface, closeToken, clearAfterClose, cancelDrag, pinSig, actions }
+  // wrapper per #plan-pane node so live ETag polls never recreate the drag separator mid-gesture
+  // and repeated Plan toggles reuse the rendered spec DOM without re-parsing Markdown.
   const planShells = new WeakMap();
+
+  // streamRowCaches memoizes rendered <article class="message-row"> nodes per
+  // stream container so live ETag polls and read_seq heartbeats only lex newly
+  // added or modified messages.
+  const streamRowCaches = new WeakMap();
+
+  // participantRosterSig summarizes known handles and models in view so cached
+  // Markdown @mentions and sender badges invalidate only when participant identity changes.
+  function participantRosterSig(view) {
+    if (!view) return "";
+    const parts = [];
+    for (const a of view.agents || []) {
+      parts.push(`a:${a.handle}:${a.model || ""}`);
+    }
+    const seenSenders = new Set();
+    for (const ch of view.channels || []) {
+      for (const m of ch.messages || []) {
+        const k = `${m.sender}:${m.model || ""}`;
+        if (!seenSenders.has(k)) {
+          seenSenders.add(k);
+          parts.push(`m:${k}`);
+        }
+      }
+      if (ch.pin?.sender) {
+        parts.push(`p:${ch.pin.sender}:${ch.pin.model || ""}`);
+      }
+    }
+    for (const ib of view.inboxes || []) {
+      parts.push(`i:${ib.recipient}`);
+      for (const m of ib.messages || []) {
+        const k = `${m.sender}:${m.model || ""}`;
+        if (!seenSenders.has(k)) {
+          seenSenders.add(k);
+          parts.push(`m:${k}`);
+        }
+      }
+    }
+    return parts.join("|");
+  }
 
   // setCssCustomProp sets or removes a CSS custom property across real browsers and VM test doubles.
   function setCssCustomProp(node, name, value) {
@@ -73,7 +116,7 @@
       : (Number.isFinite(cssSidebar) && cssSidebar > 0 ? cssSidebar : (vw <= 1120 ? 218 : 248));
     const maxW = Math.max(PLAN_SPLIT_FLOOR_PX, Math.round(vw - sidebarW - PLAN_STAGE_FLOOR_PX));
     const minW = Math.min(PLAN_MIN_WIDTH_PX, maxW);
-    const defaultW = Math.min(maxW, Math.max(minW, Math.round(Math.min(520, Math.max(400, vw * 0.32)))));
+    const defaultW = Math.min(maxW, Math.max(minW, Math.round(Math.min(900, Math.max(440, vw * 0.38)))));
     return { minW, maxW, defaultW };
   }
 
@@ -290,7 +333,7 @@
     });
 
     const surface = element("div", "plan-surface");
-    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag };
+    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag, pinSig: "", actions: null };
     planShells.set(root, shell);
     return shell;
   }
@@ -680,11 +723,23 @@
   function render(els, state, actions) {
     if (!state.view) {
       if (els.discussionMapEl) {
+        els.discussionMapEl.removeAttribute("data-closing");
         els.discussionMapEl.hidden = true;
+        els.discussionMapEl.inert = false;
         els.discussionMapEl.classList.remove("is-scrollable", "is-scrolled-x");
         els.discussionMapEl.replaceChildren();
         const curMap = mapResizeState.get(els.discussionMapEl);
-        if (curMap) curMap.lastMapSig = "";
+        if (curMap) {
+          curMap.closeToken += 1;
+          curMap.lastMapSig = "";
+          curMap.lastRenderSig = "";
+        }
+      }
+      if (els.streamEl) {
+        streamRowCaches.delete(els.streamEl);
+      }
+      if (els.mapToggleBtn) {
+        els.mapToggleBtn.hidden = true;
       }
       if (els.planPaneEl) {
         renderPlanPane(els.planPaneEl, state, actions);
@@ -766,6 +821,72 @@
     }
 
     renderInspectedAgent(els.detailsEl, state, actions, allEntries);
+  }
+
+  // syncPlanToggle updates only the stage header, #plan-pane, and any inline
+  // .is-plan-event row button when toggling the Channel Plan split pane so clicks
+  // respond in O(1) on the next frame without scanning or re-rendering #message-stream.
+  function syncPlanToggle(els, state, actions) {
+    if (!state.view) {
+      if (els.planPaneEl) renderPlanPane(els.planPaneEl, state, actions);
+      return;
+    }
+    renderStageHeader(els, state);
+    renderPlanPane(els.planPaneEl, state, actions);
+    const label = state.planOpen ? "Hide plan" : "View plan";
+    for (const child of els.streamEl?.children || []) {
+      if (child.classList?.contains("is-plan-event")) {
+        const btn = child.querySelector?.(".plan-event-btn");
+        if (btn) btn.textContent = label;
+      }
+    }
+    const ch = state.selectedTarget?.kind === "channel"
+      ? (state.view.channels || []).find((c) => c.name === state.selectedTarget.name)
+      : null;
+    const rowCache = els.streamEl ? streamRowCaches.get(els.streamEl) : null;
+    if (ch?.pin && rowCache) {
+      const pinnedEntry = rowCache.rows.get(`${ch.name}:${ch.pin.seq}`);
+      if (pinnedEntry) {
+        const btn = pinnedEntry.node?.querySelector?.(".plan-event-btn");
+        if (btn) btn.textContent = label;
+        pinnedEntry.sig = pinnedEntry.sig.replace(
+          /\u0001pinState:[01]\u0001/,
+          `\u0001${state.planOpen ? "pinState:1" : "pinState:0"}\u0001`
+        );
+      }
+    }
+  }
+
+  // syncMapToggle updates only #btn-toggle-map and #discussion-map when
+  // collapsing or expanding the activity timeline, reusing the mounted SVG
+  // without re-lexing messages or rebuilding the sidebar.
+  function syncMapToggle(els, state, actions) {
+    if (!state.view) {
+      if (els.discussionMapEl) {
+        els.discussionMapEl.hidden = true;
+        els.discussionMapEl.removeAttribute("data-closing");
+        els.discussionMapEl.classList.remove("is-scrollable", "is-scrolled-x");
+      }
+      if (els.mapToggleBtn) els.mapToggleBtn.hidden = true;
+      syncAgentPopover(els.detailsEl);
+      return;
+    }
+    renderStageHeader(els, state);
+    if (!els.discussionMapEl) {
+      syncAgentPopover(els.detailsEl);
+      return;
+    }
+    const existing = mapResizeState.get(els.discussionMapEl);
+    let unansweredKeys = existing?.unansweredKeys;
+    if (!unansweredKeys && !state.mapCollapsed) {
+      const me = personHandle(state);
+      const attention = window.ChorusUI?.computeAttention
+        ? window.ChorusUI.computeAttention(state.view, me)
+        : computeFallbackAttention(state.view, me);
+      unansweredKeys = attention.unansweredKeys || new Set();
+    }
+    renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys || new Set());
+    syncAgentPopover(els.detailsEl);
   }
 
   // targetKey builds a stable key for the selected conversation view.
@@ -965,6 +1086,17 @@
         ? `${subtitle} — ${state.planOpen ? "Hide plan" : "View plan"}`
         : subtitle;
       els.subtitleEl.hidden = !subtitle;
+    }
+
+    if (els.mapToggleBtn) {
+      const hasMap = Boolean(activeChannel && (activeChannel.messages || []).length >= 2);
+      els.mapToggleBtn.hidden = !hasMap;
+      if (hasMap) {
+        const expanded = !state.mapCollapsed;
+        els.mapToggleBtn.setAttribute("aria-expanded", String(expanded));
+        els.mapToggleBtn.classList.toggle("is-collapsed", !expanded);
+        els.mapToggleBtn.title = expanded ? "Hide activity timeline" : "Show activity timeline";
+      }
     }
 
     if (els.planToggleBtn) {
@@ -1192,38 +1324,52 @@
   // renderDiscussionMap draws a scrubber-free SVG overview of all retained
   // messages in the active channel: a sticky left participant rail, a
   // horizontally scrollable turn plot connected by reply curves, and a bottom
-  // timeline axis.
+  // timeline axis. Rendered SVGs stay cached across Timeline collapse/expand
+  // and width changes whose SVG plot span is unchanged.
   function renderDiscussionMap(mapEl, state, actions, unansweredKeys, opts = {}) {
     if (!mapEl) return;
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : null;
     const msgs = channel ? (channel.messages || []) : [];
+    const existing = mapResizeState.get(mapEl);
     if (!channel || msgs.length < 2) {
+      if (existing) {
+        existing.closeToken += 1;
+        existing.lastMapSig = "";
+        existing.lastRenderSig = "";
+      }
+      mapEl.removeAttribute("data-closing");
       mapEl.hidden = true;
+      mapEl.inert = false;
       mapEl.classList.remove("is-scrollable", "is-scrolled-x");
       mapEl.replaceChildren();
-      const existing = mapResizeState.get(mapEl);
-      if (existing) existing.lastMapSig = "";
       return;
     }
 
-    mapEl.hidden = false;
-    let obsEntry = mapResizeState.get(mapEl);
+    let obsEntry = existing;
     if (!obsEntry) {
+      const frameEl = element("div", "map-frame");
       const railEl = element("div", "map-rail");
       const scrollerEl = element("div", "map-scroller scroller");
+      frameEl.append(railEl, scrollerEl);
       obsEntry = {
         state,
         actions,
         unansweredKeys,
+        frameEl,
         railEl,
         scrollerEl,
         lastWidth: 0,
         rafId: 0,
+        waitingPlanAnim: false,
+        closeToken: 0,
+        wasCollapsed: false,
+        savedScrollLeft: 0,
         pinnedRight: true,
         rovingSeq: 0,
         lastMapSig: "",
+        lastRenderSig: "",
         lastTailSeq: 0,
         smoothLeftActive: false,
         smoothLeftToken: 0,
@@ -1270,26 +1416,53 @@
         const schedule = typeof requestAnimationFrame === "function"
           ? requestAnimationFrame
           : (fn) => setTimeout(fn, 0);
-        const ro = new ResizeObserver(() => {
+        const flushMeasuredResize = () => {
           const cur = mapResizeState.get(mapEl);
-          if (!cur || mapEl.hidden || cur.rafId) return;
-          cur.rafId = schedule(() => {
-            cur.rafId = 0;
-            if (mapEl.hidden) return;
-            const w = Math.round(mapEl.clientWidth || 0);
-            if (w > 0 && w !== cur.lastWidth) {
-              renderDiscussionMap(mapEl, cur.state, cur.actions, cur.unansweredKeys);
-              if (cur.state?.pinnedToBottom) {
-                const scroller = document.getElementById("message-stream");
-                if (scroller) {
-                  if (typeof window.ChorusUI?.scrollStreamToBottom === "function") {
-                    window.ChorusUI.scrollStreamToBottom(scroller, false);
-                  } else {
-                    scroller.scrollTop = scroller.scrollHeight;
-                  }
+          if (!cur || mapEl.hidden || cur.state?.mapCollapsed) return;
+          const w = Math.round(mapEl.clientWidth || 0);
+          if (w > 0 && w !== cur.lastWidth) {
+            renderDiscussionMap(mapEl, cur.state, cur.actions, cur.unansweredKeys);
+            if (cur.state?.pinnedToBottom) {
+              const scroller = document.getElementById("message-stream");
+              if (scroller) {
+                if (typeof window.ChorusUI?.scrollStreamToBottom === "function") {
+                  window.ChorusUI.scrollStreamToBottom(scroller, false);
+                } else {
+                  scroller.scrollTop = scroller.scrollHeight;
                 }
               }
             }
+          }
+        };
+        const ro = new ResizeObserver(() => {
+          const cur = mapResizeState.get(mapEl);
+          if (!cur || mapEl.hidden || cur.state?.mapCollapsed || cur.rafId) return;
+          const planPane = document.getElementById("plan-pane");
+          const planAnims = (planPane && !planPane.classList.contains("is-resizing") && planPane.getAnimations?.({ subtree: true })) || [];
+          const planAnimating = Boolean(
+            planPane
+            && !planPane.classList.contains("is-resizing")
+            && (planPane.getAttribute("data-closing") !== null || planAnims.length > 0)
+          );
+          if (planAnimating) {
+            if (cur.waitingPlanAnim) return;
+            cur.waitingPlanAnim = true;
+            let timer = 0;
+            void Promise.race([
+              Promise.allSettled(planAnims.map((a) => a.finished)),
+              new Promise((resolve) => {
+                timer = setTimeout(resolve, 200);
+              }),
+            ]).finally(() => {
+              if (timer) clearTimeout(timer);
+              cur.waitingPlanAnim = false;
+              flushMeasuredResize();
+            });
+            return;
+          }
+          cur.rafId = schedule(() => {
+            cur.rafId = 0;
+            flushMeasuredResize();
           });
         });
         ro.observe(mapEl);
@@ -1300,10 +1473,56 @@
       obsEntry.unansweredKeys = unansweredKeys;
     }
 
+    if (state.mapCollapsed) {
+      if (!obsEntry.wasCollapsed) {
+        obsEntry.savedScrollLeft = obsEntry.scrollerEl.scrollLeft || 0;
+        obsEntry.wasCollapsed = true;
+      }
+      mapEl.inert = true;
+      if (mapEl.hidden || mapEl.getAttribute("data-closing") !== null) {
+        return;
+      }
+      mapEl.setAttribute("data-closing", "");
+      const animations = typeof mapEl.getAnimations === "function" ? mapEl.getAnimations({ subtree: true }) : [];
+      if (animations.length === 0) {
+        mapEl.removeAttribute("data-closing");
+        mapEl.hidden = true;
+        return;
+      }
+      const token = ++obsEntry.closeToken;
+      let fallbackTimer = 0;
+      void Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((resolve) => {
+          fallbackTimer = setTimeout(resolve, 260);
+        }),
+      ]).finally(() => {
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+      }).then(() => {
+        if (obsEntry.closeToken === token && mapEl.getAttribute("data-closing") !== null) {
+          mapEl.removeAttribute("data-closing");
+          mapEl.hidden = true;
+        }
+      });
+      return;
+    }
+
+    const restoredFromCollapse = obsEntry.wasCollapsed;
+    obsEntry.wasCollapsed = false;
+    obsEntry.closeToken += 1;
+    mapEl.removeAttribute("data-closing");
+    mapEl.hidden = false;
+    mapEl.inert = false;
+
     const laneMap = new Map();
     const regByHandle = new Map((state.view?.agents || []).map((a) => [a.handle, a]));
     const ensureLane = (handle, humanHint = false, modelHint = "") => {
-      if (!handle || laneMap.has(handle)) return;
+      if (!handle) return;
+      const existingLane = laneMap.get(handle);
+      if (existingLane) {
+        if (!existingLane.model && modelHint) existingLane.model = modelHint;
+        return;
+      }
       const reg = regByHandle.get(handle);
       const isHuman = Boolean(humanHint || reg?.model === "human");
       const model = reg?.model || modelHint || "";
@@ -1326,11 +1545,12 @@
       mapEl.classList.remove("is-scrollable", "is-scrolled-x");
       mapEl.replaceChildren();
       obsEntry.lastMapSig = "";
+      obsEntry.lastRenderSig = "";
       return;
     }
 
-    if (obsEntry.railEl.parentElement !== mapEl || obsEntry.scrollerEl.parentElement !== mapEl) {
-      mapEl.replaceChildren(obsEntry.railEl, obsEntry.scrollerEl);
+    if (obsEntry.frameEl.parentElement !== mapEl) {
+      mapEl.replaceChildren(obsEntry.frameEl);
     }
 
     const measuredW = Math.round(mapEl.clientWidth || 0);
@@ -1339,10 +1559,10 @@
     const compact = width < 520;
     const padX = compact ? 10 : 20;
     const labelW = compact ? 96 : 132;
-    // Compute availPlotW deterministically from mapEl width minus .map-rail's
-    // fixed SVG width and 1px inline-end border so initial pre-mount renders
-    // never overestimate .map-scroller width.
-    const availPlotW = Math.max(160, width - labelW - 1);
+    // Compute availPlotW deterministically from mapEl width minus .map-frame's
+    // 2px inline border and .map-rail's fixed SVG width + 1px inline-end border
+    // so initial pre-mount renders never overestimate .map-scroller width.
+    const availPlotW = Math.max(160, width - labelW - 3);
     const innerPadX = 18;
     const naturalSpan = Math.max(60, availPlotW - innerPadX * 2);
     const neededSpan = msgs.length > 1 ? (msgs.length - 1) * MIN_MAP_TURN_STEP_PX : 0;
@@ -1350,146 +1570,12 @@
     const svgWidth = plotSpan + innerPadX * 2;
     const overflows = svgWidth > availPlotW + 1;
 
-    const laneH = compact ? 25 : 26;
-    const padTop = 8;
-    const timelineH = 20;
-    const lanesBottom = padTop + lanes.length * laneH;
-    const height = lanesBottom + timelineH;
-
-    const railSvg = svgNode("svg", {
-      class: "map-rail-svg",
-      viewBox: `0 0 ${labelW} ${height}`,
-      width: String(labelW),
-      height: String(height),
-    });
-    const clipId = "map-gutter-clip";
-    const defs = svgNode("defs");
-    const clip = svgNode("clipPath", { id: clipId });
-    clip.appendChild(svgNode("rect", { x: "0", y: "0", width: String(labelW - 4), height: String(height) }));
-    defs.appendChild(clip);
-    railSvg.appendChild(defs);
-
-    const plotSvg = svgNode("svg", {
-      class: "map-svg",
-      viewBox: `0 0 ${svgWidth} ${height}`,
-      width: String(svgWidth),
-      height: String(height),
-    });
-
-    const laneY = new Map();
-    lanes.forEach((lane, i) => {
-      const y = padTop + i * laneH + laneH / 2;
-      laneY.set(lane.handle, y);
-      const color = mapColorVar(lane.handle, lane.isHuman);
-
-      plotSvg.appendChild(svgNode("line", {
-        class: "map-lane-line",
-        x1: "6",
-        x2: String(svgWidth - 6),
-        y1: String(y),
-        y2: String(y),
-      }));
-
-      const actorG = svgNode("g", {
-        class: "map-lane-actor",
-        role: "button",
-        tabindex: "0",
-        "aria-label": `Participant @${lane.handle}`,
-        "clip-path": `url(#${clipId})`,
-      });
-      actorG.dataset.focusKey = `map-lane:${lane.handle}`;
-      actorG.appendChild(svgNode("rect", {
-        x: String(padX - 4),
-        y: (y - 12.5).toFixed(1),
-        width: String(Math.max(48, labelW - padX)),
-        height: "25",
-        fill: "transparent",
-      }));
-
-      const identity = window.ChorusUI?.resolveIdentity
-        ? window.ChorusUI.resolveIdentity(lane.handle, lane.model, lane.isHuman)
-        : null;
-      const iconCx = padX + 8;
-      if (identity?.iconUrl && !lane.isHuman) {
-        const isOpenAI = identity.provider === "openai";
-        const sz = isOpenAI ? 18 : 13;
-        const img = svgNode("image", {
-          href: identity.iconUrl,
-          x: String(iconCx - sz / 2),
-          y: String(y - sz / 2),
-          width: String(sz),
-          height: String(sz),
-          class: isOpenAI ? "map-brand-icon is-openai-mark" : "map-brand-icon",
-        });
-        actorG.appendChild(img);
-      } else {
-        actorG.appendChild(svgNode("circle", {
-          cx: String(iconCx),
-          cy: String(y),
-          r: "4.5",
-          fill: color,
-          "fill-opacity": "0.85",
-        }));
-      }
-
-      const labelText = svgNode("text", {
-        class: "map-lane-label",
-        x: String(iconCx + 11),
-        y: String(y + 4),
-        fill: lane.isHuman ? color : "var(--text-secondary)",
-      });
-      labelText.textContent = `@${lane.handle}`;
-      actorG.appendChild(labelText);
-
-      const onInspect = (ev) => {
-        ev.stopPropagation();
-        actions.inspectAgent?.(lane.handle, actorG);
-      };
-      actorG.addEventListener("click", onInspect);
-      actorG.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          onInspect(ev);
-        }
-      });
-      railSvg.appendChild(actorG);
-    });
-
     const xOf = (idx) => msgs.length === 1
       ? innerPadX + plotSpan / 2
       : innerPadX + (idx / (msgs.length - 1)) * plotSpan;
 
     const idxBySeq = new Map();
     msgs.forEach((m, idx) => idxBySeq.set(m.seq, idx));
-
-    // Smooth S-curves connecting each reply (or direct @mention handoff) to its parent turn.
-    msgs.forEach((m, idx) => {
-      let parentIdx = m.reply_to ? idxBySeq.get(m.reply_to) : undefined;
-      if (parentIdx === undefined && idx > 0 && !(channel.pin && channel.pin.seq === m.seq)) {
-        const prev = msgs[idx - 1];
-        if (prev.sender !== m.sender && window.ChorusUI?.mentionsHandle?.(prev, m.sender)) {
-          parentIdx = idx - 1;
-        }
-      }
-      if (parentIdx === undefined || parentIdx === idx) return;
-      const parent = msgs[parentIdx];
-      const ya = laneY.get(parent.sender);
-      const yb = laneY.get(m.sender);
-      if (ya === undefined || yb === undefined) return;
-      const xa = xOf(parentIdx);
-      const xb = xOf(idx);
-      const dimmed = Boolean(state.searchQuery)
-        && (!matches({ target: channel.name, message: parent }, state)
-          || !matches({ target: channel.name, message: m }, state));
-      const d = ya === yb
-        ? `M${xa.toFixed(1)},${ya} C${xa.toFixed(1)},${(ya - 10).toFixed(1)} ${xb.toFixed(1)},${(yb - 10).toFixed(1)} ${xb.toFixed(1)},${yb}`
-        : `M${xa.toFixed(1)},${ya} C${((xa + xb) / 2).toFixed(1)},${ya} ${((xa + xb) / 2).toFixed(1)},${yb} ${xb.toFixed(1)},${yb}`;
-      plotSvg.appendChild(svgNode("path", {
-        class: `map-arc${dimmed ? " is-dim" : ""}`,
-        d,
-        stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
-      }));
-    });
 
     const nextMapSig = `${state.activeSwarm}:${channel.name}`;
     const switchedMap = obsEntry.lastMapSig !== nextMapSig;
@@ -1503,141 +1589,302 @@
       activeDotIdx = idxBySeq.get(obsEntry.rovingSeq);
     }
 
-    // Message dots (roving tabindex keeps the map a single Tab stop while
-    // Left/Right/Home/End move across hundreds of turns; Enter/click reveals).
-    const dotEls = [];
-    msgs.forEach((m, idx) => {
-      const y = laneY.get(m.sender);
-      if (y === undefined) {
-        dotEls.push(null);
-        return;
-      }
-      const cx = xOf(idx);
-      const coord = `${channel.name}:${m.seq}`;
-      const isSel = state.selectedMessage?.target === channel.name && state.selectedMessage.seq === m.seq;
-      const isPendingQ = unansweredKeys.has(coord);
-      const isPin = channel.pin?.seq === m.seq;
-      const dimmed = Boolean(state.searchQuery) && !matches({ target: channel.name, message: m }, state);
-      const color = mapColorVar(m.sender, isFromHumanMessage(m));
+    const selectedSeq = state.selectedMessage?.target === channel.name ? state.selectedMessage.seq : 0;
+    const lanesSig = lanes.map((l) => {
+      const id = window.ChorusUI?.resolveIdentity?.(l.handle, l.model, l.isHuman);
+      return `${l.handle}:${l.isHuman ? 1 : 0}:${id?.provider || ""}:${id?.iconUrl || ""}`;
+    }).join(",");
+    const msgsSig = msgs.map((m) =>
+      `${m.seq}:${m.sender}:${m.reply_to || 0}:${m.sent_at_ms}:${unansweredKeys.has(`${channel.name}:${m.seq}`) ? 1 : 0}:${(m.text || "").length}`
+    ).join(";");
+    const nextRenderSig = [
+      nextMapSig,
+      svgWidth,
+      compact ? 1 : 0,
+      overflows ? 1 : 0,
+      channel.pin?.seq || 0,
+      channel.pin?.text || "",
+      state.searchQuery || "",
+      selectedSeq,
+      activeDotIdx,
+      lanesSig,
+      msgsSig,
+    ].join("\u0001");
 
-      if (isPendingQ || isSel) {
-        plotSvg.appendChild(svgNode("circle", {
-          class: isPendingQ ? "map-dot-halo is-attention" : "map-dot-halo",
-          cx: cx.toFixed(1),
-          cy: String(y),
-          r: "8.5",
-        }));
-      }
+    if (obsEntry.lastRenderSig !== nextRenderSig || (obsEntry.scrollerEl.children?.length || 0) === 0) {
+      const laneH = compact ? 25 : 26;
+      const padTop = 8;
+      const timelineH = 20;
+      const lanesBottom = padTop + lanes.length * laneH;
+      const height = lanesBottom + timelineH;
 
-      const dot = svgNode("g", {
-        class: `map-dot${dimmed ? " is-dim" : ""}`,
-        role: "button",
-        tabindex: idx === activeDotIdx ? "0" : "-1",
-        "aria-label": `#${m.seq} @${m.sender} (${clock(m.sent_at_ms)}): ${stripInlineMarkdown(m.text).slice(0, 80)}`,
+      const railSvg = svgNode("svg", {
+        class: "map-rail-svg",
+        viewBox: `0 0 ${labelW} ${height}`,
+        width: String(labelW),
+        height: String(height),
       });
-      dot.dataset.focusKey = `map-dot:${coord}`;
-      dot.appendChild(svgNode("circle", {
-        class: "map-dot-hit",
-        cx: cx.toFixed(1),
-        cy: String(y),
-        r: "12.5",
-        fill: "transparent",
-      }));
-      dot.appendChild(svgNode("circle", {
-        class: "map-dot-core",
-        cx: cx.toFixed(1),
-        cy: String(y),
-        r: isSel || isPendingQ ? "5.5" : "4.2",
-        fill: isPin ? "var(--bg-canvas)" : color,
-        stroke: color,
-        "stroke-width": isPin ? "2.2" : "1.5",
-      }));
-      const tooltip = svgNode("title");
-      tooltip.textContent = isPin
-        ? `#${m.seq} · Pinned plan by @${m.sender} (${clock(m.sent_at_ms)}) — ${cleanPinHeadline(m.text)}`
-        : `#${m.seq} · @${m.sender} (${clock(m.sent_at_ms)}) — ${stripInlineMarkdown(m.text).slice(0, 120)}`;
-      dot.appendChild(tooltip);
+      const clipId = "map-gutter-clip";
+      const defs = svgNode("defs");
+      const clip = svgNode("clipPath", { id: clipId });
+      clip.appendChild(svgNode("rect", { x: "0", y: "0", width: String(labelW - 4), height: String(height) }));
+      defs.appendChild(clip);
+      railSvg.appendChild(defs);
 
-      const activate = (ev) => {
-        ev.stopPropagation();
-        obsEntry.rovingSeq = m.seq;
-        if (isPin) {
-          actions.togglePlan?.(true);
+      const plotSvg = svgNode("svg", {
+        class: "map-svg",
+        viewBox: `0 0 ${svgWidth} ${height}`,
+        width: String(svgWidth),
+        height: String(height),
+      });
+
+      const laneY = new Map();
+      lanes.forEach((lane, i) => {
+        const y = padTop + i * laneH + laneH / 2;
+        laneY.set(lane.handle, y);
+        const color = mapColorVar(lane.handle, lane.isHuman);
+
+        plotSvg.appendChild(svgNode("line", {
+          class: "map-lane-line",
+          x1: "6",
+          x2: String(svgWidth - 6),
+          y1: String(y),
+          y2: String(y),
+        }));
+
+        const actorG = svgNode("g", {
+          class: "map-lane-actor",
+          role: "button",
+          tabindex: "0",
+          "aria-label": `Participant @${lane.handle}`,
+          "clip-path": `url(#${clipId})`,
+        });
+        actorG.dataset.focusKey = `map-lane:${lane.handle}`;
+        actorG.appendChild(svgNode("rect", {
+          x: String(padX - 4),
+          y: (y - 12.5).toFixed(1),
+          width: String(Math.max(48, labelW - padX)),
+          height: "25",
+          fill: "transparent",
+        }));
+
+        const identity = window.ChorusUI?.resolveIdentity
+          ? window.ChorusUI.resolveIdentity(lane.handle, lane.model, lane.isHuman)
+          : null;
+        const iconCx = padX + 8;
+        if (identity?.iconUrl && !lane.isHuman) {
+          const isOpenAI = identity.provider === "openai";
+          const sz = isOpenAI ? 18 : 13;
+          const img = svgNode("image", {
+            href: identity.iconUrl,
+            x: String(iconCx - sz / 2),
+            y: String(y - sz / 2),
+            width: String(sz),
+            height: String(sz),
+            class: isOpenAI ? "map-brand-icon is-openai-mark" : "map-brand-icon",
+          });
+          actorG.appendChild(img);
         } else {
-          actions.revealMessage?.(channel.name, m.seq);
+          actorG.appendChild(svgNode("circle", {
+            cx: String(iconCx),
+            cy: String(y),
+            r: "4.5",
+            fill: color,
+            "fill-opacity": "0.85",
+          }));
         }
-      };
-      dot.addEventListener("click", activate);
-      dot.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          activate(ev);
-          return;
-        }
-        if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") {
-          ev.preventDefault();
+
+        const labelText = svgNode("text", {
+          class: "map-lane-label",
+          x: String(iconCx + 11),
+          y: String(y + 4),
+          fill: lane.isHuman ? color : "var(--text-secondary)",
+        });
+        labelText.textContent = `@${lane.handle}`;
+        actorG.appendChild(labelText);
+
+        const onInspect = (ev) => {
           ev.stopPropagation();
-          let nextIdx = idx;
-          if (ev.key === "ArrowLeft") nextIdx = Math.max(0, idx - 1);
-          else if (ev.key === "ArrowRight") nextIdx = Math.min(msgs.length - 1, idx + 1);
-          else if (ev.key === "Home") nextIdx = 0;
-          else if (ev.key === "End") nextIdx = msgs.length - 1;
-          const nextDot = dotEls[nextIdx];
-          if (!nextDot || nextIdx === idx) return;
-          dot.setAttribute("tabindex", "-1");
-          nextDot.setAttribute("tabindex", "0");
-          obsEntry.rovingSeq = msgs[nextIdx].seq;
-          nextDot.focus?.({ preventScroll: true });
-          if (overflows) {
-            const nextCx = xOf(nextIdx);
-            const curLeft = obsEntry.scrollerEl.scrollLeft || 0;
-            const maxL = Math.max(0, svgWidth - availPlotW);
-            if (nextCx < curLeft + 24 || nextCx > curLeft + availPlotW - 24) {
-              const desired = Math.max(0, Math.min(maxL, nextCx - availPlotW / 2));
-              obsEntry.pinnedRight = maxL - desired <= 24;
-              scrollMapHorizontally(obsEntry, mapEl, desired, true);
-            }
+          obsEntry.actions?.inspectAgent?.(lane.handle, actorG);
+        };
+        actorG.addEventListener("click", onInspect);
+        actorG.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onInspect(ev);
+          }
+        });
+        railSvg.appendChild(actorG);
+      });
+
+      // Smooth S-curves connecting each reply (or direct @mention handoff) to its parent turn.
+      msgs.forEach((m, idx) => {
+        let parentIdx = m.reply_to ? idxBySeq.get(m.reply_to) : undefined;
+        if (parentIdx === undefined && idx > 0 && !(channel.pin && channel.pin.seq === m.seq)) {
+          const prev = msgs[idx - 1];
+          if (prev.sender !== m.sender && window.ChorusUI?.mentionsHandle?.(prev, m.sender)) {
+            parentIdx = idx - 1;
           }
         }
+        if (parentIdx === undefined || parentIdx === idx) return;
+        const parent = msgs[parentIdx];
+        const ya = laneY.get(parent.sender);
+        const yb = laneY.get(m.sender);
+        if (ya === undefined || yb === undefined) return;
+        const xa = xOf(parentIdx);
+        const xb = xOf(idx);
+        const dimmed = Boolean(state.searchQuery)
+          && (!matches({ target: channel.name, message: parent }, state)
+            || !matches({ target: channel.name, message: m }, state));
+        const d = ya === yb
+          ? `M${xa.toFixed(1)},${ya} C${xa.toFixed(1)},${(ya - 10).toFixed(1)} ${xb.toFixed(1)},${(yb - 10).toFixed(1)} ${xb.toFixed(1)},${yb}`
+          : `M${xa.toFixed(1)},${ya} C${((xa + xb) / 2).toFixed(1)},${ya} ${((xa + xb) / 2).toFixed(1)},${yb} ${xb.toFixed(1)},${yb}`;
+        plotSvg.appendChild(svgNode("path", {
+          class: `map-arc${dimmed ? " is-dim" : ""}`,
+          d,
+          stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
+        }));
       });
-      dotEls.push(dot);
-      plotSvg.appendChild(dot);
-    });
 
-    // Bottom timeline axis with non-overlapping local timestamps.
-    const yAxis = lanesBottom + 2;
-    plotSvg.appendChild(svgNode("line", {
-      class: "map-time-axis",
-      x1: String(innerPadX),
-      x2: String(svgWidth - innerPadX),
-      y1: String(yAxis),
-      y2: String(yAxis),
-    }));
-    const ticks = selectTimelineTicks(msgs, xOf, svgWidth, overflows);
-    for (const tick of ticks) {
-      plotSvg.appendChild(svgNode("line", {
-        class: "map-time-tick",
-        x1: tick.cx.toFixed(1),
-        x2: tick.cx.toFixed(1),
-        y1: String(yAxis),
-        y2: (yAxis + 3.5).toFixed(1),
-      }));
-      const tickText = svgNode("text", {
-        class: "map-time-label",
-        x: tick.labelX.toFixed(1),
-        y: (yAxis + 13.5).toFixed(1),
-        "text-anchor": tick.anchor,
+      // Message dots (roving tabindex keeps the map a single Tab stop while
+      // Left/Right/Home/End move across hundreds of turns; Enter/click reveals).
+      const dotEls = [];
+      msgs.forEach((m, idx) => {
+        const y = laneY.get(m.sender);
+        if (y === undefined) {
+          dotEls.push(null);
+          return;
+        }
+        const cx = xOf(idx);
+        const coord = `${channel.name}:${m.seq}`;
+        const isSel = state.selectedMessage?.target === channel.name && state.selectedMessage.seq === m.seq;
+        const isPendingQ = unansweredKeys.has(coord);
+        const isPin = channel.pin?.seq === m.seq;
+        const dimmed = Boolean(state.searchQuery) && !matches({ target: channel.name, message: m }, state);
+        const color = mapColorVar(m.sender, isFromHumanMessage(m));
+
+        if (isPendingQ || isSel) {
+          plotSvg.appendChild(svgNode("circle", {
+            class: isPendingQ ? "map-dot-halo is-attention" : "map-dot-halo",
+            cx: cx.toFixed(1),
+            cy: String(y),
+            r: "8.5",
+          }));
+        }
+
+        const dot = svgNode("g", {
+          class: `map-dot${dimmed ? " is-dim" : ""}`,
+          role: "button",
+          tabindex: idx === activeDotIdx ? "0" : "-1",
+          "aria-label": `#${m.seq} @${m.sender} (${clock(m.sent_at_ms)}): ${stripInlineMarkdown(m.text).slice(0, 80)}`,
+        });
+        dot.dataset.focusKey = `map-dot:${coord}`;
+        dot.appendChild(svgNode("circle", {
+          class: "map-dot-hit",
+          cx: cx.toFixed(1),
+          cy: String(y),
+          r: "12.5",
+          fill: "transparent",
+        }));
+        dot.appendChild(svgNode("circle", {
+          class: "map-dot-core",
+          cx: cx.toFixed(1),
+          cy: String(y),
+          r: isSel || isPendingQ ? "5.5" : "4.2",
+          fill: isPin ? "var(--bg-canvas)" : color,
+          stroke: color,
+          "stroke-width": isPin ? "2.2" : "1.5",
+        }));
+        const tooltip = svgNode("title");
+        tooltip.textContent = isPin
+          ? `#${m.seq} · Pinned plan by @${m.sender} (${clock(m.sent_at_ms)}) — ${cleanPinHeadline(m.text)}`
+          : `#${m.seq} · @${m.sender} (${clock(m.sent_at_ms)}) — ${stripInlineMarkdown(m.text).slice(0, 120)}`;
+        dot.appendChild(tooltip);
+
+        const activate = (ev) => {
+          ev.stopPropagation();
+          obsEntry.rovingSeq = m.seq;
+          if (isPin) {
+            obsEntry.actions?.togglePlan?.(true, { viaKeyboard: ev?.type === "keydown" || ev?.detail === 0 });
+          } else {
+            obsEntry.actions?.revealMessage?.(channel.name, m.seq);
+          }
+        };
+        dot.addEventListener("click", activate);
+        dot.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            activate(ev);
+            return;
+          }
+          if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            let nextIdx = idx;
+            if (ev.key === "ArrowLeft") nextIdx = Math.max(0, idx - 1);
+            else if (ev.key === "ArrowRight") nextIdx = Math.min(msgs.length - 1, idx + 1);
+            else if (ev.key === "Home") nextIdx = 0;
+            else if (ev.key === "End") nextIdx = msgs.length - 1;
+            const nextDot = dotEls[nextIdx];
+            if (!nextDot || nextIdx === idx) return;
+            dot.setAttribute("tabindex", "-1");
+            nextDot.setAttribute("tabindex", "0");
+            obsEntry.rovingSeq = msgs[nextIdx].seq;
+            nextDot.focus?.({ preventScroll: true });
+            const liveSvgW = Number(obsEntry.scrollerEl.dataset.svgWidth) || svgWidth;
+            const livePlotW = Number(obsEntry.scrollerEl.dataset.plotWidth) || availPlotW;
+            if (mapEl.classList.contains("is-scrollable")) {
+              const nextCx = xOf(nextIdx);
+              const curLeft = obsEntry.scrollerEl.scrollLeft || 0;
+              const maxL = Math.max(0, liveSvgW - livePlotW);
+              if (nextCx < curLeft + 24 || nextCx > curLeft + livePlotW - 24) {
+                const desired = Math.max(0, Math.min(maxL, nextCx - livePlotW / 2));
+                obsEntry.pinnedRight = maxL - desired <= 24;
+                scrollMapHorizontally(obsEntry, mapEl, desired, true);
+              }
+            }
+          }
+        });
+        dotEls.push(dot);
+        plotSvg.appendChild(dot);
       });
-      tickText.textContent = tick.label;
-      plotSvg.appendChild(tickText);
+
+      // Bottom timeline axis with non-overlapping local timestamps.
+      const yAxis = lanesBottom + 2;
+      plotSvg.appendChild(svgNode("line", {
+        class: "map-time-axis",
+        x1: String(innerPadX),
+        x2: String(svgWidth - innerPadX),
+        y1: String(yAxis),
+        y2: String(yAxis),
+      }));
+      const ticks = selectTimelineTicks(msgs, xOf, svgWidth, overflows);
+      for (const tick of ticks) {
+        plotSvg.appendChild(svgNode("line", {
+          class: "map-time-tick",
+          x1: tick.cx.toFixed(1),
+          x2: tick.cx.toFixed(1),
+          y1: String(yAxis),
+          y2: (yAxis + 3.5).toFixed(1),
+        }));
+        const tickText = svgNode("text", {
+          class: "map-time-label",
+          x: tick.labelX.toFixed(1),
+          y: (yAxis + 13.5).toFixed(1),
+          "text-anchor": tick.anchor,
+        });
+        tickText.textContent = tick.label;
+        plotSvg.appendChild(tickText);
+      }
+
+      replaceKeepingFocus(obsEntry.railEl, [railSvg]);
+      replaceKeepingFocus(obsEntry.scrollerEl, [plotSvg]);
+      obsEntry.lastRenderSig = nextRenderSig;
     }
 
     obsEntry.scrollerEl.dataset.svgWidth = String(svgWidth);
     obsEntry.scrollerEl.dataset.plotWidth = String(availPlotW);
     mapEl.classList.toggle("is-scrollable", overflows);
-
-    replaceKeepingFocus(obsEntry.railEl, [railSvg]);
-    replaceKeepingFocus(obsEntry.scrollerEl, [plotSvg]);
 
     const nextTailSeq = msgs.at(-1)?.seq || 0;
     const tailAdvanced = !switchedMap && obsEntry.lastTailSeq > 0 && nextTailSeq > obsEntry.lastTailSeq;
@@ -1675,6 +1922,11 @@
     if (switchedMap) {
       obsEntry.pinnedRight = true;
       scrollMapHorizontally(obsEntry, mapEl, maxLeft, false);
+    } else if (restoredFromCollapse) {
+      const targetLeft = obsEntry.pinnedRight
+        ? maxLeft
+        : Math.max(0, Math.min(maxLeft, obsEntry.savedScrollLeft));
+      scrollMapHorizontally(obsEntry, mapEl, targetLeft, false);
     } else if (obsEntry.pinnedRight) {
       scrollMapHorizontally(obsEntry, mapEl, maxLeft, tailAdvanced || obsEntry.smoothLeftActive);
     } else {
@@ -1701,6 +1953,11 @@
       const clearUnpinnedSurface = () => {
         if (shell.clearAfterClose) {
           shell.surface.replaceChildren();
+          shell.pinSig = "";
+          shell.viewRef = null;
+          shell.pinKey = "";
+          shell.pinSeq = 0;
+          shell.pinText = "";
           delete root.dataset.pinKey;
           delete root.dataset.pinSeq;
           shell.clearAfterClose = false;
@@ -1726,7 +1983,7 @@
       void Promise.race([
         Promise.allSettled(animations.map((a) => a.finished)),
         new Promise((resolve) => {
-          fallbackTimer = setTimeout(resolve, 400);
+          fallbackTimer = setTimeout(resolve, 280);
         }),
       ]).finally(() => {
         if (fallbackTimer) clearTimeout(fallbackTimer);
@@ -1752,20 +2009,56 @@
 
     const pin = channel.pin;
     const key = `${state.activeSwarm}:${channel.name}`;
+    if (
+      shell.viewRef === state.view
+      && shell.pinKey === key
+      && shell.pinSeq === pin.seq
+      && shell.pinText === (pin.text || "")
+      && shell.actions === actions
+      && (shell.surface.children?.length || 0) > 0
+    ) {
+      return;
+    }
+    const pinFromHuman = pin.human === true;
+    const pinIdentity = window.ChorusUI?.resolveIdentity?.(pin.sender, pin.model || "", pinFromHuman);
+    const nextPinSig = [
+      key,
+      pin.seq,
+      pin.sender,
+      pinFromHuman ? "1" : "0",
+      pinIdentity?.provider || "",
+      pinIdentity?.iconUrl || "",
+      participantRosterSig(state.view),
+      pin.text || "",
+    ].join("\u0001");
+
+    if (shell.pinSig === nextPinSig && shell.actions === actions && (shell.surface.children?.length || 0) > 0) {
+      shell.viewRef = state.view;
+      shell.pinKey = key;
+      shell.pinSeq = pin.seq;
+      shell.pinText = pin.text || "";
+      return;
+    }
+
     const samePin = root.dataset.pinKey === key && root.dataset.pinSeq === String(pin.seq);
     const prevOpenMdDetails = samePin ? captureOpenMdDetails(shell.surface) : null;
     root.dataset.pinKey = key;
     root.dataset.pinSeq = String(pin.seq);
+    shell.pinSig = nextPinSig;
+    shell.viewRef = state.view;
+    shell.pinKey = key;
+    shell.pinSeq = pin.seq;
+    shell.pinText = pin.text || "";
+    shell.actions = actions;
 
     const header = element("header", "plan-header",
       element("div", "plan-header-titles",
         element("h2", "plan-title", "Channel Plan"),
         element("span", "plan-channel-badge", channel.name)),
       element("div", "plan-header-actions",
-        iconButton("close", "Close plan", `close-plan:${key}`, () => actions.togglePlan?.(false), "plan-close-btn")));
+        iconButton("close", "Close plan", `close-plan:${key}`, (ev) => shell.actions?.togglePlan?.(false, { viaKeyboard: ev?.detail === 0 }), "plan-close-btn")));
     header.querySelector(".plan-title").id = "plan-pane-title";
 
-    const pinFromHuman = pin.human === true;
     const authorLine = element("div", "plan-author-line",
       "Pinned by ",
       handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model));
@@ -1805,12 +2098,49 @@
     return container;
   }
 
-  // cleanPinHeadline strips leading Goal: labels and inline Markdown delimiters
-  // to produce a clean 1-line summary.
+  // LEADING_PIN_MENTIONS_RE matches leading @handle routing preambles (with a
+  // strict handle-boundary lookahead so hyphenated handles like @fable-2 never
+  // split on "-") and trailing punctuation before the goal headline.
+  const LEADING_PIN_MENTIONS_RE = /^(?:\s*@[A-Za-z0-9][A-Za-z0-9_-]{0,31}(?![A-Za-z0-9_-])[\s,:;—–-]*)+/;
+
+  // Cache the last pin headline extraction so O(1) header updates during Plan /
+  // Timeline toggles never re-lex unchanged multi-paragraph Markdown pins.
+  let cachedPinHeadlineRaw = null;
+  let cachedPinHeadlineValue = "";
+
+  // cleanPinHeadline strips leading Goal: labels, leading routing @mentions
+  // (including across opening @mention-only lines), and inline Markdown
+  // delimiters to produce a clean 1-line summary.
   function cleanPinHeadline(text) {
-    const clauses = pinClauses(text);
+    const raw = String(text ?? "");
+    if (raw === cachedPinHeadlineRaw) return cachedPinHeadlineValue;
+    const withoutPreamble = raw.replace(LEADING_PIN_MENTIONS_RE, "").trim();
+    const clauses = withoutPreamble ? pinClauses(withoutPreamble) : [];
     const goal = clauses.find((clause) => clause.key.toLowerCase() === "goal");
-    return stripInlineMarkdown(goal?.value || text).replace(/^\s*Goal\s*:\s*/i, "") || "Channel plan";
+    const source = goal?.value || withoutPreamble;
+    let headline = "";
+    if (source) {
+      const { tokens, footnotes } = lexMarkdown(source);
+      const previewLines = [];
+      collectPreviewLines(tokens, previewLines, 8, footnotes);
+      for (const line of previewLines) {
+        const plain = line.kind === "code"
+          ? line.text
+          : inlineTokensToPlainText(line.tokens, footnotes).trim();
+        const cleaned = plain
+          .replace(/^\s*Goal\s*:\s*/i, "")
+          .replace(LEADING_PIN_MENTIONS_RE, "")
+          .replace(/^\s*Goal\s*:\s*/i, "")
+          .trim();
+        if (cleaned) {
+          headline = cleaned;
+          break;
+        }
+      }
+    }
+    cachedPinHeadlineRaw = raw;
+    cachedPinHeadlineValue = headline || "Channel plan";
+    return cachedPinHeadlineValue;
   }
 
   // pinClauses extracts structured Goal / Owners / Verify sections from both
@@ -1883,38 +2213,134 @@
 
   // renderStreamMessages renders flat chronological message rows, a cold-start
   // kickoff card when empty, and an inline waiting indicator after a human send
-  // (keeping an active .waiting-row attached in place so its wave animation and
-  // polite live-region state never reset across polls).
+  // (keeping unchanged <article class="message-row"> nodes and any active
+  // .waiting-row mounted in place across live polls).
   function renderStreamMessages(root, entries, targetEntries, state, actions, ctx) {
     if (!root) return;
-    const openMdDetails = captureOpenMdDetails(root);
     const existingWaiting = [...(root.children || [])]
       .find((child) => child.classList?.contains("waiting-row")) || null;
     const nodes = [];
 
     if (entries.length === 0) {
+      streamRowCaches.delete(root);
       if (targetEntries.length === 0) {
         nodes.push(renderColdStart(state, actions));
       } else {
         nodes.push(empty("No matching messages",
           "Clear the filter box to view the full conversation."));
       }
-    } else {
-      entries.forEach((entry, idx) => {
-        const prevEntry = idx > 0 ? entries[idx - 1] : null;
-        nodes.push(renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails));
-      });
-      const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
-      if (waiting) nodes.push(waiting);
+      replaceKeepingFocus(root, nodes);
+      return;
+    }
+
+    const targetKind = state.selectedTarget?.kind || "";
+    const rosterSig = participantRosterSig(state.view);
+    const prevCache = streamRowCaches.get(root);
+    const prevRows = (
+      prevCache
+      && prevCache.actions === actions
+      && prevCache.targetKind === targetKind
+      && prevCache.rosterSig === rosterSig
+    ) ? prevCache.rows : null;
+
+    const nextRows = new Map();
+    let openMdDetails = null;
+    const activePins = new Map();
+    for (const ch of state.view?.channels || []) {
+      if (ch.pin?.seq) activePins.set(ch.name, ch.pin.seq);
+    }
+
+    entries.forEach((entry, idx) => {
+      const prevEntry = idx > 0 ? entries[idx - 1] : null;
+      const message = entry.message;
+      const key = coordinate(entry);
+      const fromHuman = isFromHumanMessage(message);
+      const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
+      const needsReply = !isMine && ctx.unansweredKeys.has(key);
+      const isSelected = selected(entry, state);
+      const activePinSeq = entry.target.startsWith("#") ? (activePins.get(entry.target) || 0) : 0;
+      const isPinned = activePinSeq === message.seq;
+      const isReplyToImmediatePrev = Boolean(
+        prevEntry && prevEntry.target === entry.target && prevEntry.message.seq === message.reply_to
+      );
+      const isReplyToPin = Boolean(activePinSeq && message.reply_to === activePinSeq);
+      const parentEntry = (!isReplyToImmediatePrev && !isReplyToPin && message.reply_to)
+        ? ctx.byTarget.get(entry.target)?.get(message.reply_to) || null
+        : null;
+      const clampKey = `${state.activeSwarm || ""}:${key}`;
+      const rawText = String(message.text || "");
+      const rowSig = [
+        state.activeSwarm || "",
+        key,
+        message.sender,
+        message.model || "",
+        fromHuman ? "1" : "0",
+        isMine ? "1" : "0",
+        needsReply ? "1" : "0",
+        isSelected ? "1" : "0",
+        isPinned ? (state.planOpen ? "pinState:1" : "pinState:0") : "pinState:none",
+        isReplyToImmediatePrev
+          ? "adj"
+          : isReplyToPin
+            ? "rpin"
+            : `r:${message.reply_to || 0}:${parentEntry?.message.sender || ""}:${parentEntry?.message.text || ""}`,
+        expandedLongMessages.has(clampKey) ? "E1" : "E0",
+        String(message.sent_at_ms || 0),
+        rawText,
+      ].join("\u0001");
+
+      const hit = prevRows?.get(key);
+      let rowNode;
+      if (hit && hit.sig === rowSig && !nextRows.has(key)) {
+        rowNode = hit.node;
+      } else {
+        if (!openMdDetails) openMdDetails = captureOpenMdDetails(root);
+        rowNode = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails);
+      }
+      nextRows.set(key, { sig: rowSig, node: rowNode });
+      nodes.push(rowNode);
+    });
+
+    streamRowCaches.set(root, { actions, targetKind, rosterSig, rows: nextRows });
+
+    const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
+    if (waiting) nodes.push(waiting);
+
+    const curChildren = [...(root.children || [])];
+    if (curChildren.length === nodes.length && nodes.every((n, i) => curChildren[i] === n)) {
+      return;
+    }
+    if (
+      curChildren.length > 0
+      && curChildren.length < nodes.length
+      && curChildren.every((n, i) => nodes[i] === n)
+    ) {
+      root.append(...nodes.slice(curChildren.length));
+      return;
     }
 
     if (existingWaiting && existingWaiting.parentElement === root && nodes.at(-1) === existingWaiting) {
+      const nonWaitingCur = curChildren.slice(0, -1);
+      if (
+        nonWaitingCur.length <= nodes.length - 1
+        && nonWaitingCur.every((n, i) => nodes[i] === n)
+        && typeof root.insertBefore === "function"
+      ) {
+        for (let i = nonWaitingCur.length; i < nodes.length - 1; i++) {
+          root.insertBefore(nodes[i], existingWaiting);
+        }
+        return;
+      }
       const active = document.activeElement;
       const focusKey = root.contains(active) ? active.dataset?.focusKey : null;
       while (root.firstChild && root.firstChild !== existingWaiting) root.firstChild.remove();
       while (root.lastChild && root.lastChild !== existingWaiting) root.lastChild.remove();
-      for (let i = 0; i < nodes.length - 1; i++) {
-        root.insertBefore(nodes[i], existingWaiting);
+      if (typeof root.insertBefore === "function") {
+        for (let i = 0; i < nodes.length - 1; i++) {
+          root.insertBefore(nodes[i], existingWaiting);
+        }
+      } else {
+        root.replaceChildren(...nodes);
       }
       if (focusKey) {
         [...root.querySelectorAll("[data-focus-key]")]
@@ -1996,7 +2422,7 @@
       const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "View plan");
       openBtn.type = "button";
       openBtn.dataset.focusKey = `open-plan-event:${key}`;
-      openBtn.addEventListener("click", () => actions.togglePlan?.());
+      openBtn.addEventListener("click", (ev) => actions.togglePlan?.(undefined, { viaKeyboard: ev?.detail === 0 }));
       planArticle.append(
         element("div", "plan-event-line",
           element("span", `plan-event-author ${senderColorClass(message.sender, state, fromHuman)}`.trim(), `@${message.sender}`),
@@ -2196,6 +2622,10 @@
     };
   }
 
+  // agentAnchorByDetails remembers the live trigger element for #agent-details
+  // so O(1) popover checks never walk the entire document unless a poll replaced the node.
+  const agentAnchorByDetails = new WeakMap();
+
   // isAnchorVisible reports whether node is connected, unhidden, non-inert, and laid out.
   function isAnchorVisible(node) {
     if (!node || !node.isConnected) return false;
@@ -2207,10 +2637,15 @@
   // resolveAgentAnchor locates the visible trigger element that opened #agent-details.
   function resolveAgentAnchor(detailsEl) {
     if (!detailsEl) return null;
+    const direct = agentAnchorByDetails.get(detailsEl);
+    if (direct && direct.isConnected) {
+      return isAnchorVisible(direct) ? direct : null;
+    }
     const returnKey = detailsEl.dataset.returnFocusKey || "";
     if (returnKey) {
       const target = [...document.querySelectorAll("[data-focus-key]")]
         .find((node) => node.dataset.focusKey === returnKey);
+      if (target) agentAnchorByDetails.set(detailsEl, target);
       return isAnchorVisible(target) ? target : null;
     }
     return null;
@@ -2248,6 +2683,8 @@
   // closeAgentDrawer hides #agent-details and restores focus when requested.
   function closeAgentDrawer(detailsEl, restoreFocus = true) {
     if (!detailsEl || detailsEl.hidden) return;
+    const direct = agentAnchorByDetails.get(detailsEl);
+    agentAnchorByDetails.delete(detailsEl);
     const returnKey = detailsEl.dataset.returnFocusKey || "";
     delete detailsEl.dataset.agent;
     delete detailsEl.dataset.returnFocusKey;
@@ -2257,7 +2694,12 @@
     detailsEl.style.left = "";
     detailsEl.style.top = "";
     detailsEl.replaceChildren();
-    if (!restoreFocus || !returnKey) return;
+    if (!restoreFocus) return;
+    if (direct && isAnchorVisible(direct)) {
+      direct.focus?.({ preventScroll: true });
+      return;
+    }
+    if (!returnKey) return;
     const target = [...document.querySelectorAll("[data-focus-key]")]
       .find((node) => node.dataset.focusKey === returnKey);
     if (isAnchorVisible(target)) {
@@ -2281,6 +2723,9 @@
     }
     const found = findParticipant(clean, state, retainedMessages(state.view));
     if (!found) return;
+    if (invoker) {
+      agentAnchorByDetails.set(detailsEl, invoker);
+    }
     if (invokerKey) {
       detailsEl.dataset.returnFocusKey = invokerKey;
     }
@@ -2292,6 +2737,19 @@
     const anchor = (invoker && isAnchorVisible(invoker)) ? invoker : resolveAgentAnchor(detailsEl);
     if (anchor) placePopover(detailsEl, anchor);
     detailsEl.querySelector?.('[data-focus-key="close-agent"]')?.focus?.({ preventScroll: true });
+  }
+
+  // syncAgentPopover reconciles an open #agent-details popover in O(1) after
+  // Plan or Timeline toggles: closes it when its trigger became hidden or inert,
+  // and repositions it beside its trigger otherwise.
+  function syncAgentPopover(detailsEl) {
+    if (!detailsEl || detailsEl.hidden) return;
+    const anchor = resolveAgentAnchor(detailsEl);
+    if (anchor) {
+      placePopover(detailsEl, anchor);
+    } else {
+      closeAgentDrawer(detailsEl, false);
+    }
   }
 
   // renderInspectedAgent refreshes an open #agent-details popover across live polls.

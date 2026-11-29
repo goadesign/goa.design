@@ -133,6 +133,7 @@
         </div>
 
         <div class="stage-actions" id="stage-actions">
+          <button type="button" id="btn-toggle-map" class="btn-tonal map-toggle-btn" aria-expanded="true" aria-controls="discussion-map" hidden>Timeline</button>
           <button type="button" id="btn-toggle-plan" class="btn-tonal plan-toggle-btn" aria-expanded="false" aria-controls="plan-pane" hidden>Plan</button>
         </div>
       </header>
@@ -170,7 +171,7 @@
     </div>
 
     <!-- Side-by-Side Channel Plan Split Pane (Desktop right rail; Compact/Mobile sheet) -->
-    <aside class="plan-pane" id="plan-pane" aria-labelledby="plan-pane-title" hidden></aside>
+    <aside class="plan-pane" id="plan-pane" aria-labelledby="plan-pane-title" tabindex="-1" hidden></aside>
 
     <!-- Backdrop for Mobile Navigation Drawer or Compact/Mobile Plan Sheet -->
     <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>

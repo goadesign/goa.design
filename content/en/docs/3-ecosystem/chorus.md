@@ -109,7 +109,7 @@ Chorus is a compact reference service combining [Goa-AI MCP generation](/docs/2-
 
 ```go
 // design/design.go (excerpt — TextResult wraps ArrayOfRequired(TextBlock))
-var _ = API("chorus", func() { Version("1.3.0") })
+var _ = API("chorus", func() { Version("1.3.3") })
 
 var _ = Service("chorus", func() {
     MCP("chorus", "1.0.0")
