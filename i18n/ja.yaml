@@ -420,4 +420,3 @@ highbay_faq_local_q: "クラウドアカウントやモデル API キーは必�
 highbay_faq_local_a: "不要です。エージェントは既存の CLI ログインを使い、シナリオテストは既定で決定論的モック上で動作します。"
 highbay_faq_sandbox_q: "既存リポジトリへの適用やローカル検査の仕組みは？"
 highbay_faq_sandbox_a: "新規作成と既存 Goa リポジトリの拡張に対応し、Docker で検査後にブランチや PR へ反映します。[アーキテクチャと設定](../docs/3-ecosystem/highbay/#architecture)を参照してください。"
-highbay_serverdex_alt: "Serverdex 掲載の Highbay"

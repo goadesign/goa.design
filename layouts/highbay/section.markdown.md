@@ -14,7 +14,7 @@ GitHub: [github.com/goadesign/highbay](https://github.com/goadesign/highbay) · 
 brew install goadesign/tap/highbay
 highbay up
 
-# npx (Linux or macOS, Node.js 18+)
+# npx (Linux or macOS, Node.js 20+)
 npx @goadesign/highbay up
 
 # Go 1.27.3+

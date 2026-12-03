@@ -420,4 +420,3 @@ highbay_faq_local_q: "¿Necesita Highbay una cuenta en la nube o clave API de mo
 highbay_faq_local_a: "No. Los agentes usan sus sesiones existentes en el CLI y las pruebas de escenario corren en local contra dobles deterministas."
 highbay_faq_sandbox_q: "¿Funciona en repos existentes y cómo corren las pruebas locales?"
 highbay_faq_sandbox_a: "Crea servicios nuevos o amplía repos Goa, ejecuta comprobaciones en Docker y fusiona en tu rama o PR. Ver [Arquitectura y configuración](../docs/3-ecosystem/highbay/#architecture)."
-highbay_serverdex_alt: "Highbay en Serverdex"
