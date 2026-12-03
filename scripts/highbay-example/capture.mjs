@@ -372,6 +372,24 @@ function makeState(stage) {
           scenario: "auto_triage_and_rollback",
           hook: "AutoTriageAndRollback",
         },
+        {
+          story: "Live Incident Response",
+          flow_key: "bounded_triage_and_tenant_guard",
+          scenario: "bounded_triage_and_tenant_guard",
+          hook: "BoundedTriageAndTenantGuard",
+        },
+        {
+          story: "Live Incident Response",
+          flow_key: "staging_rollback_heals",
+          scenario: "staging_rollback_heals",
+          hook: "StagingRollbackHeals",
+        },
+        {
+          story: "Live Incident Response",
+          flow_key: "production_rollback_requires_approval",
+          scenario: "production_rollback_requires_approval",
+          hook: "ProductionRollbackRequiresApproval",
+        },
       ],
     },
     test_coverage: {
@@ -451,7 +469,7 @@ function makeState(stage) {
     },
   ];
 
-  if (!isAgree) {
+  if (!isPreBuild) {
     messages.push(
       {
         id: "#incidents:4",
@@ -562,7 +580,6 @@ function makeState(stage) {
     run2Status,
     run1Review,
     run2Review,
-    isArch,
   };
 }
 
@@ -712,9 +729,7 @@ const SIZES = {
   mobile: { width: 390, height: 740, scale: 2 },
 };
 
-const browser = await chromium.launch({
-  executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-});
+const browser = await chromium.launch({ channel: "chrome" });
 const pins = {};
 
 try {
@@ -728,6 +743,8 @@ try {
           viewport,
           deviceScaleFactor: spec.scale,
           colorScheme: theme,
+          locale: "en-US",
+          timezoneId: "UTC",
         });
         const page = await context.newPage();
         page.on("pageerror", (err) => console.error(`PAGEERROR [${stage}/${sizeName}/${theme}]:`, err));
@@ -750,10 +767,15 @@ try {
           await page.waitForTimeout(300);
         } else if (stage === "architecture") {
           await page.locator("#studio-tab-system").click();
-          await page.waitForSelector("#studio-pane-system .mdl-zoom-whole", { state: "visible", timeout: 8000 });
+          await page.waitForSelector("#studio-pane-system .mdl-zoom-in", { state: "visible", timeout: 8000 });
           await page.waitForTimeout(700);
           await page.locator("#studio-pane-system .mdl-zoom-whole").click();
-          await page.waitForTimeout(350);
+          await page.waitForTimeout(150);
+          for (let i = 0; i < 4; i++) {
+            await page.locator("#studio-pane-system .mdl-zoom-in").click();
+            await page.waitForTimeout(80);
+          }
+          await page.waitForTimeout(250);
         } else if (stage === "check") {
           await page.waitForSelector(".studio-show-evidence", { state: "visible", timeout: 8000 });
           await page.locator(".studio-show-evidence").click();
@@ -764,14 +786,9 @@ try {
           await page.locator(".studio-show-evidence").click();
           await page.waitForSelector(".studio-evidence-land", { state: "visible", timeout: 8000 });
           await page.evaluate(() => {
-            const btn = document.querySelector(".studio-evidence-land");
             const drawer = document.querySelector(".studio-evidence");
-            if (btn instanceof HTMLElement && drawer instanceof HTMLElement) {
-              const btnRect = btn.getBoundingClientRect();
-              const drRect = drawer.getBoundingClientRect();
-              if (btnRect.bottom > drRect.bottom - 16) {
-                drawer.scrollTop += btnRect.bottom - drRect.bottom + 20;
-              }
+            if (drawer instanceof HTMLElement) {
+              drawer.scrollTop = 0;
             }
           });
           await page.waitForTimeout(350);
