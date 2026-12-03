@@ -1,58 +1,58 @@
 {
   "agree": {
     "desktop-light": {
-      "sizeKb": 191.2
+      "sizeKb": 245.8
     },
     "mobile-light": {
-      "sizeKb": 76
+      "sizeKb": 115.2
     },
     "desktop-dark": {
-      "sizeKb": 192
+      "sizeKb": 234
     },
     "mobile-dark": {
-      "sizeKb": 72.2
+      "sizeKb": 109.2
     }
   },
   "architecture": {
     "desktop-light": {
-      "sizeKb": 221.3
+      "sizeKb": 177.3
     },
     "mobile-light": {
-      "sizeKb": 52.5
+      "sizeKb": 61
     },
     "desktop-dark": {
-      "sizeKb": 220.3
+      "sizeKb": 168.5
     },
     "mobile-dark": {
-      "sizeKb": 52.1
+      "sizeKb": 57.6
     }
   },
   "check": {
     "desktop-light": {
-      "sizeKb": 176.6
+      "sizeKb": 274
     },
     "mobile-light": {
-      "sizeKb": 61.3
+      "sizeKb": 89.8
     },
     "desktop-dark": {
-      "sizeKb": 172.7
+      "sizeKb": 258.9
     },
     "mobile-dark": {
-      "sizeKb": 61.2
+      "sizeKb": 84.5
     }
   },
   "approve": {
     "desktop-light": {
-      "sizeKb": 229.6
+      "sizeKb": 271.7
     },
     "mobile-light": {
-      "sizeKb": 80
+      "sizeKb": 92.2
     },
     "desktop-dark": {
-      "sizeKb": 225.5
+      "sizeKb": 259.2
     },
     "mobile-dark": {
-      "sizeKb": 79.4
+      "sizeKb": 86.6
     }
   }
 }

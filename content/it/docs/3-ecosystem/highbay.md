@@ -1,7 +1,7 @@
 ---
 title: "Highbay"
 weight: 5
-description: "Sviluppa e verifica API, server MCP e workflow IA separando i ruoli dei tuoi coding agent: conferma le scelte aperte nel browser, genera il 70% del codice Go non di test (nel servizio di riferimento Orders) ed esegui test indipendenti prima del merge."
+description: "Sviluppa e verifica API, server MCP e workflow IA separando i ruoli dei tuoi coding agent: conferma le scelte aperte nel browser, genera il 92% del codice Go del sistema (nel sistema di riferimento Incidents) ed esegui test indipendenti prima del merge."
 llm_optimized: true
 ---
 
@@ -53,7 +53,7 @@ Quando la cartella non è ancora inizializzata, il tuo agente chiama `init_proje
 highbay init -dir ./demo-shop -module example.com/shop -example
 ```
 
-- **Repository Goa esistenti**: Adottare Highbay in un repository Goa o Goa-AI esistente richiede almeno un commit Git e una suite `<module>/eval` nel formato Highbay oppure un programma di test registrato con `highbay verification set` (quando è configurata una suite salvata, Highbay la esegue a ogni modifica senza avviare un test writer); vedi [What a build adds](https://github.com/goadesign/highbay/blob/main/docs/HOW_IT_WORKS.md#what-a-build-adds). `highbay gen` e `generate_code` supportano design Goa HTTP, JSON-RPC e MCP; i design con trasporto gRPC sono rifiutati perché la finalizzazione `protoc` non è inclusa.
+- **Repository Goa esistenti**: Adottare Highbay in un repository Goa o Goa-AI esistente richiede almeno un commit Git e una suite `<module>/eval` nel formato Highbay oppure un programma di test registrato con `highbay verification set` (quando è configurata una suite salvata, Highbay la esegue a ogni modifica senza avviare un test writer); vedi [What a build adds](https://github.com/goadesign/highbay/blob/main/docs/HOW_IT_WORKS.md#what-a-build-adds). `highbay gen` e `generate_code` supportano design Goa HTTP, gRPC, JSON-RPC e MCP (esegui `highbay up -protobuf` una volta per installare il compilatore protobuf e i plugin Go fissati per gRPC).
 
 {{< highbay-views >}}
 
@@ -73,7 +73,7 @@ Quando un singolo coding agent scrive sia l'applicazione sia i test che la contr
 
 Scrivere a mano router HTTP, handler JSON-RPC, server MCP, validazione delle richieste e schemi JSON dei tool consuma token su codice ripetitivo e lascia che le convenzioni cambino a ogni turno. Highbay rende la generazione parte della build concordata separando ciascun responsabile:
 
-- **`gen/` del servizio (`generate_code`)**: Quando il builder esegue `generate_code`, Highbay scrive il `design/` concordato della build aperta in `.highbay-build` ed esegue i generatori Goa e Goa-AI fissati nel progetto per sostituire il `gen/` candidato. Produce così handler, client tipizzati, codec e validazione strutturale per i trasporti HTTP, JSON-RPC e MCP dichiarati, insieme agli schemi JSON dei tool Goa-AI, binding ai metodi, campi iniettati lato server, conferme obbligatorie e `AGENTS_QUICKSTART.md` nella radice del modulo (salvo disattivazione). Goa genera il 70% del codice Go non di test nel servizio di riferimento `Orders` con zero token di output del modello; il consumo complessivo dipende dal contesto, dalle iterazioni e dalla revisione richiesti.
+- **`gen/` del servizio (`generate_code`)**: Quando il builder esegue `generate_code`, Highbay scrive il `design/` concordato della build aperta in `.highbay-build` ed esegue i generatori Goa e Goa-AI fissati nel progetto per sostituire `gen/` e `clients/`. Produce così handler, client tipizzati tra servizi, codec e validazione strutturale per i trasporti HTTP, gRPC, JSON-RPC e MCP dichiarati, insieme agli schemi JSON dei tool Goa-AI, binding ai metodi, campi iniettati lato server, conferme obbligatorie e `AGENTS_QUICKSTART.md` nella radice del modulo (salvo disattivazione). Goa e Highbay generano il 92% del codice Go non di test nel sistema di riferimento `Incidents` con zero token di output del modello; il consumo complessivo dipende dal contesto, dalle iterazioni e dalla revisione richiesti.
 - **Contesto iniziale focalizzato**: Le modifiche partono da `design/` e dalle interfacce Go generate rilevanti senza caricare ogni file di trasporto e schema nel prompt.
 - **Forma generata uniforme tra modelli**: Rigenerare `gen/` da un unico compilatore mantiene coerente il codice di trasporto, validazione e schemi dei tool con Claude, Codex o Gemini.
 - **Controlli del compilatore e del server tra i ruoli**: Dare un nuovo tipo di risultato a un metodo e rigenerare fa fallire `go build` sugli handler che restituiscono ancora il vecchio tipo, mentre le chiamate tool non valide prodotte dal modello vengono rifiutate a runtime. Separatamente, Highbay scrive i flussi `Story` richiesti in `eval/design/story_tests.go` quando prepara o controlla l'incarico del test writer, genera il runner Go in `eval/gen/`, compila il programma di test per verificarne l'elenco degli scenari e rifiuta in `verify_change` qualsiasi commit il cui `design/` diverga dalla revisione concordata.
