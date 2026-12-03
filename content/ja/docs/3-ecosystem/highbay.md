@@ -28,7 +28,7 @@ go install github.com/goadesign/highbay/cmd/highbay@latest
 highbay up
 ```
 
-`highbay up` は検出されたコーディングエージェント（Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Windsurf、GitHub Copilot CLI、VS Code）に `highbay stdio` MCP サーバーと `/highbay`（Codex では `$highbay`）スキルを登録し、[Chorus](/ja/docs/3-ecosystem/chorus/) がインストールされていれば起動します。`highbay update` を実行すれば、バイナリ、スキル、MCP 登録、Herdr コンパニオンをその場で更新でき、Chorus を起動せずに MCP とスキルだけ登録する場合は `highbay setup -global` を使います。Highbay は Claude Code プラグイン（`/plugin marketplace add goadesign/highbay`）としても利用できます。すでにコーディングエージェントを開いていた場合は再読み込みするか新しいセッションを開始してください。
+`highbay up` は検出されたコーディングエージェント（Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Windsurf、GitHub Copilot CLI、VS Code）に `highbay stdio` MCP サーバーと `/highbay`（Codex では `$highbay`）スキルを登録し、[Chorus](/ja/docs/3-ecosystem/chorus/) がインストールされていれば起動します。`highbay update` を実行すれば、バイナリ、スキル、MCP 登録、Herdr コンパニオンをその場で更新でき、Chorus を起動せずに MCP とスキルだけ登録する場合は `highbay setup -global` を使います。すでにコーディングエージェントを開いていた場合は再読み込みするか新しいセッションを開始してください。
 
 [Herdr](https://herdr.dev) の設定フォルダ（`$HERDR_APP_HOME` または `~/.config/herdr-app`）がある場合、フローティングコンパニオン `mods/highbay/` もインストールされ、macOS でショートカットが空いていれば **Command+Option+Shift+H**（`⌥⌘⇧H`）が割り当てられます。
 

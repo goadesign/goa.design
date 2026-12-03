@@ -28,7 +28,7 @@ go install github.com/goadesign/highbay/cmd/highbay@latest
 highbay up
 ```
 
-`highbay up` enregistre le serveur MCP `highbay stdio` et la skill `/highbay` (`$highbay` dans Codex) auprès des agents détectés (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Windsurf, GitHub Copilot CLI et VS Code) et démarre [Chorus](/fr/docs/3-ecosystem/chorus/) lorsqu'il est installé. Exécutez `highbay update` à tout moment pour mettre à jour sur place le binaire, les skills, les enregistrements MCP et le compagnon Herdr, ou `highbay setup -global` pour enregistrer MCP et les skills sans démarrer Chorus. Highbay est également disponible comme plugin Claude Code (`/plugin marketplace add goadesign/highbay`). Rechargez votre agent ou ouvrez une nouvelle session s'il était déjà lancé pendant l'installation.
+`highbay up` enregistre le serveur MCP `highbay stdio` et la skill `/highbay` (`$highbay` dans Codex) auprès des agents détectés (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Windsurf, GitHub Copilot CLI et VS Code) et démarre [Chorus](/fr/docs/3-ecosystem/chorus/) lorsqu'il est installé. Exécutez `highbay update` à tout moment pour mettre à jour sur place le binaire, les skills, les enregistrements MCP et le compagnon Herdr, ou `highbay setup -global` pour enregistrer MCP et les skills sans démarrer Chorus. Rechargez votre agent ou ouvrez une nouvelle session s'il était déjà lancé pendant l'installation.
 
 Lorsque le dossier de configuration de [Herdr](https://herdr.dev) (`$HERDR_APP_HOME` ou `~/.config/herdr-app`) existe, l'installation ajoute également le compagnon flottant Highbay dans `mods/highbay/` et associe **Command+Option+Shift+H** (`⌥⌘⇧H`) sur macOS si le raccourci est libre.
 
