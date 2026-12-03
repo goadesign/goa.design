@@ -1,13 +1,13 @@
 ---
 title: "Highbay"
 weight: 5
-description: "Build and verify APIs, MCP servers, and AI workflows with separate coding-agent roles: confirm open decisions in your browser, generate 70% of non-test Go code (in Highbay's Orders reference service), and run independent scenario tests before merging."
+description: "Build and verify APIs, MCP servers, and AI workflows with separate coding-agent roles: confirm open decisions in your browser, generate 92% of the system module's non-test Go lines (in Highbay's Incidents reference system), and run independent scenario tests before merging."
 llm_optimized: true
 ---
 
 [Highbay](https://github.com/goadesign/highbay) gives the coding agents you already use a guided way to build APIs, MCP servers, and AI workflows. Every service shares one repository layout (`design/`, `gen/`, `cmd/`, `internal/`, `eval/`), built-in architecture rules covering authentication, OpenTelemetry tracing and buffered error logs ([Clue](/docs/3-ecosystem/clue/)), Redis Streams queues and worker pools ([Pulse](/docs/3-ecosystem/pulse/)), and durable workflows, plus deterministic [Goa](/docs/1-goa/) and [Goa-AI](/docs/2-goa-ai/) code generation. You confirm open product and autonomy choices in the browser Studio, one coding agent implements handlers against generated Go interfaces, a second coding agent writes scenario tests in its own Git copy, and Highbay verifies both commits before you approve and merge.
 
-For an interactive walkthrough of the multi-tenant `ops-copilot` incident platform, see the [Highbay page](/highbay/).
+For an interactive walkthrough of the three-service `Incidents` response platform, see the [Highbay page](/highbay/).
 
 ## Installation
 
@@ -20,7 +20,7 @@ Install `highbay` and register your coding agents with Homebrew, `npx`, or `go i
 brew install goadesign/tap/highbay
 highbay up
 
-# Linux or macOS (Node.js 18+)
+# Linux or macOS (Node.js 20+)
 npx @goadesign/highbay up
 
 # Or with Go 1.27.3+
@@ -28,7 +28,7 @@ go install github.com/goadesign/highbay/cmd/highbay@latest
 highbay up
 ```
 
-`highbay up` registers the `highbay stdio` MCP server and `/highbay` (`$highbay` in Codex) skill with detected coding agents (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Windsurf, GitHub Copilot CLI, and VS Code) and starts [Chorus](/docs/3-ecosystem/chorus/) when installed. Run `highbay update` anytime to update the binary, skills, MCP registrations, and Herdr companion in place, or `highbay setup -global` to register MCP and skills without starting Chorus. Highbay is also listed on the Official MCP Registry (`io.github.goadesign/highbay`), Glama, Serverdex, and as a Claude Code plugin (`/plugin marketplace add goadesign/highbay`). Reload your coding agent or start a new session if it was already open during setup.
+`highbay up` registers the `highbay stdio` MCP server and `/highbay` (`$highbay` in Codex) skill with detected coding agents (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Windsurf, GitHub Copilot CLI, and VS Code) and starts [Chorus](/docs/3-ecosystem/chorus/) when installed. Run `highbay update` anytime to update the binary, skills, MCP registrations, and Herdr companion in place, or `highbay setup -global` to register MCP and skills without starting Chorus. Reload your coding agent or start a new session if it was already open during setup.
 
 When [Herdr](https://herdr.dev)'s configuration folder (`$HERDR_APP_HOME` or `~/.config/herdr-app`) exists, setup also installs the floating Highbay companion into `mods/highbay/` and binds **Command+Option+Shift+H** (`⌥⌘⇧H`) on macOS when the shortcut is free.
 
@@ -53,7 +53,7 @@ When the folder has not been initialized yet, the guide calls `init_project(dir:
 highbay init -dir ./demo-shop -module example.com/shop -example
 ```
 
-- **Existing Goa repositories**: Adopting Highbay in an existing Goa or Goa-AI repository requires at least one Git commit and either a `<module>/eval` suite in Highbay's layout or a test program registered with `highbay verification set` (when a saved verification suite is configured, Highbay runs it on every change and starts no test writer); see [What a build adds](https://github.com/goadesign/highbay/blob/main/docs/HOW_IT_WORKS.md#what-a-build-adds). `highbay gen` and candidate `generate_code` support Goa HTTP, JSON-RPC, and MCP designs; gRPC transport designs are refused because `protoc` finalization is not bundled.
+- **Existing Goa repositories**: Adopting Highbay in an existing Goa or Goa-AI repository requires at least one Git commit and either a `<module>/eval` suite in Highbay's layout or a test program registered with `highbay verification set` (when a saved verification suite is configured, Highbay runs it on every change and starts no test writer); see [What a build adds](https://github.com/goadesign/highbay/blob/main/docs/HOW_IT_WORKS.md#what-a-build-adds). `highbay gen` supports Goa HTTP, gRPC, JSON-RPC, and MCP designs (run `highbay up -protobuf` once to install the pinned protobuf compiler and Go plugins for gRPC).
 
 {{< highbay-views >}}
 
@@ -66,14 +66,14 @@ When a single coding agent writes both an application and the tests that check i
 | **You** | Browser Studio (`/views`) | Confirm open questions on the Change Card, ask the guide for scoped revisions in **Team conversation**, preview architecture, start builds, watch or answer role terminals, approve passing reports, and merge |
 | **Guide** | `highbay` MCP (`guide` role) | Initializes empty folders, evaluates `Story` flows and Goa designs in `.highbay-draft`, answers Chorus questions, and proposes or revises Change Cards |
 | **Test Writer** | `highbay` MCP (`.highbay-tests` copy) | Writes one scenario test per finished `Story` flow in `eval/` from the confirmed Change Card without editing service code |
-| **Builder** | `highbay` MCP (`.highbay-build` copy) | Runs `generate_code` to materialize the agreed design and `gen/`, implements handlers, runs container checks, and requests verification |
+| **Builder** | `highbay` MCP (`.highbay-build` copy) | Starts from the build's base commit (`design/`, `gen/`, and `clients/`), implements service handlers, refreshes external-client mocks with `generate_code` when needed, runs container checks, and requests verification |
 | **Highbay Server** | Per-project local process | Enforces role permissions, compiles and accepts `eval/` suites, builds digest-pinned candidate binaries, runs verification, and records approvals |
 
 ## Why code generation matters for coding agents {#codegen}
 
 Hand-writing HTTP routers, JSON-RPC handlers, MCP servers, request validation, and tool JSON schemas spends model tokens on boilerplate and lets conventions drift from turn to turn. Highbay makes generation part of the agreed build across separate owners:
 
-- **Service `gen/` (`generate_code`)**: When the builder runs `generate_code`, Highbay writes the open build's agreed `design/` into `.highbay-build` and runs the project's pinned Goa and Goa-AI generators to replace candidate `gen/`. That produces handlers, typed clients, codecs, and structural validation for the declared HTTP, JSON-RPC, and MCP transports, along with Goa-AI tool JSON schemas, method bindings, server-injected fields, confirmation gates, and `AGENTS_QUICKSTART.md` at the module root (unless disabled). Goa writes 70% of non-test Go code in the `Orders` reference service in zero model output tokens; overall token use depends on the context, iteration, and review a change requires.
+- **Generated `gen/` and `clients/` (`highbay gen`)**: When a build starts, Highbay commits the agreed `design/` and the code generated from it as the build's base commit (`highbay/base-<n>-g0`): Goa and Goa-AI write `gen/`, and Highbay writes a typed client package for each C4 call relationship under `services/<caller>/clients/<pkg>/` (`highbay gen` regenerates the same files in your working tree; Builders never regenerate the design, and `generate_code` in a Builder slice refreshes only external-client mocks under `services/<svc>/clients/<client>/mocks/mock_gen.go`). That produces handlers, typed service-to-service clients, codecs, and structural validation for the declared HTTP, gRPC, JSON-RPC, and MCP transports, along with Goa-AI tool JSON schemas, method bindings, server-injected fields, confirmation gates, and `AGENTS_QUICKSTART.md` at the module root (unless disabled). Goa and Highbay generate 92% of non-blank, non-test Go lines in the `Incidents` reference system module in zero model output tokens; overall token use depends on the context, iteration, and review a change requires.
 - **Focused starting context**: Edits start from `design/` and the generated Go interfaces instead of loading every transport and schema file into the prompt.
 - **Uniform generated shape across models**: Regenerating `gen/` from one compiler keeps transport, validation, and tool-schema code consistent whether Claude, Codex, or Gemini wrote the surrounding implementation.
 - **Compile-time and server checks across roles**: Changing a method's result type and regenerating fails `go build` on handlers still returning the old type, while invalid model-authored tool calls are rejected at runtime. Separately, Highbay writes required `Story` flows to `eval/design/story_tests.go` when preparing or checking the test writer's assignment, generates the Go runner in `eval/gen/`, builds the test program to verify its scenario listing, and refuses any `verify_change` commit whose `design/` differs from the agreed revision.
@@ -104,7 +104,7 @@ On **Build**, you pick each worker role's coding agent and model inline (choices
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Highbay architecture showing the Guide agent, Browser Studio, Highbay Server, Test Writer, Builder, and Verifier" class="img-fluid" >}}
 
 1. **Portable `Story` DSL (`github.com/goadesign/highbay/story/dsl`)**: Declares actors, flows (`StartsWith`, `Step`, `Outcome`), and open `Question` items in Go alongside `design/`. Every finished flow requires a matching scenario test in `eval/` before a build counts (Highbay checks that each required scenario is declared and runs it; it does not judge whether the assertions inside the test are sufficient).
-2. **Goa and Goa-AI code generation (`generate_code`)**: Highbay materializes the agreed `design/` into `.highbay-build` and runs the project's pinned Goa and Goa-AI generators atomically so neither agent edits `gen/` by hand.
+2. **Goa, Goa-AI, and Highbay code generation (`highbay gen`)**: When a build starts, Highbay commits the agreed `design/` together with Goa and Goa-AI's generated `gen/` packages and Highbay's C4-derived `services/<caller>/clients/` packages as the build's base commit (`highbay gen` regenerates the same files in place) so neither agent edits generated code by hand; Builders use `generate_code` only to refresh external-client mocks.
 3. **Test-module acceptance (`internal/testwriter`)**: Before tests count, Highbay regenerates the Story test table, verifies nothing outside `eval/` changed, compiles the test binary, and records the accepted commit on `highbay/tests-<n>`.
 4. **Candidate verification and local execution (`verify/candidate`)**: Role credentials limit what each role can call in Highbay, so only you can confirm a Change Card, record approval, or merge. Agents, design evaluation, candidate binaries, and `eval/` suites run as ordinary local process groups under your user account with your access to files and the network, while builder `check_project` runs compile and unit checks inside local Docker containers.
 

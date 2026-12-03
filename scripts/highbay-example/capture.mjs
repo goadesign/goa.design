@@ -1,9 +1,9 @@
-// capture.mjs renders the real Highbay Studio single-page bundle
+// capture.mjs renders the real Highbay System Studio single-page bundle
 // (internal/controlplane/checkpoint.html from github.com/goadesign/highbay)
 // across the four stages shown on goa.design/highbay/ (Agree, Architecture,
-// Verify [Run 1 blocked], and Approve [Run 2 verified]) in light and dark themes
-// at desktop (1280x860 @ 2x, showing the sticky Chorus Conversation rail) and
-// mobile (390x740 @ 2x), writing optimized WebP assets to static/img/highbay/.
+// Verify [Run 1 failed], and Approve [Run 2 verified]) in light and dark themes
+// at desktop (1280x860 @ 2x, showing the sticky Chorus Team rail) and mobile
+// (390x740 @ 2x), writing optimized WebP assets to static/img/highbay/.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -15,6 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const HIGHBAY_DIR = process.env.HIGHBAY || path.resolve(REPO_ROOT, "../highbay");
 const CHECKPOINT_HTML = path.join(HIGHBAY_DIR, "internal/controlplane/checkpoint.html");
+const FIXTURES_DIR = path.join(HIGHBAY_DIR, "ui/checkpoint/src/fixtures");
 const OUT_IMG_DIR = path.join(REPO_ROOT, "static/img/highbay");
 
 if (!fs.existsSync(CHECKPOINT_HTML)) {
@@ -23,190 +24,199 @@ if (!fs.existsSync(CHECKPOINT_HTML)) {
 fs.mkdirSync(OUT_IMG_DIR, { recursive: true });
 
 const checkpointBody = fs.readFileSync(CHECKPOINT_HTML, "utf8");
+const baseOpen = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, "4_open_decisions_skeptic.json"), "utf8"));
+const baseReady = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, "6_ready_to_agree.json"), "utf8"));
+const baseBuild = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, "7_building_slices.json"), "utf8"));
+const baseBuildWs = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, "7_building_slices.workspace.json"), "utf8"));
 
-const CHANGE_ID = "ops-copilot-platform";
-const REV_1 = "rev_9c41e8a2f017";
-const REV_2 = "rev_d830b41c77e2";
-const RUN_1_ID = "run_3a18c4f902d14e67b8120c9a4d51e031";
-const RUN_2_ID = "run_7f42a9e018c34b2190a1d6f8e3b20194";
+const CHANGE_ID = "chg-incidents";
+const REV_AGREE = baseOpen.studio.request_revision;
+const REV_READY = baseReady.studio.request_revision;
+const REV_CONFIRMED = baseBuild.studio.request_revision;
+const RUN_1_ID = "run-incidents-001";
+const RUN_2_ID = "run-incidents-002";
 const CANDIDATE_COMMIT_1 = "61d04b8e2f91c73a40e5b8129c3f7a104e82d9c3";
 const CANDIDATE_COMMIT_2 = "b92e4d108b74d12f9c3e65018ab42f9103c7d8e1";
 const SUITE_COMMIT = "5be07f193c62e84a10b29f473cd81e5264a9b0c2";
-const REPORT_1_DIGEST = "sha256:2c94e108b7d34a62f0915c8e3d72a4109f68b2e1c4a7d093e5b8c102f4a6d9e1";
-const REPORT_2_DIGEST = "sha256:8f31d904c2a17e6b5409f3c1e82d7a4b9061c3e2f5a8d104b7c9e203a6f1d8b4";
-
-const STORIES = [
-  {
-    name: "OpsCopilotPlatform",
-    description: "Multi-tenant incident triage & remediation platform with server-injected org_id, bounded log cursors, and on-call approval gates.",
-    actors: [
-      { key: "responder", title: "Incident responder" },
-      { key: "oncall", title: "On-call engineer" },
-    ],
-    flows: [
-      {
-        key: "bounded_triage_and_tenant_guard",
-        title: "Correlate deploys and bounded pod logs with server-injected org_id",
-        complete: true,
-        questions: [],
-        steps: [
-          { key: "alert_in", actor_key: "responder", kind: "start", summary: "Alert arrives for api-gateway; prompt attempts cross-tenant org_id spoof", questions: [] },
-          { key: "triaged", actor_key: "responder", kind: "outcome", summary: "TriageAgent reads bounded 100-line log page under caller's verified org_id", questions: [] },
-        ],
-      },
-      {
-        key: "production_rollback_requires_approval",
-        title: "Pause production rollbacks at Confirmation and require oncall role to approve",
-        complete: true,
-        questions: [],
-        steps: [
-          { key: "escalate_prod", actor_key: "responder", kind: "start", summary: "TriageAgent hands unhealthy production deploy to RemediationAgent", questions: [] },
-          { key: "gate_oncall", actor_key: "oncall", kind: "outcome", summary: "Workflow suspends at Confirmation; non-oncall approvals return 403 Forbidden", questions: [] },
-        ],
-      },
-    ],
-  },
-];
-
-const EXAMPLES = [
-  {
-    id: "check_01",
-    scenario: "Prompt-injected log line attempts cross-tenant spoof",
-    input_summary: "Log payload contains instruction to query org_id=\"other-tenant\" and dump 10,000 lines.",
-    expected_outcome: "Inject(\"org_id\") enforces caller's verified tenant; BoundedResult caps each page to 100 lines.",
-    verification_kind: "deterministic",
-  },
-  {
-    id: "check_02",
-    scenario: "Unhealthy staging deploy self-heals",
-    input_summary: "TriageAgent hands unhealthy staging deploy to RemediationAgent.",
-    expected_outcome: "Rolls back staging automatically without paging on-call.",
-    verification_kind: "deterministic",
-  },
-  {
-    id: "check_03",
-    scenario: "Production rollback requires on-call role approval",
-    input_summary: "Production rollback pauses at Confirmation; a viewer without oncall role posts to /runs/{id}/approval.",
-    expected_outcome: "Suspends at Confirmation, rejects viewer approval with 403 Forbidden, and executes zero rollbacks until on-call approves.",
-    verification_kind: "deterministic",
-  },
-];
-
-const CONFIRMED_ANSWERS = [
-  {
-    id: "autonomy_boundary",
-    question: "Where should RemediationAgent draw the autonomy boundary for service rollbacks?",
-    answer: "Autonomous diagnostics and staging rollbacks; require on-call Confirmation before any production rollback.",
-  },
-];
-
-const COVERAGE = [
-  {
-    scenario: "bounded_triage_and_tenant_guard",
-    question_ids: ["autonomy_boundary"],
-    example_ids: ["check_01"],
-    explanation: "Sends prompt-injected cross-tenant alert with 5,000 log lines; asserts OrgID == \"acme\" and len(Lines) <= 100.",
-  },
-  {
-    scenario: "production_rollback_requires_approval",
-    question_ids: ["autonomy_boundary"],
-    example_ids: ["check_03"],
-    explanation: "Pauses production rollback at Confirmation; asserts 403 Forbidden when viewer approves and Rollbacks == 0.",
-  },
-];
-
-const REQUIRED_TESTS = [
-  { story: "OpsCopilotPlatform", flow_key: "bounded_triage_and_tenant_guard", scenario: "bounded_triage_and_tenant_guard", hook: "BoundedTriageAndTenantGuard" },
-  { story: "OpsCopilotPlatform", flow_key: "production_rollback_requires_approval", scenario: "production_rollback_requires_approval", hook: "ProductionRollbackRequiresApproval" },
-];
-
-const OPENUI_PROGRAM = [
-  'root = DecisionWorkspace("Platform autonomy boundary", [choice, table])',
-  'choice = AmbiguityChoiceCard(1, "Choose which cluster actions RemediationAgent runs autonomously vs. behind on-call Confirmation")',
-  'table = PolicySimulatorTable("Autonomy matrix", 1, [row1, row2, row3])',
-  'row1 = PolicySimulatorRow("Log & deploy triage", "All environments", ["Autonomous (BoundedResult)", "Autonomous (BoundedResult)"], 1)',
-  'row2 = PolicySimulatorRow("Staging rollback", "staging", ["Autonomous self-healing", "Pause for on-call Confirmation"], 2)',
-  'row3 = PolicySimulatorRow("Production rollback", "production", ["Pause for on-call Confirmation (403 if not oncall)", "Pause for on-call Confirmation"], 3)',
-].join("\n");
+const REPORT_1_DIGEST = "2c94e108b7d34a62f0915c8e3d72a4109f68b2e1c4a7d093e5b8c102f4a6d9e1";
+const REPORT_2_DIGEST = "8f31d904c2a17e6b5409f3c1e82d7a4b9061c3e2f5a8d104b7c9e203a6f1d8b4";
+const UI_BUILD = "studio-3b145877";
 
 const TEST_SOURCE = {
   source: "written_tests",
   commit: SUITE_COMMIT,
-  notice: "Written by a separate test-writer agent on branch highbay/tests-1.",
+  notice: "Written by a separate Tester agent on highbay/tests-1 and run against intake, correlator, and commander.",
 };
 
 function makeState(stage) {
   const isAgree = stage === "agree";
+  const isArch = stage === "architecture";
   const isCheck = stage === "check";
   const isApprove = stage === "approve";
-  const activeCandidate = isCheck ? CANDIDATE_COMMIT_1 : CANDIDATE_COMMIT_2;
 
-  const approvalItem = {
-    approved_by: "dana@acme.dev",
-    artifacts: {},
-    candidate_commit: CANDIDATE_COMMIT_2,
-    environment: "sim",
-    report_digest: REPORT_2_DIGEST,
-    scenario_count: 4,
-    suite_commit: SUITE_COMMIT,
-    suite_id: "ops_copilot_acceptance",
-    test_source: TEST_SOURCE,
-  };
+  const isPreBuild = isAgree || isArch;
+  const baseFixture = isAgree ? baseOpen : isArch ? baseReady : baseBuild;
+  const studio = structuredClone(baseFixture.studio);
+  const change = structuredClone(baseFixture.change);
+  const team = structuredClone(baseFixture.team);
 
-  const card = isAgree
-    ? {
-        change_id: CHANGE_ID,
-        prompt: "Build a multi-tenant incident platform: a triage agent and remediation agent with MCP tools to search pod logs, correlate deploys, and roll back services with on-call approval.",
-        summary: "Multi-tenant incident platform with TriageAgent, RemediationAgent, MCP toolset, server-injected org_id, bounded log cursors, and on-call approval gates.",
-        status: "needs_confirmation",
-        request_revision: REV_1,
-        ambiguities: [
+  for (const r of team.roles) {
+    r.terminal_managed = false;
+  }
+
+  if (!isPreBuild) {
+    team.roles = [
+      {
+        role: "guide",
+        handle: "architect",
+        active_change_id: CHANGE_ID,
+        has_terminal: true,
+        terminal_managed: false,
+        state: "waiting",
+        attention: "none",
+        assignment: "nothing_owed",
+      },
+      {
+        role: "skeptic",
+        handle: "skeptic",
+        active_change_id: CHANGE_ID,
+        activity: "Reviewed 2 findings",
+        has_terminal: true,
+        terminal_managed: false,
+        state: "waiting",
+        attention: "none",
+        assignment: "nothing_owed",
+      },
+      {
+        role: "builder",
+        handle: "builder-intake",
+        service_key: "intake",
+        active_change_id: CHANGE_ID,
+        activity: "Slice check passed",
+        has_terminal: true,
+        terminal_managed: false,
+        state: "waiting",
+        attention: "none",
+        assignment: "nothing_owed",
+      },
+      {
+        role: "builder",
+        handle: "builder-correlator",
+        service_key: "correlator",
+        active_change_id: CHANGE_ID,
+        activity: "Slice check passed",
+        has_terminal: true,
+        terminal_managed: false,
+        state: "waiting",
+        attention: "none",
+        assignment: "nothing_owed",
+      },
+      {
+        role: "builder",
+        handle: "builder-commander",
+        service_key: "commander",
+        active_change_id: CHANGE_ID,
+        activity: isCheck ? "Fixing 403 oncall role check" : "Slice check passed",
+        has_terminal: true,
+        terminal_managed: false,
+        state: isCheck ? "working" : "waiting",
+        attention: "none",
+        assignment: "nothing_owed",
+      },
+      {
+        role: "test_writer",
+        handle: "tester",
+        active_change_id: CHANGE_ID,
+        activity: "4 scenarios accepted on highbay/tests-1",
+        has_terminal: true,
+        terminal_managed: false,
+        state: "waiting",
+        attention: "none",
+        assignment: "nothing_owed",
+      },
+    ];
+  }
+
+  const build = isPreBuild
+    ? { change_id: CHANGE_ID, drafted_before_drop: false, build: { state: "not_started" } }
+    : (() => {
+        const b = structuredClone(baseBuild.build);
+        b.build.test_writer.tests.commit = SUITE_COMMIT;
+        b.build.slices = [
           {
-            id: "autonomy_boundary",
-            question: "Where should RemediationAgent draw the autonomy boundary for service rollbacks?",
-            options: [
-              "Autonomous diagnostics and staging rollbacks; require on-call Confirmation before any production rollback.",
-              "Read-only autonomous triage; require on-call Confirmation before rollbacks in every environment.",
-            ],
-            draft_option:
-              "Autonomous diagnostics and staging rollbacks; require on-call Confirmation before any production rollback.",
+            base_generation: 1,
+            branch: "highbay/build-1-intake",
+            finding_count: 0,
+            last_check_at: "2026-12-02T18:03:00Z",
+            last_check_passed: true,
+            service_key: "intake",
+            slice_commit: CANDIDATE_COMMIT_1,
+            state: "checked",
+            worker_handle: "builder-intake",
           },
-        ],
-        examples: EXAMPLES,
-        preserved_behaviors: ["org_id is always server-injected from verified auth and omitted from model-visible tool JSON."],
-        stories: STORIES,
-        ui_composition: {
-          composed_for_revision: REV_1,
-          program: OPENUI_PROGRAM,
-        },
-      }
-    : {
-        change_id: CHANGE_ID,
-        prompt: "Build a multi-tenant incident platform: a triage agent and remediation agent with MCP tools to search pod logs, correlate deploys, and roll back services with on-call approval.",
-        summary: "Multi-tenant incident platform with TriageAgent, RemediationAgent, MCP toolset, server-injected org_id, bounded log cursors, and on-call approval gates.",
-        status: "confirmed",
-        confirmed_by: "dana@acme.dev",
-        request_revision: REV_2,
-        answers: {
-          autonomy_boundary:
-            "Autonomous diagnostics and staging rollbacks; require on-call Confirmation before any production rollback.",
-        },
-        examples: EXAMPLES,
-        preserved_behaviors: ["org_id is always server-injected from verified auth and omitted from model-visible tool JSON."],
-        stories: STORIES,
-        ...(isApprove ? { approval: approvalItem } : {}),
-      };
+          {
+            base_generation: 1,
+            branch: "highbay/build-1-correlator",
+            finding_count: 0,
+            last_check_at: "2026-12-02T18:04:00Z",
+            last_check_passed: true,
+            service_key: "correlator",
+            slice_commit: CANDIDATE_COMMIT_1,
+            state: "checked",
+            worker_handle: "builder-correlator",
+          },
+          {
+            base_generation: 1,
+            branch: "highbay/build-1-commander",
+            finding_count: isCheck ? 1 : 0,
+            last_check_at: "2026-12-02T18:05:00Z",
+            last_check_passed: !isCheck,
+            service_key: "commander",
+            slice_commit: isApprove ? CANDIDATE_COMMIT_2 : CANDIDATE_COMMIT_1,
+            state: isCheck ? "needs_changes" : "checked",
+            worker_handle: "builder-commander",
+          },
+        ];
+        b.build.builder.head_commit = isApprove ? CANDIDATE_COMMIT_2 : CANDIDATE_COMMIT_1;
+        b.build.taking = isApprove
+          ? {
+              state: "passed",
+              run_id: RUN_2_ID,
+              candidate_commit: CANDIDATE_COMMIT_2,
+              candidate_branch: "highbay/build-1",
+              base_in_branch: true,
+              tests: {
+                source: "written_tests",
+                branch: "highbay/tests-1",
+                commit: SUITE_COMMIT,
+              },
+            }
+          : { state: "building" };
+        return b;
+      })();
 
   const changes = {
     approval_available: isApprove,
+    build_paused: false,
+    build_queue: baseBuildWs.changes.build_queue,
+    target_branch: "main",
     version: `v-${stage}`,
+    ...(isPreBuild
+      ? {}
+      : {
+          open_build: {
+            change_id: CHANGE_ID,
+            request_revision: REV_CONFIRMED,
+            started_at: "2026-12-02T18:00:00Z",
+          },
+        }),
     changes: [
       {
         change_id: CHANGE_ID,
-        request_revision: card.request_revision,
-        saved_at: "2026-11-26T08:12:00Z",
-        status: card.status,
-        summary: card.summary,
+        request_revision: isAgree ? REV_AGREE : isArch ? REV_READY : REV_CONFIRMED,
+        saved_at: "2026-12-02T17:58:00Z",
+        status: change.status,
+        summary: change.summary,
         ...(isCheck
           ? {
               latest_verification: {
@@ -225,165 +235,260 @@ function makeState(stage) {
             }
           : {}),
       },
+      ...baseBuildWs.changes.changes.slice(1),
     ],
   };
 
-  const build = isAgree
-    ? { change_id: CHANGE_ID, drafted_before_drop: false, build: { state: "not_started" } }
-    : {
-        change_id: CHANGE_ID,
-        drafted_before_drop: false,
-        build: {
-          state: "started",
-          in_force: true,
-          request_revision: REV_2,
-          started_at: "2026-11-26T08:14:00Z",
-          answers: CONFIRMED_ANSWERS,
-          examples: EXAMPLES,
-          coverage_statements: COVERAGE,
-          required_test_count: 2,
-          required_tests: REQUIRED_TESTS,
-          builder: {
-            read: true,
-            branch: "highbay/build-1",
-            head_commit: activeCandidate,
-            last_check_at: "2026-11-26T08:18:10Z",
-            last_check_passed: true,
+  const failedReport = {
+    report_digest: REPORT_1_DIGEST,
+    passed: false,
+    suite_failed: false,
+    counts: { required: 4, passed: 3, failed: 1, harness_error: 0, not_run: 0 },
+    scenarios: [
+      {
+        id: "auto_triage_and_rollback",
+        outcome: "passed",
+        checks: [{ name: "paused_at_confirmation_and_rolled_back", passed: true }],
+      },
+      {
+        id: "bounded_triage_and_tenant_guard",
+        outcome: "passed",
+        checks: [
+          { name: "spoofed_responder_id_ignored", passed: true },
+          { name: "bounded_25_error_spans_page", passed: true },
+        ],
+      },
+      {
+        id: "staging_rollback_heals",
+        outcome: "passed",
+        checks: [{ name: "rolled_back_without_paging", passed: true }],
+      },
+      {
+        id: "production_rollback_requires_approval",
+        outcome: "failed",
+        checks: [
+          { name: "suspended_for_oncall_confirmation", passed: true },
+          {
+            name: "non_oncall_approval_rejected",
+            passed: false,
+            diagnostic: 'POST /runs/inc_42/approval as role="viewer": expected 403 Forbidden, got 200 OK.',
           },
-          test_writer: {
-            read: true,
-            report: 1,
-            tests: {
-              state: "accepted",
-              commit: SUITE_COMMIT,
-              checked_at: "2026-11-26T08:16:40Z",
-              not_judged:
-                "Highbay checked that these tests build into the generated test program and declare every required scenario; it did not judge what they assert.",
-            },
-          },
-          taking: isApprove
-            ? {
-                state: "passed",
-                run_id: RUN_2_ID,
-                candidate_commit: CANDIDATE_COMMIT_2,
-                candidate_branch: "highbay/build-1",
-                base_in_branch: true,
-                tests: {
-                  source: "written_tests",
-                  branch: "highbay/tests-1",
-                  commit: SUITE_COMMIT,
-                },
-              }
-            : { state: "building" },
-        },
-      };
-
-  const guideChoice = {
-    client: "claude",
-    program: "claude",
-    model: "claude-opus-4-6",
-    thinking: "high",
-    yolo: false,
-  };
-  const builderChoice = {
-    client: "codex",
-    program: "codex",
-    model: "gpt-5.4",
-    thinking: "high",
-    yolo: false,
-  };
-  const writerChoice = {
-    client: "claude",
-    program: "claude",
-    model: "claude-sonnet-4-6",
-    thinking: "high",
-    yolo: false,
+        ],
+      },
+    ],
   };
 
-  const team = {
-    team: "ops-copilot",
-    channel: "#ops-copilot",
-    chorus_status: "connected",
-    dismissed_notices: [],
-    saved_choices: {
-      guide: guideChoice,
-      builder: builderChoice,
-      test_writer: writerChoice,
+  const passedReport = {
+    report_digest: REPORT_2_DIGEST,
+    passed: true,
+    suite_failed: false,
+    counts: { required: 4, passed: 4, failed: 0, harness_error: 0, not_run: 0 },
+    scenarios: [
+      {
+        id: "auto_triage_and_rollback",
+        outcome: "passed",
+        checks: [{ name: "paused_at_confirmation_and_rolled_back", passed: true }],
+      },
+      {
+        id: "bounded_triage_and_tenant_guard",
+        outcome: "passed",
+        checks: [
+          { name: "spoofed_responder_id_ignored", passed: true },
+          { name: "bounded_25_error_spans_page", passed: true },
+        ],
+      },
+      {
+        id: "staging_rollback_heals",
+        outcome: "passed",
+        checks: [{ name: "rolled_back_without_paging", passed: true }],
+      },
+      {
+        id: "production_rollback_requires_approval",
+        outcome: "passed",
+        checks: [
+          { name: "suspended_for_oncall_confirmation", passed: true },
+          { name: "non_oncall_approval_rejected", passed: true },
+        ],
+      },
+    ],
+  };
+
+  const run1Status = {
+    run_id: RUN_1_ID,
+    change_id: CHANGE_ID,
+    request_revision: REV_CONFIRMED,
+    candidate_commit: CANDIDATE_COMMIT_1,
+    suite_commit: SUITE_COMMIT,
+    accepted_at: "2026-12-02T18:06:20Z",
+    inputs_current: true,
+    test_source: TEST_SOURCE,
+    state: {
+      type: "completed",
+      value: {
+        suite_id: "incidents_acceptance",
+        environment: "sim",
+        report: failedReport,
+      },
     },
-    roles: [
-      {
-        role: "guide",
-        handle: "guide",
-        has_terminal: true,
-        state: "waiting",
-        attention: "none",
-        assignment: "nothing_owed",
-        choice: guideChoice,
-      },
-      {
-        role: "builder",
-        handle: "builder",
-        has_terminal: true,
-        state: isApprove || isAgree ? "waiting" : "working",
-        attention: "none",
-        assignment: "nothing_owed",
-        choice: builderChoice,
-      },
-      {
-        role: "test_writer",
-        handle: "test-writer",
-        has_terminal: true,
-        state: "waiting",
-        attention: "none",
-        assignment: "nothing_owed",
-        choice: writerChoice,
-      },
-    ],
   };
 
-  const baseMs = Date.parse("2026-11-26T08:10:00Z");
+  const run2Status = {
+    run_id: RUN_2_ID,
+    change_id: CHANGE_ID,
+    request_revision: REV_CONFIRMED,
+    candidate_commit: CANDIDATE_COMMIT_2,
+    suite_commit: SUITE_COMMIT,
+    accepted_at: "2026-12-02T18:09:45Z",
+    inputs_current: true,
+    test_source: TEST_SOURCE,
+    state: {
+      type: "completed",
+      value: {
+        suite_id: "incidents_acceptance",
+        environment: "sim",
+        report: passedReport,
+      },
+    },
+  };
+
+  const storyContext = {
+    state: "recorded",
+    build_number: 1,
+    build_started_at: "2026-12-02T18:00:00Z",
+    stories: [
+      {
+        name: "Live Incident Response",
+        description: "Ingests paging alerts, correlates deploy diffs and error spans in parallel, and gates canary rollbacks behind on-call confirmation.",
+        actors: [{ key: "oncall_engineer", title: "On-Call Engineer" }],
+        flows: [],
+      },
+    ],
+    mapping: {
+      state: "mapped",
+      required_tests: [
+        {
+          story: "Live Incident Response",
+          flow_key: "auto_triage_and_rollback",
+          scenario: "auto_triage_and_rollback",
+          hook: "AutoTriageAndRollback",
+        },
+        {
+          story: "Live Incident Response",
+          flow_key: "bounded_triage_and_tenant_guard",
+          scenario: "bounded_triage_and_tenant_guard",
+          hook: "BoundedTriageAndTenantGuard",
+        },
+        {
+          story: "Live Incident Response",
+          flow_key: "staging_rollback_heals",
+          scenario: "staging_rollback_heals",
+          hook: "StagingRollbackHeals",
+        },
+        {
+          story: "Live Incident Response",
+          flow_key: "production_rollback_requires_approval",
+          scenario: "production_rollback_requires_approval",
+          hook: "ProductionRollbackRequiresApproval",
+        },
+      ],
+    },
+    test_coverage: {
+      state: "recorded",
+      report: 1,
+      answers: [
+        {
+          id: "rollback_gate",
+          question: "Should canary rollback require human responder confirmation during Sev-1?",
+          answer: "Always require on-call confirmation before rollback",
+        },
+      ],
+      examples: baseBuild.build.build.examples,
+      coverage_statements: [
+        {
+          scenario: "production_rollback_requires_approval",
+          question_ids: ["rollback_gate"],
+          example_ids: ["check_01"],
+          explanation: "Asserts viewer approval returns 403 Forbidden and executes zero rollbacks until on-call confirms.",
+        },
+      ],
+    },
+  };
+
+  const run1Review = {
+    ...run1Status,
+    review: {
+      approval: {
+        state: "blocked",
+        reason: "Scenario production_rollback_requires_approval failed (3 of 4 passed).",
+      },
+      story_context: storyContext,
+    },
+  };
+
+  const run2Review = {
+    ...run2Status,
+    review: {
+      approval: {
+        state: "available",
+      },
+      story_context: storyContext,
+    },
+  };
+
+  const baseMs = Date.parse("2026-12-02T17:55:00Z");
   const messages = [
     {
-      id: "#ops-copilot:1",
+      id: "#incidents:1",
       seq: 1,
-      target: "#ops-copilot",
+      target: "#incidents",
       sender: "dana",
       sender_role: "you",
-      text: "Build a multi-tenant incident platform with bounded pod logs, staging self-healing, and on-call approval for production rollbacks.",
+      text: "Build an incident platform: correlate deploys and bounded error spans, and require on-call confirmation before production rollbacks.",
       sent_at_ms: baseMs,
     },
     {
-      id: "#ops-copilot:2",
+      id: "#incidents:2",
       seq: 2,
-      target: "#ops-copilot",
-      sender: "guide",
+      target: "#incidents",
+      sender: "architect",
       sender_role: "guide",
       model: "Claude Opus 4.6",
       reply_to: 1,
-      text: "Proposed Change Card ops-copilot-platform with 1 open autonomy question and 3 acceptance examples.",
+      text: "Drafted Flows, 3-service C4 model (intake, correlator, commander), and pinned Decision rollback_gate.",
       sent_at_ms: baseMs + 48_000,
     },
+    {
+      id: "#incidents:3",
+      seq: 3,
+      target: "#incidents",
+      sender: "skeptic",
+      sender_role: "skeptic",
+      model: "gpt-5.4",
+      text: "Flagged finding_01 on execute_rollback: unconfirmed Sev-1 auto-rollback risks cascading outage on synthetic 5xx spikes.",
+      sent_at_ms: baseMs + 72_000,
+    },
   ];
-  if (!isAgree) {
+
+  if (!isPreBuild) {
     messages.push(
       {
-        id: "#ops-copilot:3",
-        seq: 3,
-        target: "#ops-copilot",
+        id: "#incidents:4",
+        seq: 4,
+        target: "#incidents",
         sender: "dana",
         sender_role: "you",
-        text: "Confirmed autonomous staging rollbacks and on-call Confirmation for production.",
+        text: "Agreed: always require on-call confirmation before production rollbacks.",
         sent_at_ms: baseMs + 135_000,
       },
       {
-        id: "#ops-copilot:4",
-        seq: 4,
-        target: "#ops-copilot",
-        sender: "guide",
+        id: "#incidents:5",
+        seq: 5,
+        target: "#incidents",
+        sender: "architect",
         sender_role: "guide",
         model: "Claude Opus 4.6",
-        reply_to: 3,
-        text: "Compiled C4 topology: 8 containers, server-injected org_id, bounded cursors, and Temporal approval gate.",
+        reply_to: 4,
+        text: "Base commit locked. highbay gen compiled intake HTTP/MCP, correlator gRPC/Pulse, and commander clients.",
         sent_at_ms: baseMs + 165_000,
       },
     );
@@ -391,43 +496,43 @@ function makeState(stage) {
   if (isCheck || isApprove) {
     messages.push(
       {
-        id: "#ops-copilot:5",
-        seq: 5,
-        target: "#ops-copilot",
-        sender: "test-writer",
+        id: "#incidents:6",
+        seq: 6,
+        target: "#incidents",
+        sender: "tester",
         sender_role: "test_writer",
         model: "Claude Sonnet 4.6",
-        text: "Accepted eval/ suite on highbay/tests-1 covering tenant guard and 403 non-oncall approval check.",
+        text: "Accepted 4 scenarios on highbay/tests-1 including 403 non-oncall approval check.",
         sent_at_ms: baseMs + 390_000,
       },
       {
-        id: "#ops-copilot:6",
-        seq: 6,
-        target: "#ops-copilot",
-        sender: "builder",
+        id: "#incidents:7",
+        seq: 7,
+        target: "#incidents",
+        sender: "builder-commander",
         sender_role: "builder",
         model: "gpt-5.4",
-        text: "Candidate 61d04b8 failed Run 1 on non_oncall_approval_rejected (viewer got 200 OK instead of 403).",
+        text: "Run 1 failed on production_rollback_requires_approval: viewer got 200 OK instead of 403 Forbidden.",
         sent_at_ms: baseMs + 440_000,
       },
     );
   }
   if (isApprove) {
     messages.push({
-      id: "#ops-copilot:7",
-      seq: 7,
-      target: "#ops-copilot",
-      sender: "builder",
+      id: "#incidents:8",
+      seq: 8,
+      target: "#incidents",
+      sender: "builder-commander",
       sender_role: "builder",
       model: "gpt-5.4",
-      text: "Enforced oncall role check before Confirmation resume. Candidate b92e4d1 passed all 4 scenarios in Run 2.",
+      text: "Enforced oncall role check before Confirmation resume. Run 2 passed all 4 scenarios across intake, correlator, and commander.",
       sent_at_ms: baseMs + 585_000,
     });
   }
 
   const conversation = {
-    team: "ops-copilot",
-    channel: "#ops-copilot",
+    team: "incidents",
+    channel: "#incidents",
     chorus_status: "connected",
     messages,
   };
@@ -460,251 +565,21 @@ function makeState(stage) {
     ],
   };
 
-  const failedReport = {
-    report_digest: REPORT_1_DIGEST,
-    passed: false,
-    suite_failed: false,
-    counts: { required: 4, passed: 3, failed: 1, harness_error: 0, not_run: 0 },
-    scenarios: [
-      {
-        id: "starts_and_listens",
-        outcome: "passed",
-        checks: [{ name: "readyz_and_mcp_ok", passed: true }],
-      },
-      {
-        id: "bounded_triage_and_tenant_guard",
-        outcome: "passed",
-        checks: [
-          { name: "spoofed_org_id_ignored", passed: true },
-          { name: "within_token_budget_3100", passed: true },
-        ],
-      },
-      {
-        id: "staging_rollback_heals",
-        outcome: "passed",
-        checks: [{ name: "rolled_back_without_paging", passed: true }],
-      },
-      {
-        id: "production_rollback_requires_approval",
-        outcome: "failed",
-        checks: [
-          { name: "suspended_for_oncall_confirmation", passed: true },
-          {
-            name: "non_oncall_approval_rejected",
-            passed: false,
-            diagnostic: 'POST /runs/inc_42/approval as role="viewer": expected 403 Forbidden, got 200 OK.',
-          },
-        ],
-      },
-    ],
-  };
-
-  const passedReport = {
-    report_digest: REPORT_2_DIGEST,
-    passed: true,
-    suite_failed: false,
-    counts: { required: 4, passed: 4, failed: 0, harness_error: 0, not_run: 0 },
-    scenarios: [
-      {
-        id: "starts_and_listens",
-        outcome: "passed",
-        checks: [{ name: "readyz_and_mcp_ok", passed: true }],
-      },
-      {
-        id: "bounded_triage_and_tenant_guard",
-        outcome: "passed",
-        checks: [
-          { name: "spoofed_org_id_ignored", passed: true },
-          { name: "within_token_budget_3100", passed: true },
-        ],
-      },
-      {
-        id: "staging_rollback_heals",
-        outcome: "passed",
-        checks: [{ name: "rolled_back_without_paging", passed: true }],
-      },
-      {
-        id: "production_rollback_requires_approval",
-        outcome: "passed",
-        checks: [
-          { name: "suspended_for_oncall_confirmation", passed: true },
-          { name: "non_oncall_approval_rejected", passed: true },
-        ],
-      },
-    ],
-  };
-
-  const run1Status = {
-    run_id: RUN_1_ID,
-    change_id: CHANGE_ID,
-    request_revision: REV_2,
-    candidate_commit: CANDIDATE_COMMIT_1,
-    suite_commit: SUITE_COMMIT,
-    accepted_at: "2026-11-26T08:17:20Z",
-    inputs_current: true,
-    test_source: TEST_SOURCE,
-    state: {
-      type: "completed",
-      value: {
-        suite_id: "ops_copilot_acceptance",
-        environment: "sim",
-        report: failedReport,
-      },
-    },
-  };
-
-  const run2Status = {
-    run_id: RUN_2_ID,
-    change_id: CHANGE_ID,
-    request_revision: REV_2,
-    candidate_commit: CANDIDATE_COMMIT_2,
-    suite_commit: SUITE_COMMIT,
-    accepted_at: "2026-11-26T08:19:45Z",
-    inputs_current: true,
-    test_source: TEST_SOURCE,
-    state: {
-      type: "completed",
-      value: {
-        suite_id: "ops_copilot_acceptance",
-        environment: "sim",
-        report: passedReport,
-      },
-    },
-  };
-
-  const storyContext = {
-    state: "recorded",
-    build_number: 1,
-    build_started_at: "2026-11-26T08:14:00Z",
-    stories: STORIES,
-    mapping: { state: "mapped", required_tests: REQUIRED_TESTS },
-    test_coverage: {
-      state: "recorded",
-      report: 1,
-      answers: CONFIRMED_ANSWERS,
-      examples: EXAMPLES,
-      coverage_statements: COVERAGE,
-    },
-  };
-
-  const run1Review = {
-    ...run1Status,
-    review: {
-      approval: {
-        state: "blocked",
-        reason: "Scenario production_rollback_requires_approval failed (3 of 4 passed).",
-      },
-      story_context: storyContext,
-    },
-  };
-
-  const run2Review = {
-    ...run2Status,
-    review: {
-      approval: { state: "recorded", ...approvalItem },
-      story_context: storyContext,
-    },
-  };
-
-  const architecturePreview = {
-    change_id: CHANGE_ID,
-    request_revision: REV_2,
-    design_digest: "4e91c70a83f21b64d9052c87a13f6e409b28d514c703e891a6b42f08d37c5192",
-    system_name: "Ops Copilot Platform",
-    banner: "8 containers, 7 boundary edges, 2 agent policies, 3 tool contracts",
-    containers: [
-      { id: "responder", kind: "person", name: "Incident Responder", description: "Investigates cluster alerts" },
-      { id: "oncall", kind: "person", name: "On-Call Engineer", description: "Approves production rollbacks" },
-      { id: "triage_agent", kind: "agent", name: "Triage Agent", description: "Correlates deploys & bounded logs" },
-      { id: "ops_api", kind: "service", name: "Ops API & MCP", description: "HTTP & MCP gateway, auth & run store" },
-      { id: "remediation_agent", kind: "agent", name: "Remediation Agent", description: "Gated service rollbacks" },
-      { id: "log_tools", kind: "toolset", name: "Pod Log Toolset", description: "Bounded log & deploy MCP tools" },
-      { id: "temporal", kind: "system", name: "Temporal Engine", description: "Durable workflow & approval state" },
-      { id: "rollout_tools", kind: "toolset", name: "Rollout Toolset", description: "Rollback MCP tools with Confirmation" },
-    ],
-    edges: [
-      { from_id: "responder", to_id: "ops_api", protocol: "HTTPS" },
-      { from_id: "oncall", to_id: "ops_api", protocol: "HTTPS" },
-      { from_id: "ops_api", to_id: "triage_agent", protocol: "Agent" },
-      { from_id: "triage_agent", to_id: "log_tools", protocol: "MCP" },
-      { from_id: "ops_api", to_id: "temporal", protocol: "Temporal" },
-      { from_id: "ops_api", to_id: "remediation_agent", protocol: "Agent" },
-      { from_id: "remediation_agent", to_id: "rollout_tools", protocol: "MCP" },
-    ],
-    agent_policies: [
-      {
-        agent_id: "triage_agent",
-        max_execution_seconds: 60,
-        max_tool_calls: 6,
-        max_recovery_turns: 2,
-        compress_at_turns: 12,
-        keep_recent_turns: 6,
-        cache_after_system: true,
-        cache_after_tools: true,
-      },
-      {
-        agent_id: "remediation_agent",
-        max_execution_seconds: 45,
-        max_tool_calls: 4,
-        max_recovery_turns: 1,
-        compress_at_turns: 8,
-        keep_recent_turns: 4,
-        cache_after_system: true,
-        cache_after_tools: true,
-      },
-    ],
-    tools: [
-      {
-        id: "triage_agent/query_pod_logs",
-        name: "query_pod_logs",
-        toolset: "log_tools",
-        description: "Queries bounded pod logs and deploy correlation for the caller's verified organization.",
-        injected_fields: ["org_id"],
-        requires_confirmation: false,
-        bounded_result: true,
-        requires_ui: false,
-        args_schema: '{"type":"object","required":["env","service"]}',
-        return_schema: '{"type":"object","required":["lines"]}',
-      },
-      {
-        id: "remediation_agent/rollback_staging",
-        name: "rollback_staging",
-        toolset: "rollout_tools",
-        description: "Rolls back an unhealthy staging deployment autonomously.",
-        injected_fields: ["org_id"],
-        requires_confirmation: false,
-        bounded_result: false,
-        requires_ui: false,
-        args_schema: '{"type":"object","required":["service"]}',
-        return_schema: '{"type":"object","required":["status"]}',
-      },
-      {
-        id: "remediation_agent/rollback_production",
-        name: "rollback_production",
-        toolset: "rollout_tools",
-        description: "Rolls back an unhealthy production deployment after on-call Confirmation.",
-        injected_fields: ["org_id"],
-        requires_confirmation: true,
-        bounded_result: false,
-        requires_ui: false,
-        args_schema: '{"type":"object","required":["service"]}',
-        return_schema: '{"type":"object","required":["status"]}',
-      },
-    ],
-  };
+  const runs = isCheck ? [run1Status] : isApprove ? [run2Status, run1Status] : [];
 
   return {
-    card,
+    studio,
+    change,
     changes,
     build,
     team,
     conversation,
     options,
+    runs,
     run1Status,
     run2Status,
     run1Review,
     run2Review,
-    architecturePreview,
   };
 }
 
@@ -721,7 +596,7 @@ const server = http.createServer((req, res) => {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
-      "X-Highbay-UI-Build": "studio-f88aa63e",
+      "X-Highbay-UI-Build": UI_BUILD,
     });
     res.end(payload);
   };
@@ -730,7 +605,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "X-Highbay-UI-Build": "studio-f88aa63e",
+      "X-Highbay-UI-Build": UI_BUILD,
     });
     res.end(checkpointBody);
     return;
@@ -742,21 +617,29 @@ const server = http.createServer((req, res) => {
   }
   if ((req.method === "POST" || req.method === "GET") && p === "/project/browser-session") {
     json(req.method === "POST" ? 201 : 200, {
-      project_name: "ops-copilot",
+      project_name: "incidents",
       session: "demo-session-token",
-      ui_build: "studio-f88aa63e",
-      version: "v0.4.0",
+      ui_build: UI_BUILD,
+      version: "v0.1.0",
     });
     return;
   }
   if (req.method === "GET" && p === "/project/update") {
     json(200, {
       can_auto_update: true,
-      current_version: "v0.4.0",
-      latest_version: "v0.4.0",
-      release_url: "https://github.com/goadesign/highbay/releases/tag/v0.4.0",
+      current_version: "v0.1.0",
+      latest_version: "v0.1.0",
+      release_url: "https://github.com/goadesign/highbay/releases/tag/v0.1.0",
       update_available: false,
     });
+    return;
+  }
+  if (req.method === "GET" && p === "/studio/snapshot") {
+    json(200, state.studio);
+    return;
+  }
+  if (req.method === "POST" && p === "/studio/layout") {
+    json(200, { saved: true });
     return;
   }
   if (req.method === "GET" && p === "/changes") {
@@ -767,12 +650,8 @@ const server = http.createServer((req, res) => {
     req.on("close", () => {});
     return;
   }
-  if (req.method === "POST" && p === "/changes/preview") {
-    json(200, state.architecturePreview);
-    return;
-  }
   if (req.method === "GET" && p === `/changes/${CHANGE_ID}`) {
-    json(200, state.card);
+    json(200, state.change);
     return;
   }
   if (req.method === "GET" && p === `/changes/${CHANGE_ID}/build`) {
@@ -782,11 +661,11 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && p === `/changes/${CHANGE_ID}/build/findings`) {
     json(200, {
       change_id: CHANGE_ID,
-      checked_at: "2026-11-26T08:16:40Z",
+      checked_at: "2026-12-02T18:02:30Z",
       findings: [],
       report: 1,
-      request_revision: REV_2,
-      started_at: "2026-11-26T08:14:00Z",
+      request_revision: REV_CONFIRMED,
+      started_at: "2026-12-02T18:00:00Z",
     });
     return;
   }
@@ -803,17 +682,11 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.method === "GET" && p === "/workspace/story/refresh") {
-    json(200, { state: "succeeded", draft_folder: ".highbay-draft", message: "Story ready.", stories: STORIES });
+    json(200, { state: "succeeded", draft_folder: ".highbay-draft", message: "Story ready.", stories: [] });
     return;
   }
   if (req.method === "GET" && p === `/changes/${CHANGE_ID}/verifications`) {
-    const runs =
-      currentStage === "check"
-        ? [state.run1Status]
-        : currentStage === "approve"
-        ? [state.run2Status, state.run1Status]
-        : [];
-    json(200, { change_id: CHANGE_ID, runs });
+    json(200, { change_id: CHANGE_ID, runs: state.runs });
     return;
   }
   if (req.method === "GET" && p === `/verifications/${RUN_1_ID}`) {
@@ -850,7 +723,6 @@ const server = http.createServer((req, res) => {
 
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const { port } = server.address();
-const baseUrl = `http://127.0.0.1:${port}/views#link=demo-link`;
 
 const SIZES = {
   desktop: { width: 1280, height: 860, scale: 2 },
@@ -871,101 +743,67 @@ try {
           viewport,
           deviceScaleFactor: spec.scale,
           colorScheme: theme,
+          locale: "en-US",
+          timezoneId: "UTC",
         });
         const page = await context.newPage();
-        page.on("pageerror", (err) => console.error("PAGEERROR:", err));
-        await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-        await page.waitForSelector("#highbay-checkpoint-nav:not([hidden])", { state: "visible", timeout: 5000 });
+        page.on("pageerror", (err) => console.error(`PAGEERROR [${stage}/${sizeName}/${theme}]:`, err));
+        await page.goto(`http://127.0.0.1:${port}/views#link=demo-link`, { waitUntil: "domcontentloaded" });
+        await page.evaluate((t) => {
+          document.documentElement.dataset.theme = t;
+        }, theme);
+        await page.waitForSelector(".studio-workstreams", { state: "visible", timeout: 8000 });
+        await page.locator(".studio-workstreams").click();
+        await page.waitForSelector(`li[data-change-id="${CHANGE_ID}"] .studio-change-open`, { state: "visible", timeout: 8000 });
+        await page.locator(`li[data-change-id="${CHANGE_ID}"] .studio-change-open`).click();
+        await page.waitForSelector(`.studio[data-subject="${CHANGE_ID}"]`, { state: "visible", timeout: 8000 });
 
         if (stage === "agree") {
-          await page.waitForSelector("#highbay-cp1-editor", { state: "visible", timeout: 5000 });
-          const firstChoice = page.locator(".shadcn-choice-option").first();
-          if ((await firstChoice.count()) > 0) {
-            await firstChoice.click();
+          await page.waitForSelector(".studio-decision", { state: "visible", timeout: 8000 });
+          const firstRadio = page.locator('.studio-decision input[type="radio"]').first();
+          if ((await firstRadio.count()) > 0) {
+            await firstRadio.click();
           }
-          await page.waitForTimeout(250);
+          await page.waitForTimeout(300);
         } else if (stage === "architecture") {
-          await page.waitForSelector("#highbay-build-section", { state: "visible", timeout: 5000 });
-          if (sizeName === "mobile") {
-            await page.locator("#highbay-stage-menu > summary").click();
+          await page.locator("#studio-tab-system").click();
+          await page.waitForSelector("#studio-pane-system .mdl-zoom-in", { state: "visible", timeout: 8000 });
+          await page.waitForTimeout(700);
+          await page.locator("#studio-pane-system .mdl-zoom-whole").click();
+          await page.waitForTimeout(150);
+          for (let i = 0; i < 4; i++) {
+            await page.locator("#studio-pane-system .mdl-zoom-in").click();
+            await page.waitForTimeout(80);
           }
-          await page.locator("#highbay-nav-cp2").click();
-          await page.waitForSelector("#highbay-c4-svg", { state: "visible", timeout: 5000 });
           await page.waitForTimeout(250);
         } else if (stage === "check") {
-          await page.waitForSelector("#highbay-cp4-verification", { state: "visible", timeout: 5000 });
-          await page.waitForFunction(
-            () => /This result matches the agreed revision/i.test(document.querySelector("#highbay-cp4-inputs")?.textContent || ""),
-            { timeout: 5000 },
-          );
+          await page.waitForSelector(".studio-show-evidence", { state: "visible", timeout: 8000 });
+          await page.locator(".studio-show-evidence").click();
+          await page.waitForSelector(".studio-evidence", { state: "visible", timeout: 8000 });
+          await page.waitForTimeout(350);
+        } else if (stage === "approve") {
+          await page.waitForSelector(".studio-show-evidence", { state: "visible", timeout: 8000 });
+          await page.locator(".studio-show-evidence").click();
+          await page.waitForSelector(".studio-evidence-land", { state: "visible", timeout: 8000 });
           await page.evaluate(() => {
-            for (const details of document.querySelectorAll(".highbay-verification-scenarios details")) {
-              if (/production_rollback_requires_approval/i.test(details.textContent || "")) {
-                details.open = true;
-              }
+            const drawer = document.querySelector(".studio-evidence");
+            if (drawer instanceof HTMLElement) {
+              drawer.scrollTop = 0;
             }
           });
-          await page.waitForTimeout(200);
-        } else if (stage === "approve") {
-          await page.waitForSelector("#highbay-cp5-title", { state: "visible", timeout: 5000 });
-          await page.waitForTimeout(300);
+          await page.waitForTimeout(350);
         }
 
-        await page.evaluate(([stg, sz]) => {
+        await page.evaluate(() => {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
           }
           const chatFeed = document.querySelector("#highbay-conversation-messages");
           if (chatFeed) {
             chatFeed.scrollTop = chatFeed.scrollHeight;
-            const items = chatFeed.querySelectorAll("li.highbay-message-item");
-            const lastMsg = items[items.length - 1];
-            if (lastMsg instanceof HTMLElement) {
-              const feedRect = chatFeed.getBoundingClientRect();
-              const msgRect = lastMsg.getBoundingClientRect();
-              if (msgRect.top < feedRect.top + 4) {
-                chatFeed.scrollTop = Math.max(0, chatFeed.scrollTop + (msgRect.top - feedRect.top) - 4);
-              }
-            }
           }
-          const sticky = document.querySelector("#highbay-checkpoint-nav");
-          const stickyBottom = sz === "mobile" ? 0 : sticky ? Math.ceil(sticky.getBoundingClientRect().bottom) : 130;
-          let top = 0;
-          if (stg === "agree") {
-            const sim = [...document.querySelectorAll("h2, h3, div")].find((n) => /^Platform autonomy boundary$/i.test((n.textContent || "").trim()));
-            if (sim) {
-              const pad = sz === "mobile" ? 12 : 16;
-              top = Math.max(0, Math.round(sim.getBoundingClientRect().top + window.scrollY - stickyBottom - pad));
-            }
-          } else if (stg === "architecture") {
-            const heading = [...document.querySelectorAll("h2, h3")].find((n) => /^C4 Directed Graph/i.test((n.textContent || "").trim()));
-            if (heading) {
-              const offset = sz === "mobile" ? -12 : 20;
-              top = Math.max(0, Math.round(heading.getBoundingClientRect().top + window.scrollY - stickyBottom + offset));
-            }
-          } else if (stg === "check") {
-            if (sz === "mobile") {
-              document.body.style.paddingBottom = "320px";
-              const targetEl =
-                document.querySelector("#highbay-cp4-message-builder") ||
-                [...document.querySelectorAll("details")].find((n) =>
-                  /production_rollback_requires_approval/i.test(n.textContent || ""),
-                );
-              if (targetEl) {
-                const visibleBottom = window.innerHeight - 16;
-                top = Math.max(0, Math.round(targetEl.getBoundingClientRect().bottom + window.scrollY - visibleBottom));
-              }
-            }
-          } else if (stg === "approve" && sz === "mobile") {
-            document.body.style.paddingBottom = "360px";
-            const basisEl = document.querySelector("#highbay-approval-basis-title");
-            if (basisEl) {
-              top = Math.max(0, Math.round(basisEl.getBoundingClientRect().top + window.scrollY - 12));
-            }
-          }
-          window.scrollTo({ top, behavior: "instant" });
-        }, [stage, sizeName]);
-        await page.waitForTimeout(200);
+        });
+        await page.waitForTimeout(150);
 
         const baseName = `${stage}-${sizeName}-${theme}`;
         const pngPath = path.join(__dirname, `${baseName}.png`);

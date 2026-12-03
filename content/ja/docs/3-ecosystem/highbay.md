@@ -1,13 +1,13 @@
 ---
 title: "Highbay"
 weight: 5
-description: "コーディングエージェントの役割を分離して API・MCP サーバー・AI ワークフローを構築・検証します。ブラウザで仕様判断を確定し、テストを除く Go コードの 70%（リファレンスサービス Orders での実績）を生成し、マージ前に独立したシナリオテストを実行します。"
+description: "コーディングエージェントの役割を分離して API・MCP サーバー・AI ワークフローを構築・検証します。ブラウザで仕様判断を確定し、システムのテストを除く Go コードの 92%（リファレンスシステム Incidents での実績）を生成し、マージ前に独立したシナリオテストを実行します。"
 llm_optimized: true
 ---
 
 [Highbay](https://github.com/goadesign/highbay) は、普段使っているコーディングエージェントに API・MCP サーバー・AI ワークフロー向けの構造化された開発フローを提供します。各サービスは共通のプロジェクト構成（`design/`、`gen/`、`cmd/`、`internal/`、`eval/`）、認証・OpenTelemetry トレースとバッファ付きログ（[Clue](/ja/docs/3-ecosystem/clue/)）・Redis Streams キューとワーカープール（[Pulse](/ja/docs/3-ecosystem/pulse/)）・永続ワークフローの組み込みルール、および [Goa](/ja/docs/1-goa/) と [Goa-AI](/ja/docs/2-goa-ai/) の決定論的コード生成を共有します。未決の仕様判断や自律範囲はブラウザの Studio で確定し、1 つのエージェントが生成された Go インターフェースに対してハンドラーを実装し、別のエージェントが独立した Git コピーでシナリオテストを書き、承認・マージの前に Highbay が両方のコミットを検証します。
 
-マルチテナント障害対応基盤 `ops-copilot` のウォークスルーは [Highbay ページ](/ja/highbay/)を参照してください。
+3 サービス構成の障害対応プラットフォーム `Incidents` のウォークスルーは [Highbay ページ](/ja/highbay/)を参照してください。
 
 ## インストール
 
@@ -20,7 +20,7 @@ Homebrew、`npx`、または `go install` で `highbay` をインストールし
 brew install goadesign/tap/highbay
 highbay up
 
-# Linux または macOS (Node.js 18+)
+# Linux または macOS (Node.js 20+)
 npx @goadesign/highbay up
 
 # または Go 1.27.3+
@@ -28,7 +28,7 @@ go install github.com/goadesign/highbay/cmd/highbay@latest
 highbay up
 ```
 
-`highbay up` は検出されたコーディングエージェント（Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Windsurf、GitHub Copilot CLI、VS Code）に `highbay stdio` MCP サーバーと `/highbay`（Codex では `$highbay`）スキルを登録し、[Chorus](/ja/docs/3-ecosystem/chorus/) がインストールされていれば起動します。`highbay update` を実行すれば、バイナリ、スキル、MCP 登録、Herdr コンパニオンをその場で更新でき、Chorus を起動せずに MCP とスキルだけ登録する場合は `highbay setup -global` を使います。Highbay は Official MCP Registry（`io.github.goadesign/highbay`）、Glama、Serverdex、および Claude Code プラグイン（`/plugin marketplace add goadesign/highbay`）にも登録されています。すでにコーディングエージェントを開いていた場合は再読み込みするか新しいセッションを開始してください。
+`highbay up` は検出されたコーディングエージェント（Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Windsurf、GitHub Copilot CLI、VS Code）に `highbay stdio` MCP サーバーと `/highbay`（Codex では `$highbay`）スキルを登録し、[Chorus](/ja/docs/3-ecosystem/chorus/) がインストールされていれば起動します。`highbay update` を実行すれば、バイナリ、スキル、MCP 登録、Herdr コンパニオンをその場で更新でき、Chorus を起動せずに MCP とスキルだけ登録する場合は `highbay setup -global` を使います。すでにコーディングエージェントを開いていた場合は再読み込みするか新しいセッションを開始してください。
 
 [Herdr](https://herdr.dev) の設定フォルダ（`$HERDR_APP_HOME` または `~/.config/herdr-app`）がある場合、フローティングコンパニオン `mods/highbay/` もインストールされ、macOS でショートカットが空いていれば **Command+Option+Shift+H**（`⌥⌘⇧H`）が割り当てられます。
 
@@ -53,7 +53,7 @@ highbay up
 highbay init -dir ./demo-shop -module example.com/shop -example
 ```
 
-- **既存の Goa リポジトリ**: 既存の Goa / Goa-AI リポジトリで Highbay を使うには、少なくとも 1 つの Git コミットと、Highbay 形式の `<module>/eval` スイートまたは `highbay verification set` で登録した独自のテストプログラムが必要です（保存済みの検証スイートを設定した場合、Highbay はテスト作成者を起動せず変更ごとにそのスイートを実行します）。詳しくは [What a build adds](https://github.com/goadesign/highbay/blob/main/docs/HOW_IT_WORKS.md#what-a-build-adds) を参照してください。`highbay gen` と `generate_code` が対応するのは Goa の HTTP・JSON-RPC・MCP 設計であり、`protoc` による最終処理は同梱していないため gRPC トランスポートを含む設計は拒否されます。
+- **既存の Goa リポジトリ**: 既存の Goa / Goa-AI リポジトリで Highbay を使うには、少なくとも 1 つの Git コミットと、Highbay 形式の `<module>/eval` スイートまたは `highbay verification set` で登録した独自のテストプログラムが必要です（保存済みの検証スイートを設定した場合、Highbay はテスト作成者を起動せず変更ごとにそのスイートを実行します）。詳しくは [What a build adds](https://github.com/goadesign/highbay/blob/main/docs/HOW_IT_WORKS.md#what-a-build-adds) を参照してください。`highbay gen` は Goa の HTTP・gRPC・JSON-RPC・MCP 設計に対応しています（gRPC を使う場合は `highbay up -protobuf` を一度実行して固定バージョンの protobuf コンパイラと Go プラグインを導入します）。
 
 {{< highbay-views >}}
 
@@ -66,14 +66,14 @@ highbay init -dir ./demo-shop -module example.com/shop -example
 | **あなた** | ブラウザ Studio（`/views`） | Change Card の質問への回答、**Team conversation** での改訂依頼、アーキテクチャ確認、ビルド開始、ロール別ターミナルの閲覧・応答、合格レポートの承認とマージ |
 | **Guide** | `highbay` MCP（`guide` ロール） | 空フォルダの初期化、`.highbay-draft` での `Story` フローと Goa 設計の評価、Chorus での質疑応答、Change Card の提案・改訂を担当 |
 | **Test Writer** | `highbay` MCP（`.highbay-tests` 作業コピー） | 確定した Change Card から、完了済み `Story` フローごとに 1 つのシナリオテストを `eval/` に作成（サービスコードは編集しない） |
-| **Builder** | `highbay` MCP（`.highbay-build` 作業コピー） | `generate_code` で合意済み設計と `gen/` を反映し、ハンドラーを実装して Linux コンテナで検査後、検証を依頼 |
+| **Builder** | `highbay` MCP（`.highbay-build` 作業コピー） | ビルドのベースコミット（`design/`、`gen/`、`clients/`）から開始し、ハンドラーを実装し、必要に応じて `generate_code` で外部クライアントのモックを更新し、Linux コンテナで検査して検証を依頼 |
 | **Highbay サーバー** | プロジェクト単位のローカルプロセス | ロール権限の強制、`eval/` スイートのコンパイル・受理、ダイジェスト固定候補バイナリのビルド、検証実行、承認記録を担当 |
 
 ## コーディングエージェントにおけるコード生成の効果 {#codegen}
 
 HTTP ルーター、JSON-RPC ハンドラー、MCP サーバー、入力検証、ツールの JSON スキーマをコーディングエージェントが手書きすると、定型コードにトークンを消費し、ターンごとに実装規約もばらつきます。Highbay は責務ごとに分かれた仕組みでコード生成を合意済みビルドに組み込みます：
 
-- **サービス側の `gen/`（`generate_code`）**: 実装者が `generate_code` を実行すると、Highbay は進行中ビルドの合意済み `design/` を `.highbay-build` に書き込み、固定バージョンの Goa・Goa-AI ジェネレーターを実行して候補の `gen/` を置き換えます。宣言された HTTP・JSON-RPC・MCP トランスポート向けのハンドラー、型付きクライアント、コーデック、構造バリデーションに加え、Goa-AI ツールの JSON スキーマ、メソッド接続、サーバー注入フィールド、承認ゲート、および無効化されていない限りモジュール直下の `AGENTS_QUICKSTART.md` が出力されます。リファレンスサービス `Orders` ではテストを除く Go コードの 70% をモデル出力トークンゼロで生成します（全体のトークン使用量は変更に必要なコンテキストや反復・レビュー量によって変わります）。
+- **生成済みの `gen/` と `clients/`（`highbay gen`）**: ビルドが開始されると、Highbay は合意済みの `design/` とそこから生成したコードをビルドのベースコミット（`highbay/base-<n>-g0`）として記録します。Goa と Goa-AI が `gen/` を書き出し、Highbay が C4 の呼び出し関係ごとの型付きクライアントパッケージを `services/<caller>/clients/<pkg>/` に書き出します（`highbay gen` は作業ツリー内の同じファイルを再生成します。実装者が設計を再生成することはなく、スライス内の `generate_code` は `services/<svc>/clients/<client>/mocks/mock_gen.go` の外部クライアントモックのみを更新します）。宣言された HTTP・gRPC・JSON-RPC・MCP トランスポート向けのハンドラー、サービス間の型付きクライアント、コーデック、構造バリデーションに加え、Goa-AI ツールの JSON スキーマ、メソッド接続、サーバー注入フィールド、承認ゲート、および無効化されていない限りモジュール直下の `AGENTS_QUICKSTART.md` が出力されます。リファレンスシステム `Incidents` ではテストを除く Go コードの 92% をモデル出力トークンゼロで生成します（全体のトークン使用量は変更に必要なコンテキストや反復・レビュー量によって変わります）。
 - **焦点を絞った開始コンテキスト**: 編集の出発点は `design/` と生成済み Go インターフェースになり、トランスポートやスキーマの全ファイルを毎回プロンプトに読み込ませずに済みます。
 - **モデルを問わない一貫した生成構造**: 単一のコンパイラから `gen/` を再生成するため、周辺の実装を Claude・Codex・Gemini のどれが担当してもトランスポートや検証、ツールスキーマの構造が揃います。
 - **ロールをまたぐコンパイル検査とサーバー検査**: メソッドの戻り値の型を変更して再生成すると、古い型を返すハンドラーは `go build` で失敗し、モデルが組み立てた不正なツール呼び出しは実行時に拒否されます。これとは別に、Highbay はテスト作成者の割り当て準備・検査時に必須 `Story` フローを `eval/design/story_tests.go` に書き出し、Go の実行コードを `eval/gen/` に生成したうえでテストプログラムをビルドしてシナリオ一覧を検査し、`verify_change` では合意リビジョンと `design/` が異なるコミットを拒否します。
@@ -104,7 +104,7 @@ HTTP ルーター、JSON-RPC ハンドラー、MCP サーバー、入力検証�
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Guide Agent、Browser Studio、Highbay Server、Test Writer、Builder、Verifier を示す Highbay アーキテクチャ" class="img-fluid" >}}
 
 1. **ポータブルな `Story` DSL（`github.com/goadesign/highbay/story/dsl`）**: `design/` と並べてアクター、フロー（`StartsWith`、`Step`、`Outcome`）、未決の `Question` を Go で宣言します。ビルドが有効になるには、完了したすべてのフローに対応するシナリオテストが `eval/` に必要です（Highbay は必須シナリオが宣言されていることを確認して実行しますが、テスト内のアサーションが十分かどうかまでは判定しません）。
-2. **Goa / Goa-AI コード生成（`generate_code`）**: Highbay が合意済みの `design/` を `.highbay-build` に反映し、固定バージョンの Goa / Goa-AI ジェネレーターを不可分に実行するため、どのエージェントも `gen/` を手編集しません。
+2. **Goa・Goa-AI・Highbay コード生成（`highbay gen`）**: ビルド開始時に Highbay が合意済みの `design/`、Goa と Goa-AI が生成する `gen/`、および Highbay が C4 の呼び出し関係から生成する `services/<caller>/clients/` パッケージをベースコミットに記録するため、どのエージェントも生成コードを手編集しません（`highbay gen` は作業ツリーで同じファイルを再生成し、実装者は外部クライアントモックの更新にのみ `generate_code` を使用します）。
 3. **テストモジュールの受理（`internal/testwriter`）**: テストが有効になる前に、Highbay が Story テスト表を再生成し、`eval/` 以外のファイルが変更されていないことを確認してテストバイナリをコンパイルし、受理コミットを `highbay/tests-<n>` に記録します。
 4. **候補検証とローカル実行（`verify/candidate`）**: ロール別の資格情報は Highbay 内で各ロールが呼べる操作を制限し、Change Card の確定・承認記録・マージを行えるのはあなただけです。エージェント、設計評価、候補バイナリ、`eval/` スイートは現在のユーザーアカウント権限の通常のローカルプロセスグループとしてファイルとネットワークへのアクセスを持って動作し、実装者の `check_project` はローカルの Docker コンテナ内でコンパイルと単体テストを実行します。
 
