@@ -1,0 +1,24 @@
+{{/* Adapted from Docsy v0.15.0 (Apache-2.0) for Hugo's current language APIs. */ -}}
+{{ $translations := .AllTranslations -}}
+<div class="td-lang-menu dropdown">
+  <a class="nav-link dropdown-toggle td-lang-menu__title" href="#" role="button"
+    data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+    <span class="td-lang-menu__title-text">{{ .Language.Label }}</span>
+    <span class="td-lang-menu__title-code">{{ .Language.Lang | upper }}</span>
+  </a>
+  <ul class="dropdown-menu">
+    {{ range hugo.Sites -}}
+      {{ $language := .Language -}}
+      {{ $pages := where $translations "Language.Lang" $language.Lang -}}
+      <li>
+        {{- if eq $.Language.Lang $language.Lang -}}
+          <span class="dropdown-item active">{{ $language.Label }}</span>
+        {{- else if $pages -}}
+          <a class="dropdown-item" href="{{ (index $pages 0).RelPermalink }}">{{ $language.Label }}</a>
+        {{- else -}}
+          <span class="dropdown-item disabled">{{ $language.Label }}</span>
+        {{- end -}}
+      </li>
+    {{ end -}}
+  </ul>
+</div>
