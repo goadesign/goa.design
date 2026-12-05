@@ -615,6 +615,13 @@ case stream.RunStreamEnd:
 
 ### Ejemplo: sumidero SSE
 
+Usa este sink dentro de un handler HTTP después de autorizar el acceso a la
+ejecución solicitada y establecer `Content-Type: text/event-stream`. Pásale
+eventos tipados del runtime para esa ejecución. Mantén el sink global en el
+backend. El suscriptor de Pulse predeterminado devuelve payloads JSON.
+Valídalos según el tipo de evento antes de elegir los campos públicos, o
+configura un decodificador tipado de confianza en `pulsestream.SubscriberOptions.Decoder`.
+
 ```go
 import (
     "context"

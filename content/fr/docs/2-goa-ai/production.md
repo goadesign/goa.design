@@ -712,6 +712,13 @@ case stream.RunStreamEnd:
 
 ### Exemple : Évier SSE
 
+Utilisez ce sink dans un handler HTTP après avoir autorisé l'accès à
+l'exécution demandée et défini `Content-Type: text/event-stream`. Transmettez-lui
+les événements typés du runtime pour cette exécution. Gardez le sink global
+sur le serveur. L'abonné Pulse par défaut renvoie des charges utiles JSON.
+Validez-les pour chaque type d'événement avant de choisir les champs publics,
+ou configurez un décodeur typé de confiance via `pulsestream.SubscriberOptions.Decoder`.
+
 ```go
 import (
     "context"

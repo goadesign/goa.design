@@ -623,6 +623,14 @@ case stream.RunStreamEnd:
 
 ### 例: SSE Sink
 
+HTTP ハンドラーで対象の実行へのアクセスを認可し、
+`Content-Type: text/event-stream` を設定してから、このシンクを使います。
+その実行に属する型付きランタイムイベントを渡してください。ランタイムの
+グローバルシンクはバックエンドに置きます。既定の Pulse サブスクライバーは
+JSON ペイロードを返すため、イベントの型に合わせて検証してから公開フィールドを
+選ぶか、`pulsestream.SubscriberOptions.Decoder` に信頼済みの型付きデコーダーを
+設定してください。
+
 ```go
 import (
     "context"

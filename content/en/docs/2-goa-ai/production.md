@@ -733,6 +733,13 @@ case stream.RunStreamEnd:
 
 ### Example: SSE Sink
 
+Use this sink inside an HTTP handler after authorizing access to the requested
+run and setting `Content-Type: text/event-stream`. Pass it typed runtime events
+for that run. Keep the global runtime sink on the backend. A default Pulse
+subscriber returns JSON payloads. Validate them against each event type
+before selecting public fields, or configure a trusted typed decoder through
+`pulsestream.SubscriberOptions.Decoder`.
+
 ```go
 import (
     "context"

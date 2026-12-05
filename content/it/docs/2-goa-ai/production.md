@@ -638,6 +638,14 @@ case stream.RunStreamEnd:
 
 ### Esempio: Lavello SSE
 
+Usa questo sink nel gestore HTTP dopo aver autorizzato l'accesso
+all'esecuzione richiesta e impostato `Content-Type: text/event-stream`. Passa
+al sink gli eventi tipizzati del runtime per quella esecuzione. Mantieni
+il sink globale sul backend. Il subscriber di Pulse predefinito restituisce
+payload JSON. Validali in base al tipo di evento prima di scegliere i campi
+pubblici, oppure configura un decoder tipizzato fidato tramite
+`pulsestream.SubscriberOptions.Decoder`.
+
 ```go
 import (
     "context"

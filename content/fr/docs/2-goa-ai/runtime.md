@@ -292,7 +292,6 @@ et inspectez les files d'attente enregistrées avec `eng.RegisteredTaskQueues()`
    d'annulation.
 3. Le runtime appelle `PlanStart` avec `Messages` et un `run.Context`
    contenant `RunID`, `SessionID`, `TurnID`, les libellés et les limites.
-   Le planificateur appelle la fonction s'il a besoin de l'historique.
 4. Il planifie les appels d'outils renvoyés par le planificateur (le planificateur transmet des charges utiles JSON canoniques ; le runtime gère l'encodage/décodage à l'aide des codecs générés). Un seul `PlanResult` peut combiner des appels d'outils de modèle sélectionnés par le fournisseur avec des appels d'outils déterministes créés par le planificateur dans le même lot.
 5. Il appelle `PlanResume` avec les résultats d'outils survivants visibles par
    le planificateur. Les outils budgétisés sont visibles par défaut ; les outils

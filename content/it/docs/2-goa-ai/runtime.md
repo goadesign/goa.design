@@ -281,7 +281,6 @@ le code registrate con `eng.RegisteredTaskQueues()`.
    tre modi validi di salvare i motivi e i record di richiesta di annullamento.
 3. Il runtime chiama `PlanStart` con `Messages` e un `run.Context` contenente
    `RunID`, `SessionID`, `TurnID`, etichette e limiti di policy.
-   Il pianificatore chiama la funzione se gli serve la cronologia.
 4. Pianifica le chiamate agli strumenti restituite dal pianificatore (il pianificatore passa payload JSON canonici; il runtime gestisce la codifica/decodifica utilizzando i codec generati). Un singolo `PlanResult` può combinare chiamate a strumenti del modello selezionate dal provider con chiamate a strumenti deterministiche create dal pianificatore nello stesso batch.
 5. Chiama `PlanResume` con gli output che restano visibili al planner. Gli
    strumenti con budget sono visibili per impostazione predefinita. Un errore
