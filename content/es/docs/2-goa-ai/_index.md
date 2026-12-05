@@ -8,7 +8,7 @@ llm_optimized: true
 
 Goa-AI lleva el compilador de contratos de Goa a los agentes de IA, servidores MCP y registros de herramientas alojados. Defines los argumentos de las herramientas, tipos de retorno, plantillas de prompts y políticas de ejecución en Go; `goa gen` produce esquemas JSON, códecs de validación en el borde, enlaces a servicios y **`AGENTS_QUICKSTART.md`**. Tu código conserva el planificador y los manejadores de dominio.
 
-- **Empieza en local (motor en memoria, sin infraestructura externa):** **[Crea tu primer agente](quickstart/)** (Go 1.27+, funciona de forma autónoma sin un servicio Goa separado)
+- **Empieza en local (motor en memoria, sin infraestructura externa):** **[Crea tu primer agente](quickstart/)** (Go 1.27.3+, funciona de forma autónoma sin un servicio Goa separado)
 - **¿Solo necesitas un servidor MCP?** Ve directamente a **[Integración MCP](mcp-integration/)**
 - **¿Usas un agente de programación?** Combina el **`AGENTS_QUICKSTART.md`** generado con el **[flujo con agentes de programación](../ai-development/)**
 
@@ -77,7 +77,7 @@ Guarda el archivo `design/catalog.go` anterior, inicializa el módulo y ejecuta 
 
 ```bash
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 go mod tidy
 go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 go run goa.design/goa/v3/cmd/goa example example.com/catalog/design

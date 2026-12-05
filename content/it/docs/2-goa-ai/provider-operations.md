@@ -126,6 +126,29 @@ normali usano base64.
 
 ## Aggiornamento e ripristino {#upgrade}
 
+### Aggiornare alla v0.91.0 {#upgrade-v091}
+
+- **Sospensioni degli agenti.** Prima di cambiare versione, completa o chiudi
+  le sospensioni in attesa sui worker che possono leggerle. La v0.91.0 riprende
+  solo `goa-ai.run-suspension.v15`. I formati precedenti conteggiano i token
+  in modo diverso. Prima di tornare indietro, completa o chiudi le sospensioni
+  v15 sui worker v0.91.0 e conserva i lettori compatibili con i nuovi risultati.
+- **Gateway dei modelli.** Aggiorna insieme client e server gRPC. Le richieste
+  includono lo sforzo di ragionamento e l'indicatore del riepilogo. I messaggi
+  di utilizzo richiedono `reasoning_tokens` e `unclassified_tokens`.
+- **Avvii di servizio.** Aggiorna tutti i worker che chiamano
+  `RegisterToolWorkflow` prima che i chiamanti inviino il contratto compatto
+  per gli strumenti di servizio. I worker aggiornati leggono gli avvii e i
+  checkpoint precedenti. In caso di ripristino, ripristina prima i chiamanti
+  e mantieni i worker aggiornati finché terminano tutte le esecuzioni e
+  sospensioni con il contratto compatto. Nei nuovi avvii, i callback di conferma
+  leggono l'identità del registro e dello strumento da `call.Subject`.
+
+Consulta le [note della v0.91.0](https://github.com/goadesign/goa-ai/releases/tag/v0.91.0)
+per rigenerare il codice e aggiornare le impostazioni di ragionamento e il conteggio dei token.
+
+### Modifiche precedenti alle operazioni eseguite dal provider
+
 L’aggiornamento coordina codice, formati di scambio e dati salvati. Rigenera e ricompila
 provider e consumer; sostituisci `Messages` del resolver con `History` obbligatorio e
 registra il resolver nel provider. La cronologia esplicitamente vuota è
@@ -135,7 +158,7 @@ non duplica più `Origin`; `RunSeed.Origin` viene ricavato direttamente dal para
 `BeginRunPreparationOperation`. Convalida ogni gruppo di dichiarazioni conservato, comprese
 le voci ritirate, prima dell'attivazione.
 
-Le sospensioni usano `goa-ai.run-suspension.v14` e i risultati principali
+I risultati principali usano
 `json/goa-ai-run-output-v3`. I vecchi formati sono rifiutati. Aggiorna Stores,
 adattatori, record, consumer e trasporti per `Subject` obbligatorio. Inventaria avvii,
 preparazioni, selezioni, checkpoint, cronologie padre con risultati figli, esportazioni

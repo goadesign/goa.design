@@ -23,16 +23,12 @@ Goa-AI traite les prompts comme une partie de votre design :
 
 ## Prérequis de version {#version-prerequisite}
 
-Les prompts déclarés dans le design (`SystemPrompt`, `Prompt`, `Template`,
-`Role`, `Args`), les paquets de prompts générés et la validation typée des
-remplacements ont été intégrés dans `goa.design/goa-ai` après `v0.90.0`. En
-attendant la prochaine version étiquetée, épinglez `goa.design/goa-ai` sur le
-commit `fb00df97927e61cfa444423e77584b950d753bda` (la dépendance de module de
-`goa-ai` sélectionne automatiquement une version compatible de
-`goa.design/goa/v3`) :
+Goa-AI `v0.91.0` inclut les prompts déclarés dans le design, les fonctions de
+rendu typées et la validation des remplacements à l’exécution. Installez cette
+version dans le module de votre application.
 
 ```bash
-go get goa.design/goa-ai@fb00df97927e61cfa444423e77584b950d753bda
+go get goa.design/goa-ai@v0.91.0
 ```
 
 ## Concepts {#concepts}
@@ -157,7 +153,7 @@ if err := assistant.RegisterAssistantAgent(ctx, rt, assistant.AssistantAgentConf
 }
 ```
 
-`NewAssistantRegistration(rt, cfg)` remplit `AgentRegistration.PromptSpecs` à
+`NewAssistantAgentRegistration(rt, cfg)` remplit `AgentRegistration.PromptSpecs` à
 partir du slice généré `PromptSpecs()` sans modifier le registre, et
 `RegisterAssistantAgent` appelle `rt.RegisterAgent(ctx, reg)`.
 

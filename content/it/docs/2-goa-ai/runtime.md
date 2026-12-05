@@ -171,6 +171,11 @@ richieste con strumenti o `StructuredOutput` fornito dal chiamante. Il wrapper
 espone `Value()` solo dopo fine stream pulita e validazione completa. I
 provider senza structured output restituiscono `model.ErrStructuredOutputUnsupported`. Gli adapter OpenAI, Anthropic e AWS Bedrock Responses (`text.format` `json_schema` unario) supportano l'output strutturato.
 
+Quando il provider raggiunge il limite di token in uscita e il risultato
+strutturato manca o non è valido, il client classifica l'errore come
+`output_limited`. Un risultato completo che supera la validazione rimane
+utilizzabile e la risposta conserva `OutputLimited: true`.
+
 ---
 
 ## Solo client vs. Lavoratore
@@ -274,9 +279,8 @@ le code registrate con `eng.RegisteredTaskQueues()`.
    `StartOneShotChildRun`. Ogni workflow accettato salva `RunStarted`.
    [Memoria e sessioni](../memory-sessions/#cancellation-provenance) descrive i
    tre modi validi di salvare i motivi e i record di richiesta di annullamento.
-3. Il runtime chiama `PlanStart` con `PrepareMessages` e un `run.Context` contenente
+3. Il runtime chiama `PlanStart` con `Messages` e un `run.Context` contenente
    `RunID`, `SessionID`, `TurnID`, etichette e limiti di policy.
-   Il pianificatore chiama la funzione se gli serve la cronologia.
 4. Pianifica le chiamate agli strumenti restituite dal pianificatore (il pianificatore passa payload JSON canonici; il runtime gestisce la codifica/decodifica utilizzando i codec generati). Un singolo `PlanResult` può combinare chiamate a strumenti del modello selezionate dal provider con chiamate a strumenti deterministiche create dal pianificatore nello stesso batch.
 5. Chiama `PlanResume` con gli output che restano visibili al planner. Gli
    strumenti con budget sono visibili per impostazione predefinita. Un errore
@@ -761,28 +765,51 @@ In produzione, il pattern tipico è:
 - chiudere SSE/WebSocket quando si osserva `run_stream_end` per il `run_id` attivo
 
 ```go
-import "goa.design/goa-ai/runtime/agent/stream"
+import (
+    "context"
+    "errors"
 
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streamCtx, stop := context.WithCancel(ctx)
+defer stop()
+
+events, errs, cancel, err := sub.Subscribe(streamCtx, "session/session-123")
 if err != nil {
-    panic(err)
+    return err
 }
 defer cancel()
 
 activeRunID := "run-123"
-for {
+var streamErr error
+for events != nil || errs != nil {
     select {
     case evt, ok := <-events:
         if !ok {
-            return
+            events = nil
+            continue
         }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
+        if streamCtx.Err() != nil || evt.RunID() != activeRunID {
+            continue
         }
-    case err := <-errs:
-        panic(err)
+        if evt.Type() == stream.EventRunStreamEnd {
+            stop()
+            continue
+        }
+        // Copia qui i campi autorizzati nel contratto pubblico degli eventi.
+    case err, ok := <-errs:
+        if !ok {
+            errs = nil
+            continue
+        }
+        if err != nil {
+            streamErr = errors.Join(streamErr, err)
+            stop()
+        }
     }
 }
+return streamErr
 ```
 
 ---
@@ -997,7 +1024,7 @@ con i codec generati correnti e riprende la pianificazione. I byte di
 completa. Salvali solo in uno storage applicativo affidabile e con accesso
 controllato; non inviarli mai a un client non attendibile.
 
-Il formato accettato è `goa-ai.run-suspension.v14`. Referenzia la cronologia salvata e
+Il formato accettato è `goa-ai.run-suspension.v15`. Referenzia la cronologia salvata e
 conserva lo stato attivo di strumenti e recupero. Le versioni precedenti sono rifiutate.
 Segui i requisiti di [aggiornamento e ripristino](../provider-operations/#upgrade) prima
 di cambiare worker.
@@ -1264,38 +1291,25 @@ I pianificatori ricevono anche un `PlannerContext` tramite `input.Agent` che esp
 
 ### Preparare i messaggi della conversazione {#preparing-conversation-messages}
 
-`PlanInput` e `PlanResumeInput` forniscono la funzione obbligatoria
-`PrepareMessages func() ([]*model.Message, error)`, da chiamare prima di leggere
-o trasformare la cronologia, anche per una decisione senza modello. La prima
-chiamata applica la policy della cronologia ai messaggi dell'attività e agli
-strumenti pubblicizzati, con il contesto, la scadenza e l'annullamento di quella
-attività. Una decisione basata solo su `RunContext`, `ToolOutputs` o `Finalize`
-può non chiamarla: non vengono eseguiti conteggi o riepiloghi inutilizzati.
+`PlanInput.Messages` e `PlanResumeInput.Messages` contengono la cronologia
+salvata. Trattala come dati in sola lettura. Il pianificatore può consultarla
+e creare richieste senza avviare il conteggio dei token o un riepilogo.
 
-Le chiamate ripetute o concorrenti restituiscono la stessa slice di messaggi e
-lo stesso errore, senza ripetere la policy né copiare i messaggi. Il pianificatore
-resta responsabile di sincronizzare le modifiche concorrenti. Tutte le chiamate
-devono terminare prima del suo ritorno; non conservare la funzione per usarla
-in seguito. Il runtime la fornisce anche per una cronologia vuota o senza policy
-configurata. Non esiste un accesso alternativo alla cronologia non preparata.
+Il runtime applica la policy della cronologia a ogni richiesta inviata con
+`Complete` o `Stream` tramite un client del modello del runtime. La policy
+riceve la richiesta completa, il contatore del modello di destinazione e
+un riepilogo precedente riutilizzabile. Le richieste con opzioni diverse
+vengono preparate separatamente. La cronologia salvata rimane intatta.
 
-Restituisci subito l'errore di preparazione. Anche se il pianificatore lo ignora,
-il runtime rifiuta il risultato e fa fallire l'attività con quell'errore,
-conservandone messaggio completo, cause e classificazione. Un successivo errore
-del pianificatore o del modello non lo sostituisce. La preparazione non viene
-ritentata nella stessa attività; un nuovo tentativo dell'attività riceve una
-nuova funzione. Il replay di un'attività completata usa il risultato registrato,
-senza nuova preparazione.
+La preparazione usa il contesto della chiamata. Se il conteggio o il riepilogo
+falliscono, la chiamata al modello restituisce l'errore. Il replay di
+un'attività completata usa il risultato registrato.
 
-**Migrazione:** sostituisci i vecchi campi `PlanInput.Messages` e
-`PlanResumeInput.Messages` con la chiamata a `PrepareMessages` e gestisci l'errore.
-Anche i test diretti devono fornire la funzione; inoltrala invariata quando
-converti un input del pianificatore in un altro. Aggiorna i chiamanti insieme
-alla dipendenza goa-ai. `RunInput.Messages`, richieste del modello, dati delle
-attività e trascrizioni salvate restano invariati: cambia solo l'API Go, senza
-migrazione di dati o protocolli. Limiti, firme del ragionamento, coppie
-chiamata/risultato e streaming non cambiano; i riepiloghi non vengono riutilizzati
-tra attività.
+Durante l'aggiornamento sostituisci il callback rimosso `PrepareMessages` con
+`Messages` anche nei test diretti e nelle conversioni degli input. Gestisci
+l'errore di preparazione nella chiamata al modello. Consulta il
+[contratto di preparazione di Goa-AI](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#preparing-conversation-messages)
+per migrare le policy personalizzate.
 
 ---
 
@@ -1435,6 +1449,49 @@ turni di recupero non cambiano; gli argomenti non vengono mai riparati e non si
 aggiunge alcun tentativo. Vedere il
 [contratto del framework](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#model-visible-tool-arguments).
 
+### Sforzo di ragionamento {#thinking-effort}
+
+Imposta `model.Request.Thinking` per scegliere lo sforzo di ragionamento del
+modello e richiedere un riepilogo leggibile.
+
+```go
+req.Thinking = &model.ThinkingOptions{
+    Effort:    model.ThinkingEffortHigh,
+    Summaries: true,
+}
+```
+
+Un valore `Thinking` diverso da nil richiede un livello di sforzo. `default`
+usa lo sforzo del provider. `none` richiede di disattivare il ragionamento ed
+esclude i riepiloghi. Gli altri livelli, in ordine crescente, sono `minimal`,
+`low`, `medium`, `high`, `xhigh` e `max`. Il supporto dipende dal modello.
+L'adattatore restituisce `model.ErrThinkingUnsupported` se riconosce
+un'impostazione che l'API del provider non può rappresentare.
+
+La [policy di ragionamento](../dsl-reference/#thinking-policy) dell'agente
+fornisce il valore predefinito per le chiamate di `PlannerModelClient` con
+`Request.Thinking` a nil. La configurazione generata dell'agente può
+sostituire la policy al momento della registrazione. Un valore esplicito
+nella richiesta ha la precedenza. Le chiamate tramite `ModelClient`, le
+completion tipizzate e i riepiloghi della cronologia usano le proprie
+impostazioni. Lo sforzo e i riepiloghi sostituiscono i budget numerici e i
+precedenti controlli di attivazione e interleaving. Consulta la [guida alla migrazione](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#upgrading-thinking-settings).
+
+### Utilizzo dei token {#token-usage}
+
+`model.TokenUsage` distingue l'input a tariffa standard (`InputTokens`), le
+letture dalla cache (`CacheReadTokens`), le scritture nella cache
+(`CacheWriteTokens`) e l'output (`OutputTokens`) di una chiamata.
+`TotalTokens` include questi conteggi e i token misurati ma privi di categoria
+(`UnclassifiedTokens`). `ReasoningTokens` è una parte dell'output, se il
+provider fornisce il dettaglio. Quando il provider comunica solo il totale,
+il valore viene conservato senza dettaglio.
+
+Il limitatore di traffico riconcilia la capacità con la stima originale del
+carico del provider. Il client del modello calcola il totale fatturato dopo
+il middleware. Per le corrispondenze per provider e le modifiche ai rapporti
+esistenti, consulta la [guida all'utilizzo dei token](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#token-usage).
+
 ### Adattatori del provider
 
 Goa-AI viene fornito con adattatori per i più diffusi provider LLM:
@@ -1496,7 +1553,6 @@ geminiClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
     HighModel:      "gemini-3-pro-preview",
     SmallModel:     "gemini-2.5-flash-lite",
     MaxTokens:      4096,
-    ThinkingBudget: 10000,
 })
 
 // Claude su Vertex. Questa è pura costruzione: crea un client Anthropic SDK
@@ -1511,17 +1567,13 @@ claudeOnVertexClient, err := rt.NewVertexAnthropicModelClient(ctx, runtime.Verte
 })
 ```
 
-I modelli di classe Gemini 3 allegano una **thought signature** opaca alle
-parti `functionCall` (non solo alle parti thought/thinking) per autenticare la
-catena di ragionamento dietro una chiamata a strumento. L'adattatore Vertex fa
-il round-trip di questa firma tramite `model.ToolCall.ThoughtSignature` /
-`model.ToolUsePart.ThoughtSignature` usando la stessa convenzione base64 di
-`ThinkingPart.Signature`. Il runtime cattura questa firma al confine del
-model-client — prima che uno dei due stili di integrazione qui sotto produca
-mai un `planner.ToolRequest` — e la ricollega tramite l'ID della chiamata a
-strumento quando ricostruisce il transcript per il provider.
-`planner.ToolRequest` non ha alcun campo firma; il codice del pianificatore
-non ha bisogno di sapere che le firme esistono.
+I modelli della generazione Gemini 3 possono restituire firme di ragionamento
+opache su parti di ragionamento, chiamate a funzioni, testo o parti che
+contengono solo la firma. L'adattatore Vertex riposiziona ogni firma sulla
+parte originale quando riproduce la conversazione. Le firme del testo e
+quelle isolate vengono salvate nei metadati del provider. Conserva
+`model.Message.Meta` quando salvi o riproduci questa cronologia.
+`planner.ToolRequest` richiede solo la chiamata allo strumento.
 
 Gli errori sentinella comuni includono
 `model.ErrStructuredOutputUnsupported`,
@@ -1566,17 +1618,13 @@ sottostante e restituisce un `planner.StreamSummary`:
 
 ```go
 func (p *MyPlanner) PlanStart(ctx context.Context, input *planner.PlanInput) (*planner.PlanResult, error) {
-    messages, err := input.PrepareMessages()
-    if err != nil {
-        return nil, err
-    }
     mc, ok := input.Agent.PlannerModelClient("anthropic.claude-3-5-sonnet-20241022-v2:0")
     if !ok {
         return nil, errors.New("model not configured")
     }
 
     req := &model.Request{
-        Messages: messages,
+        Messages: input.Messages,
         Tools:    input.Agent.AdvertisedToolDefinitions(),
         Stream:   true,
     }
@@ -1594,7 +1642,6 @@ func (p *MyPlanner) PlanStart(ctx context.Context, input *planner.PlanInput) (*p
     }
     return &planner.PlanResult{
         FinalResponse: final,
-        Streamed: true, // Il testo dell'assistente è già stato trasmesso
     }, nil
 }
 ```
@@ -1611,16 +1658,12 @@ Quando serve il `model.Client` grezzo, recuperarlo tramite
 `PlannerContext.ModelClient` e abbinarlo a `planner.ConsumeStream`:
 
 ```go
-messages, err := input.PrepareMessages()
-if err != nil {
-    return nil, err
-}
 mc, ok := input.Agent.ModelClient("anthropic.claude-3-5-sonnet-20241022-v2:0")
 if !ok {
     return nil, errors.New("model not configured")
 }
 req := &model.Request{
-    Messages: messages,
+    Messages: input.Messages,
     Tools:    input.Agent.AdvertisedToolDefinitions(),
     Stream:   true,
 }
@@ -1641,7 +1684,6 @@ if final == nil {
 }
 return &planner.PlanResult{
     FinalResponse: final,
-    Streamed:      true,
 }, nil
 ```
 
@@ -1658,9 +1700,7 @@ proprietario del flusso per turno del planner.
 
 ### Conservazione esatta e copertura del riepilogo
 
-La policy si applica alla prima chiamata a `PrepareMessages`, secondo il
-[contratto di preparazione](#preparing-conversation-messages), non prima di ogni
-invocazione del pianificatore.
+Il runtime applica la policy a [ogni richiesta al modello preparata](#preparing-conversation-messages).
 
 Con `CompressAtMaxInputTokens` positivo, un solo riepilogo riceve tutti i turni
 precedenti al più recente. Il runtime conta insieme messaggi di sistema,
@@ -1679,7 +1719,7 @@ conteggi finali, oltre alle verifiche iniziali. Input più ampio e conteggi
 aggiuntivi possono aumentare costo e latenza, ma non aggiungono un'altra chiamata
 di riepilogo. Se riepilogo e turno più recente non rientrano, oppure un conteggio
 o il riepilogo falliscono, la policy restituisce la cronologia originale e
-l'errore al runtime, senza riavvio automatico. `PrepareMessages` espone l'errore
+l'errore al runtime, senza riavvio automatico. La chiamata al modello espone l'errore
 di preparazione, non un accesso alternativo alla cronologia non preparata.
 
 Senza limite totale, si riassume solo il prefisso escluso: i turni conservati
@@ -1723,20 +1763,14 @@ Vedere il [contratto completo in inglese](https://goa.design/docs/2-goa-ai/runti
 
 ### Convalida dell'ordinamento dei messaggi di Bedrock
 
-Quando si usa AWS Bedrock con la modalità di pensiero abilitata, il runtime convalida i vincoli di ordine dei messaggi prima di inviare le richieste. Bedrock richiede:
+Bedrock Converse usa il ragionamento adattivo sui modelli Claude compatibili
+e accetta turni di strumenti privi di un blocco iniziale di ragionamento.
+Quando passi alla nuova versione, rimuovi le chiamate a
+`transcript.ValidateBedrock`. Mantieni nella trascrizione le chiamate
+dell'assistente e i rispettivi risultati. L'adattatore valida le risposte
+in streaming prima di consegnarle al pianificatore.
 
-1. Qualsiasi messaggio di assistenza contenente `tool_use` deve iniziare con un blocco di riflessione
-2. Ogni messaggio utente contenente `tool_result` deve seguire immediatamente un messaggio assistente con blocchi corrispondenti `tool_use`
-3. Il numero di blocchi `tool_result` non può superare il numero precedente `tool_use`
-
-Il client Bedrock convalida questi vincoli in anticipo e restituisce un errore descrittivo se violati:
-
-```
-bedrock: invalid message ordering with thinking enabled (run=xxx, model=yyy):
-bedrock: assistant message with tool_use must start with thinking
-```
-
-Questa convalida assicura che la ricostruzione del libro mastro trascritto produca sequenze di messaggi conformi al fornitore.
+Consulta la [guida al ragionamento e alla scelta degli strumenti in Claude](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#thinking-and-tool-choice-on-claude) per il supporto dei singoli modelli.
 
 ---
 

@@ -500,7 +500,7 @@ worker version は次の順序で release します。
 
 完了済みツールの入力と結果は、元のシリアライズされた形式のまま履歴の証拠として保持されます。その読み取りに現在の結果コーデックや完了済みツールの存続は必要ありません。一方、保留中の操作と保存済みチェックポイントでは、入力、結果、意味の契約に互換性が必要です。保留中の書き込みを別の意味で解釈したり、履歴を再構築するために完了済みの処理を繰り返したりしてはいけません。
 
-現在の runtime が受理するのは `goa-ai.run-suspension.v14` だけで、それ以前の形式は
+現在の runtime が受理するのは `goa-ai.run-suspension.v15` だけで、それ以前の形式は
 拒否します。互換性のない upgrade では、worker を重ねて動かすこの手順ではなく、
 以下の「生成 contract の変更」に従ってください。
 
@@ -527,13 +527,14 @@ Worker Deployment Versioning は workflow replay を保護します。dependency
 
 生成 agent、completion package、永続 runtime payload を互換性なく変更する場合、上記の mixed-version 手順を適用しません。全 agent と completion を再生成し、影響を受ける work を drain または停止して、runtime、worker、caller を 1 回の coordinated release で deploy します。Goa-AI は生成 runtime contract の dual-read mode を提供しません。
 
-runtime が受理するのは、正確な `goa-ai.run-suspension.v8` schema だけです。question、clarification、external tool を待つ planner は provider の `ModelToolCallID` を保持し、workflow は停止データを保存する前に別の runtime `ToolCallID` を割り当てます。ほかの suspension schema は resume しません。version eight は、受理済み recovery plan が input を待つとき、提示した選択肢も保持します。古い保存済み work を所有する worker の置き換え前に、[External Input and Workflow Continuations](../runtime/#外部入力と-workflow-continuation) で説明した、host による保存方法と再開可能性の判断を行ってください。dual reader を追加したり field を推測したりしてはいけません。
+プランナーが質問、確認、外部ツールの入力を待つときは、プロバイダーの
+`ModelToolCallID` を保持します。ワークフローは中断を保存する前に、別の
+`ToolCallID` を割り当てます。保存された回復状態には、入力を求めたときに
+提示した選択肢も含まれます。チェックポイント、ゲートウェイ、サービスワーカーの
+更新とロールバックの順序は、[v0.91.0 への更新手順](../provider-operations/#upgrade-v091)に従ってください。
 
-新規 work を受け付ける前に、すべての workflow queue と activity queue で協調する
-worker、生成済み package、caller を更新します。新 worker が v8 suspension を保存した
-後は、旧 worker ではそれを再開できません。image を戻すだけでは再開可能性は戻りません。
-完了済み history と保存済み tool result は保持します。物理 storage の変換は、別途
-host が所有する操作です。
+完了済みの履歴と保存されたツールの結果は保持します。物理ストレージの変換が
+必要な場合は、ホストが別途行います。
 
 #### release の検証
 
@@ -612,7 +613,7 @@ case stream.PlannerThought:
 case stream.ToolStart:
     // e.Data.ToolCallID, e.Data.ToolName, e.Data.Payload
 case stream.ToolEnd:
-    // e.Data.Result, e.Data.Error, e.Data.ResultPreview
+    // e.Data.Result, e.Data.Failure, e.Data.ResultPreview
 case stream.ChildRunLinked:
     // e.Data.ToolName, e.Data.ToolCallID, e.Data.ChildRunID, e.Data.ChildAgentID
 case stream.RunStreamEnd:
@@ -622,32 +623,76 @@ case stream.RunStreamEnd:
 
 ### 例: SSE Sink
 
+HTTP ハンドラーで対象の実行へのアクセスを認可し、
+`Content-Type: text/event-stream` を設定してから、このシンクを使います。
+その実行に属する型付きランタイムイベントを渡してください。ランタイムの
+グローバルシンクはバックエンドに置きます。既定の Pulse サブスクライバーは
+JSON ペイロードを返すため、イベントの型に合わせて検証してから公開フィールドを
+選ぶか、`pulsestream.SubscriberOptions.Decoder` に信頼済みの型付きデコーダーを
+設定してください。
+
 ```go
+import (
+    "context"
+    "encoding/json"
+    "fmt"
+    "net/http"
+
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
 type SSESink struct {
     w http.ResponseWriter
 }
 
+type publicRunEvent struct {
+    Type       string `json:"type"`
+    RunID      string `json:"run_id"`
+    Text       string `json:"text,omitempty"`
+    ToolCallID string `json:"tool_call_id,omitempty"`
+    CallRunID  string `json:"call_run_id,omitempty"`
+    ToolName   string `json:"tool_name,omitempty"`
+    ChildRunID string `json:"child_run_id,omitempty"`
+    Status     string `json:"status,omitempty"`
+}
+
 func (s *SSESink) Send(ctx context.Context, event stream.Event) error {
+    if err := ctx.Err(); err != nil {
+        return err
+    }
+
+    public := publicRunEvent{Type: string(event.Type()), RunID: event.RunID()}
     switch e := event.(type) {
     case stream.AssistantReply:
-        fmt.Fprintf(s.w, "data: assistant: %s\n\n", e.Data.Text)
-    case stream.PlannerThought:
-        if e.Data.Note != "" {
-            fmt.Fprintf(s.w, "data: thinking: %s\n\n", e.Data.Note)
-        }
+        public.Text = e.Data.Text
     case stream.ToolStart:
-        fmt.Fprintf(s.w, "data: tool_start: %s\n\n", e.Data.ToolName)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
     case stream.ToolEnd:
-        fmt.Fprintf(s.w, "data: tool_end: %s status=%v\n\n",
-            e.Data.ToolName, e.Data.Error == nil)
+        public.ToolCallID = e.Data.ToolCallID
+        public.CallRunID = e.Data.CallRunID
+        public.ToolName = e.Data.ToolName
+        public.Status = "completed"
+        if e.Data.Failure != nil {
+            public.Status = "failed"
+        }
     case stream.ChildRunLinked:
-        fmt.Fprintf(s.w, "data: child_run_linked: %s child=%s\n\n",
-            e.Data.ToolName, e.Data.ChildRunID)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
+        public.ChildRunID = e.Data.ChildRunID
     case stream.RunStreamEnd:
-        fmt.Fprintf(s.w, "data: run_stream_end: %s\n\n", e.RunID())
+    default:
+        return nil
     }
-    s.w.(http.Flusher).Flush()
-    return nil
+
+    raw, err := json.Marshal(public)
+    if err != nil {
+        return fmt.Errorf("encode public event: %w", err)
+    }
+    if _, err := fmt.Fprintf(s.w, "data: %s\n\n", raw); err != nil {
+        return fmt.Errorf("write SSE event: %w", err)
+    }
+    return http.NewResponseController(s.w).Flush()
 }
 
 func (s *SSESink) Close(ctx context.Context) error {
@@ -657,7 +702,7 @@ func (s *SSESink) Close(ctx context.Context) error {
 
 ### セッションストリームの購読（Pulse）
 
-プロダクションでは UI はセッションストリーム（`session/<session_id>`）を購読し、`run_id` でフィルタして描画します。アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了します。
+本番環境では、信頼済みホストが Redis Streams 上の Pulse などの共有バスからセッションストリーム (`session/<session_id>`) を読み取ります。`run_id` で絞り込み、選んだフィールドをアプリケーションの公開イベント契約を通じて UI に送ります。ホストが対象の実行の `run_stream_end` を受け取ったら、SSE または WebSocket の接続を閉じます。
 
 ### グローバルな Stream Sink
 
@@ -666,13 +711,14 @@ func (s *SSESink) Close(ctx context.Context) error {
 ```go
 rt := runtime.New(
     runtimeStore,
-    runtime.WithStream(pulseSink), // or your custom sink
+    runtime.WithStream(pulseSink, stream.RuntimeHostProfile()),
 )
 ```
 
-runtime はデフォルトの `stream.Subscriber` をインストールします。これは:
-- hook イベントを `stream.Event` にマップし
-- **デフォルト `StreamProfile`**を使用して、アシスタント返信、プランナー思考、ツール start/update/end、await、usage、workflow、`child_run_linked`、および終端マーカー `run_stream_end` を出力します
+ランタイムはプロファイルを使って `stream.Subscriber` のイベントを選びます。
+`RuntimeHostProfile` には、信頼済みホスト向けの推論の逐次出力と、プロバイダーの
+メッセージがそのまま含まれます。ブラウザーへ送る前に、アプリケーションの公開用
+イベントに許可されたフィールドだけをコピーしてください。
 
 ### Stream Profile
 
@@ -680,23 +726,20 @@ runtime はデフォルトの `stream.Subscriber` をインストールします
 
 | プロファイル | 用途 | 含まれるイベント |
 |-------------|------|------------------|
-| `UserChatProfile()` | エンドユーザー向けチャット UI | アシスタント返信、ツール start/end、workflow 完了 |
+| `RuntimeHostProfile()` | 信頼済みのランタイムホスト | プロバイダーのメッセージを含む全イベント |
 | `AgentDebugProfile()` | 開発者デバッグ | プランナー思考を含むすべて |
 | `MetricsProfile()` | 観測性パイプライン | usage と workflow のみ |
 
 **組み込みプロファイルの使用:**
 
 ```go
-// User-facing chat: replies, tool status, completion
-profile := stream.UserChatProfile()
+// 信頼済みホスト向けのイベント。プロバイダーのメッセージを含む
+profile := stream.RuntimeHostProfile()
 
-// Debug view: everything including planner thoughts
-profile := stream.AgentDebugProfile()
-
-// Metrics pipeline: just usage and workflow events
-profile := stream.MetricsProfile()
-
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 **カスタムプロファイル:**
@@ -705,16 +748,17 @@ sub, _ := stream.NewSubscriberWithProfile(sink, profile)
 // Fine-grained control over which events to emit
 profile := stream.StreamProfile{
     Assistant:  true,
-    Thoughts:   false,  // Skip planner thinking
     ToolStart:  true,
     ToolUpdate: true,
     ToolEnd:    true,
-    Usage:      false,  // Skip usage events
     Workflow:   true,
     ChildRuns:  true,   // Include parent tool → child run links
 }
 
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 カスタムプロファイルは次のような場合に有用です:
@@ -735,23 +779,23 @@ Goa-AI は次を提供します:
 典型的な配線は次の通りです。
 
 ```go
-pulseClient := pulse.NewClient(redisClient)
-s, err := pulseSink.NewSink(pulseSink.Options{
+import (
+    pulsestream "goa.design/goa-ai/features/stream/pulse"
+    "goa.design/goa-ai/runtime/agent/runtime"
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
-    // Optional: override stream naming (defaults to `session/<SessionID>`).
-    StreamID: func(ev stream.Event) (string, error) {
-        if ev.SessionID() == "" {
-            return "", errors.New("missing session id")
-        }
-        return fmt.Sprintf("session/%s", ev.SessionID()), nil
-    },
 })
-if err != nil { log.Fatal(err) }
+if err != nil {
+    return err
+}
 
 rt := runtime.New(
     runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(s),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 ```
 

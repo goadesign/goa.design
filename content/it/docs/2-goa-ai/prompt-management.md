@@ -22,15 +22,12 @@ prompt come parte del tuo design:
 
 ## Prerequisito di versione {#version-prerequisite}
 
-I prompt dichiarati nel design (`SystemPrompt`, `Prompt`, `Template`, `Role`,
-`Args`), i pacchetti di prompt generati e la validazione tipizzata degli
-override sono stati introdotti in `goa.design/goa-ai` dopo `v0.90.0`. Fino al
-prossimo rilascio con tag, fissa `goa.design/goa-ai` al commit
-`fb00df97927e61cfa444423e77584b950d753bda` (il requisito di modulo di `goa-ai`
-seleziona automaticamente una versione compatibile di `goa.design/goa/v3`):
+Goa-AI `v0.91.0` include i prompt dichiarati nel design, le funzioni di
+rendering tipizzate e la validazione degli override a runtime. Installa questa
+versione nel modulo della tua applicazione.
 
 ```bash
-go get goa.design/goa-ai@fb00df97927e61cfa444423e77584b950d753bda
+go get goa.design/goa-ai@v0.91.0
 ```
 
 ## Concetti {#concepts}
@@ -154,7 +151,7 @@ if err := assistant.RegisterAssistantAgent(ctx, rt, assistant.AssistantAgentConf
 }
 ```
 
-`NewAssistantRegistration(rt, cfg)` popola `AgentRegistration.PromptSpecs` a
+`NewAssistantAgentRegistration(rt, cfg)` popola `AgentRegistration.PromptSpecs` a
 partire dallo slice generato `PromptSpecs()` senza modificare il registro, e
 `RegisterAssistantAgent` chiama `rt.RegisterAgent(ctx, reg)`.
 

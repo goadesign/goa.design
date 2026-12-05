@@ -27,11 +27,11 @@ Vas a construir:
 ```bash
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa-ai@v0.89.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-Esta guía usa la versión `v0.89.0` de Goa-AI (que requiere Go 1.27.3 o posterior). Su módulo Go selecciona la dependencia correspondiente de Goa (`v3.35.0`). Ejecuta el generador mediante `go run` para que utilice esa versión seleccionada.
+Esta guía usa Goa-AI `v0.91.0` y requiere Go 1.27.3 o posterior. Ejecuta el generador con `go run` para usar la versión de Goa que selecciona tu módulo.
 
 ---
 
@@ -138,7 +138,7 @@ actualizaciones del scaffold y mantén las modificaciones de la aplicación en
 
 **El bucle plan/execute:**
 
-1. `PlanStart` recibe `PrepareMessages` para obtener los mensajes iniciales cuando los necesite.
+1. `PlanStart` recibe la conversación guardada en `in.Messages`.
 2. El planificador devuelve un `FinalResponse`, llamadas a herramientas o una solicitud de await.
 3. El runtime valida y ejecuta las llamadas a herramientas admitidas utilizando las especificaciones generadas y los ejecutores registrados.
 4. `PlanResume` recibe las salidas de herramientas visibles para el planificador.
@@ -257,7 +257,7 @@ Registra los clientes de proveedor en el runtime y después accede a ellos desde
 los planificadores por ID. Para planificadores con streaming, prefiere
 `PlannerModelClient`; es el responsable de emitir los eventos de assistant,
 thinking y uso. Este ejemplo usa OpenAI; consulta
-[Runtime → Integración LLM](./runtime/#integración-llm) para los equivalentes
+[Runtime → Integración LLM](../runtime/#integración-llm) para los equivalentes
 de AWS Bedrock y Google Vertex AI (Gemini y Claude-on-Vertex).
 
 ```go
@@ -275,8 +275,10 @@ if err := rt.RegisterModel("default", modelClient); err != nil {
 }
 ```
 
-Esbozo del planificador. Antes de leer o transformar el historial, llama a
-`PrepareMessages` y comprueba el error; consulta el
+El planificador recibe la conversación guardada en `in.Messages`. Trátala como
+datos de solo lectura. Cuando el planificador llama a `Complete` o `Stream`
+mediante un cliente de modelo del runtime, el runtime aplica la política de
+historial a esa solicitud. Consulta el
 [ciclo de vida de los mensajes](../runtime/#preparing-conversation-messages).
 
 ```go
@@ -285,13 +287,8 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if !ok {
 		return nil, errors.New("model client default is not registered")
 	}
-
-	messages, err := in.PrepareMessages()
-	if err != nil {
-		return nil, err
-	}
 	summary, err := mc.Stream(ctx, &model.Request{
-		Messages: messages,
+		Messages: in.Messages,
 		Tools:    in.Agent.AdvertisedToolDefinitions(),
 		Stream:   true,
 	})
@@ -305,10 +302,7 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if final == nil {
 		return nil, errors.New("model stream ended without a canonical response")
 	}
-	return &planner.PlanResult{
-		FinalResponse: final,
-		Streamed: true,
-	}, nil
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
@@ -322,7 +316,7 @@ del stream por turno del planificador.
 
 Goa-AI emite eventos de stream tipados para texto del assistant, inicios y
 finales de herramienta, estado del workflow, awaits, uso y enlaces a
-ejecuciones hijas. Conecta cualquier `stream.Sink`:
+ejecuciones hijas. Configura un `stream.Sink` y un perfil en el host de confianza.
 
 ```go
 type ConsoleSink struct{}
@@ -343,12 +337,14 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
 Para interfaces de usuario en producción, publica en Pulse y suscríbete al
-stream de la sesión (`session/<session_id>`). Cierra la conexión del usuario
-cuando observes `run_stream_end` para la ejecución activa.
+stream de la sesión (`session/<session_id>`) desde el host de confianza. Convierte
+los campos que necesita la interfaz en eventos de la aplicación antes de
+enviarlos al navegador. Cierra la conexión del usuario cuando observes
+`run_stream_end` para la ejecución activa.
 
 ---
 
@@ -421,11 +417,11 @@ Para producción, añade el motor Temporal para durabilidad, un único almacén 
 
 | Guía | Lo que aprenderás |
 |-------|-------------------|
-| [DSL Reference](dsl-reference/) | Todas las funciones del DSL: políticas, MCP, registros |
-| [Runtime](runtime/) | Bucle plan/execute, motores, stores de memoria |
-| [Toolsets](toolsets/) | Herramientas respaldadas por servicios, transformaciones, ejecutores |
-| [Agent Composition](agent-composition/) | Inmersión profunda en patrones de agente como herramienta |
-| [Production](production/) | Configuración de Temporal, streaming a interfaces de usuario, limitación de tasa |
+| [DSL Reference](../dsl-reference/) | Todas las funciones del DSL: políticas, MCP, registros |
+| [Runtime](../runtime/) | Bucle plan/execute, motores, stores de memoria |
+| [Toolsets](../toolsets/) | Herramientas respaldadas por servicios, transformaciones, ejecutores |
+| [Agent Composition](../agent-composition/) | Inmersión profunda en patrones de agente como herramienta |
+| [Production](../production/) | Configuración de Temporal, streaming a interfaces de usuario, limitación de tasa |
 
 
 Consulta [Búsqueda de herramientas y catálogos dinámicos](../tool-search/) para la resolución actual, contratos generados, proveedores y migración.

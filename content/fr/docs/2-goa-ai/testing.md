@@ -305,7 +305,7 @@ Testez séparément le codec des hooks : les décodeurs de `RunStarted`,
 `RunSuspended`, `RunCompleted` et `ChildRunLinked` doivent rejeter `null`, les
 champs inconnus et une seconde valeur JSON finale.
 
-Les tests de continuation doivent accepter `goa-ai.run-suspension.v8` et rejeter
+Les tests de continuation doivent accepter `api.RunSuspensionVersion` (`goa-ai.run-suspension.v15`) et rejeter
 toutes les versions précédentes avant de restaurer les payloads ou d’appeler le
 planificateur.
 Pour un plan de récupération qui attend une entrée, vérifiez que la continuation
@@ -565,8 +565,8 @@ func (s *DebugSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *DebugSink) Close(ctx context.Context) error { return nil }
 
-// Wire the sink into the runtime to observe all stream events.
-rt := runtime.New(storageinmem.New(), runtime.WithStream(&DebugSink{}))
+// Keep the debug stream in a trusted environment.
+rt := runtime.New(storageinmem.New(), runtime.WithStream(&DebugSink{}, stream.AgentDebugProfile()))
 ```
 
 #### Inspecter les spécifications de l'outil au moment de l'exécution

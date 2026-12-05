@@ -26,11 +26,11 @@ Vous construirez :
 ```bash
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa-ai@v0.89.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-Ce guide utilise la version `v0.89.0` de Goa-AI (nécessitant Go 1.27.3 ou ultérieur). Son module Go sélectionne la dépendance Goa correspondante (`v3.35.0`). Exécutez le générateur via `go run` pour qu'il utilise cette version sélectionnée.
+Ce guide utilise Goa-AI `v0.91.0` et nécessite Go 1.27.3 ou une version ultérieure. Exécutez le générateur avec `go run` pour utiliser la version de Goa sélectionnée par votre module.
 
 ---
 
@@ -135,7 +135,7 @@ mises à jour, puis conservez les modifications de l'application dans `cmd/` et 
 
 **La boucle planifier/exécuter :**
 
-1. `PlanStart` accède aux messages utilisateur initiaux via `PrepareMessages` s'il en a besoin.
+1. `PlanStart` reçoit la conversation enregistrée dans `in.Messages`.
 2. Le planificateur renvoie un `FinalResponse`, des appels d'outils ou une demande d'attente.
 3. Le runtime valide et exécute les appels d'outils admis à l'aide des spécifications générées et des exécuteurs enregistrés.
 4. `PlanResume` reçoit les sorties d'outils visibles par le planificateur.
@@ -256,7 +256,7 @@ encode les résultats réussis avec les codecs de résultat générés, enregist
 Enregistrez les clients du fournisseur auprès du runtime, puis accédez-y à partir des planificateurs par ID.
 Pour les planificateurs de streaming, préférez `PlannerModelClient` ; il possède un assistant/réfléchissant
 et l'émission d'événements d'utilisation. Cet exemple utilise OpenAI ; voir
-[Runtime → Intégration LLM](./runtime/#intégration-llm) pour les équivalents
+[Runtime → Intégration LLM](../runtime/#intégration-llm) pour les équivalents
 AWS Bedrock et Google Vertex AI (Gemini et Claude-on-Vertex).
 
 ```go
@@ -278,17 +278,12 @@ Croquis du planificateur :
 
 ```go
 func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planner.PlanResult, error) {
-	messages, err := in.PrepareMessages()
-	if err != nil {
-		return nil, err
-	}
 	mc, ok := in.Agent.PlannerModelClient("default")
 	if !ok {
 		return nil, errors.New("model client default is not registered")
 	}
-
 	summary, err := mc.Stream(ctx, &model.Request{
-		Messages: messages,
+		Messages: in.Messages,
 		Tools:    in.Agent.AdvertisedToolDefinitions(),
 		Stream:   true,
 	})
@@ -302,17 +297,15 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if final == nil {
 		return nil, errors.New("model stream ended without a canonical response")
 	}
-	return &planner.PlanResult{
-		FinalResponse: final,
-		Streamed: true,
-	}, nil
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
-Appelez `PrepareMessages` avant de lire ou de transformer l'historique et
-renvoyez toute erreur. Une décision fondée uniquement sur l'état d'exécution
-ou les résultats typés des outils n'a pas besoin de préparer les messages.
-Consultez le [contrat de préparation](../runtime/#preparing-conversation-messages).
+`in.Messages` contient la conversation enregistrée. Traitez-la en lecture
+seule. Quand le planificateur appelle `Complete` ou `Stream` via un client de
+modèle du runtime, le runtime applique la politique d’historique à cette
+requête. Consultez le
+[contrat de préparation](../runtime/#preparing-conversation-messages).
 
 Utilisez `in.Agent.ModelClient("default")` lorsque vous devez lire vous-même le
 flux validé avec `planner.ConsumeStream(ctx, stream)`. Choisissez un seul
@@ -325,7 +318,7 @@ avant d'atteindre le planificateur.
 ## 8. Ajouter du streaming
 
 Goa-AI émet des événements de flux typés pour le texte de l'assistant, les démarrages/fins d'outils, le flux de travail
-statut, attentes, utilisation et liens d'exécution enfants. Câblez n’importe quel `stream.Sink` :
+statut, attentes, utilisation et liens d'exécution enfants. Configurez un `stream.Sink` et un profil sur l’hôte de confiance.
 
 ```go
 type ConsoleSink struct{}
@@ -346,12 +339,14 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
-Pour la production UIs, publiez sur Pulse et abonnez-vous au flux de session
-(`session/<session_id>`). Fermez la connexion utilisateur lorsque vous observez
-`run_stream_end` pour l'exécution active.
+Pour les interfaces en production, publiez sur Pulse et abonnez-vous au flux
+de session (`session/<session_id>`) depuis l’hôte de confiance. Transformez les
+champs dont l’interface a besoin en événements applicatifs avant de les envoyer
+au navigateur. Fermez la connexion utilisateur à la réception de
+`run_stream_end` pour l’exécution active.
 
 ---
 
@@ -422,11 +417,11 @@ Pour la production, ajoutez le moteur Temporal pour la durabilité, un stockage 
 
 | Guide | Ce que vous apprendrez |
 |-------|-------------------|
-| [Référence DSL](dsl-reference/) | Toutes les fonctions DSL : politiques, MCP, registres |
-| [Exécution](runtime/) | Boucle de planification/exécution, moteurs, magasins de mémoire |
-| [Jeux d'outils](toolsets/) | Outils, transformations, exécuteurs basés sur des services |
-| [Composition d'agent](agent-composition/) | Analyse approfondie des modèles d'agent en tant qu'outil |
-| [Production](production/) | Configuration Temporal, streaming vers UIs, limitation de débit |
+| [Référence DSL](../dsl-reference/) | Toutes les fonctions DSL : politiques, MCP, registres |
+| [Exécution](../runtime/) | Boucle de planification/exécution, moteurs, magasins de mémoire |
+| [Jeux d'outils](../toolsets/) | Outils, transformations, exécuteurs basés sur des services |
+| [Composition d'agent](../agent-composition/) | Analyse approfondie des modèles d'agent en tant qu'outil |
+| [Production](../production/) | Configuration Temporal, streaming vers UIs, limitation de débit |
 
 
 Consultez [Recherche d’outils et catalogues dynamiques](../tool-search/) pour la résolution actuelle, les contrats générés, les fournisseurs et la migration.

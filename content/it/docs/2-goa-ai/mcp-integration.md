@@ -15,7 +15,9 @@ I server HTTP generati accettano anche client MCP di base `2025-11-25` sullo ste
 
 Un solo design definisce schemi dei tool, decodifica tipizzata, validazione, adapter del server e client. Gli endpoint Goa configurati conservano autenticazione, autorizzazione, middleware e comportamento applicativo. Sviluppatori e agenti di programmazione modificano il contratto e il codice applicativo; `goa gen` mantiene coerenti le interfacce derivate. I server MCP generati funzionano su HTTP (`New` e `Mount`) o `stdio` (`ServeStdio`).
 
-Prima di generare un server HTTP, installa la versione `v0.89.0` di Goa-AI e la dipendenza Goa corrispondente seguendo la [configurazione del modulo nella guida rapida](../quickstart/). Per generare un server `stdio` (`ServeStdio`), installa `goa.design/goa-ai` `v0.90.1-0.20261111075239-0114fb9d40d3` (`go get goa.design/goa-ai@0114fb9d40d3d0bf607459a9006a34ff601c83ea`) ed esegui il generatore fissato nel modulo (`go run goa.design/goa/v3/cmd/goa gen <design-package>`).
+Segui la [configurazione del modulo nella guida rapida](../quickstart/) per
+installare Goa-AI `v0.91.0`. Genera i server HTTP e `stdio` con la versione di
+Goa selezionata dal tuo modulo. Esegui `go run goa.design/goa/v3/cmd/goa gen <design-package>`.
 
 | Esigenza | Dichiarazione o composizione |
 |---|---|
@@ -322,7 +324,12 @@ if err != nil {
 
 Usare `Listen` per ricevere una conferma seguita dalle modifiche accettate. Verificare il filtro confermato: i tipi non supportati possono essere omessi. L’applicazione implementa `handleResourceChange`, ricarica i dati interessati e rispetta l’annullamento. La perdita della connessione restituisce un errore; il caller non si riconnette automaticamente.
 
-Quando una richiesta HTTP accetta `text/event-stream` (`tools/call`, `prompts/get`, `resources/read` o `notifications/subscribe`), il server HTTP MCP generato invia frame di commento di keepalive SSE (`: keepalive\n\n`) con flush ogni 15 secondi dopo che il middleware ha accettato la richiesta, evitando che reverse proxy e bilanciatori di carico vadano in timeout su operazioni di lunga durata. Rigenerare i server MCP generati quando si aggiorna a `v0.89.0` in modo che gli handler del server corrispondano alla firma di runtime di streaming.
+Per le normali richieste HTTP che accettano `text/event-stream`, il server
+generato invia subito un commento SSE vuoto ogni 15 secondi
+mentre attende il servizio. In questo modo i proxy non chiudono la connessione
+per inattività. Quando aggiorni Goa-AI, rigenera e ricompila i server MCP con il
+runtime corrispondente, così lo streaming inizia dopo che il middleware ha
+accettato la richiesta.
 
 Per un client JSON-RPC generato, usare `WithSubscriptionEvents(ctx, handler)` e chiamare l’endpoint tipizzato `SubscriptionsListen`. L’endpoint restituisce il risultato finale e l’handler riceve eventi validati. Senza handler, la chiamata fallisce prima dell’invio.
 
@@ -376,9 +383,9 @@ Le Skills sono istruzioni non fidate, non messaggi di sistema o permessi per i t
 
 ## Aggiornamento incompatibile {#breaking-upgrade}
 
-Rigenera insieme server, client, executor e provider del registro. Rimuovi inizializzazione, sessioni, selezione del protocollo e decoder di risultati JSON testuali. I caller personalizzati implementano i quattro metodi. Costruisci adapter con endpoint Goa configurati e server protetti con un verificatore. Sostituisci `ResourceSubscription` con `SubscriptionSource` e seleziona i rami completi o in attesa tramite i metodi delle unioni generate.
+Rigenera insieme server, client, executor e provider del registro. I caller integrati inviano richieste autonome. Se passi a questi caller, rimuovi le chiamate di inizializzazione e sessione, le opzioni del protocollo e i decoder dei risultati JSON testuali. I client di base `2025-11-25` mantengono l’handshake `initialize`. I caller personalizzati implementano i quattro metodi. Costruisci adapter con endpoint Goa configurati e server protetti con un verificatore. Sostituisci `ResourceSubscription` con `SubscriptionSource` e seleziona i rami completi o in attesa tramite i metodi delle unioni generate.
 
-Peer vecchi e nuovi non possono condividere un endpoint. Completa o risolvi lavori accettati e run salvati incompatibili prima di aggiornare worker, registro e persistenza. Ripristinare una dipendenza non rende leggibili i nuovi dati salvati. Segui la [guida all’aggiornamento](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#preview-upgrade-guide).
+Completa o risolvi lavori accettati e run salvati incompatibili prima di aggiornare worker, registro e persistenza. Ripristinare una dipendenza non rende leggibili i nuovi dati salvati. Segui la [guida all’aggiornamento](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#preview-upgrade-guide).
 
 ---
 

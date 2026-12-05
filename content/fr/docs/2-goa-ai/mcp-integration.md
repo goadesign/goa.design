@@ -15,7 +15,9 @@ Les serveurs HTTP générés acceptent aussi les clients MCP basiques `2025-11-2
 
 Un seul design définit les schémas des outils, le décodage typé, la validation, les adaptateurs serveur et les clients. Les endpoints Goa configurés conservent authentification, autorisation, middleware et comportement applicatif. Développeurs et agents de programmation modifient ce contrat et le code applicatif ; `goa gen` maintient les interfaces dérivées cohérentes. Les serveurs MCP générés fonctionnent sur HTTP (`New` et `Mount`) ou `stdio` (`ServeStdio`).
 
-Avant de générer un serveur HTTP, installez la version `v0.89.0` de Goa-AI et la dépendance Goa correspondante en suivant la [configuration du module du démarrage rapide](../quickstart/). Pour générer un serveur `stdio` (`ServeStdio`), installez `goa.design/goa-ai` `v0.90.1-0.20261111075239-0114fb9d40d3` (`go get goa.design/goa-ai@0114fb9d40d3d0bf607459a9006a34ff601c83ea`) puis exécutez le générateur épinglé dans le module (`go run goa.design/goa/v3/cmd/goa gen <design-package>`).
+Suivez la [configuration du module du démarrage rapide](../quickstart/) pour
+installer Goa-AI `v0.91.0`. Générez les serveurs HTTP et `stdio` avec la version
+de Goa sélectionnée par votre module. Exécutez `go run goa.design/goa/v3/cmd/goa gen <design-package>`.
 
 | Besoin | Déclaration ou composition |
 |---|---|
@@ -325,7 +327,12 @@ if err != nil {
 
 Utilisez `Listen` pour recevoir une confirmation puis les changements acceptés. Vérifiez le filtre confirmé : les catégories non prises en charge peuvent être omises. L’application implémente `handleResourceChange`, recharge les données concernées et respecte l’annulation. Une perte de connexion produit une erreur ; le caller ne se reconnecte pas automatiquement.
 
-Lorsqu'une requête HTTP accepte `text/event-stream` (`tools/call`, `prompts/get`, `resources/read` ou `notifications/subscribe`), le serveur HTTP MCP généré diffuse des trames de commentaires de keepalive SSE purgées (`: keepalive\n\n`) toutes les 15 secondes après l'acceptation de la requête par le middleware, afin que les proxys inverses et les équilibreurs de charge n'interrompent pas les opérations de longue durée par expiration de délai. Régénérez les serveurs MCP générés lors de la mise à niveau vers `v0.89.0` afin que les gestionnaires de serveur correspondent à la signature d'exécution en streaming.
+Pour les requêtes HTTP ordinaires qui acceptent `text/event-stream`, le
+serveur généré envoie immédiatement un commentaire SSE vide toutes les 15
+secondes en attendant le service. Les proxys gardent ainsi la
+connexion ouverte. Lors d’une mise à niveau de Goa-AI, régénérez et
+recompilez les serveurs MCP avec le runtime correspondant pour que le
+streaming commence après l’acceptation de la requête par le middleware.
 
 Pour un client JSON-RPC généré, utilisez `WithSubscriptionEvents(ctx, handler)` puis son endpoint typé `SubscriptionsListen`. L’endpoint retourne le résultat final et le gestionnaire reçoit les événements validés. Sans handler, l’appel échoue avant toute requête réseau.
 
@@ -379,9 +386,9 @@ Les Skills sont des instructions non fiables, pas des messages système ni des p
 
 ## Mise à niveau incompatible {#breaking-upgrade}
 
-Régénérez ensemble serveurs, clients, exécuteurs et fournisseurs du registre. Supprimez initialisation, sessions, sélection du protocole et décodeurs de résultats JSON textuels. Les appelants personnalisés implémentent les quatre méthodes. Construisez les adaptateurs avec les endpoints Goa configurés et les serveurs protégés avec un vérificateur. Remplacez `ResourceSubscription` par `SubscriptionSource` et sélectionnez les branches via les méthodes des unions générées.
+Régénérez ensemble serveurs, clients, exécuteurs et fournisseurs du registre. Les appelants intégrés envoient des requêtes autonomes. Quand vous les adoptez, retirez les appels d’initialisation et de session, les options de protocole et les décodeurs de résultats JSON textuels. Les clients de base `2025-11-25` conservent la négociation `initialize`. Les appelants personnalisés implémentent les quatre méthodes. Construisez les adaptateurs avec les endpoints Goa configurés et les serveurs protégés avec un vérificateur. Remplacez `ResourceSubscription` par `SubscriptionSource` et sélectionnez les branches via les méthodes des unions générées.
 
-Les anciens et nouveaux pairs ne partagent pas un endpoint. Terminez ou résolvez les travaux acceptés et exécutions enregistrées incompatibles avant de modifier workers, registre et persistance. Revenir à une dépendance antérieure ne restaure pas la compatibilité des nouvelles données. Suivez le [guide de mise à niveau](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#preview-upgrade-guide).
+Terminez ou résolvez les travaux acceptés et exécutions enregistrées incompatibles avant de modifier workers, registre et persistance. Revenir à une dépendance antérieure ne restaure pas la compatibilité des nouvelles données. Suivez le [guide de mise à niveau](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#preview-upgrade-guide).
 
 ---
 

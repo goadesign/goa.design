@@ -1327,6 +1327,26 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+Declara `Thinking` dentro de `RunPolicy` para fijar el valor predeterminado de
+las llamadas de `PlannerModelClient`. Indica un único `Effort` y añade
+`Summaries()` si quieres un resumen de razonamiento legible. Los resúmenes
+requieren un esfuerzo compatible distinto de `none`.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+Un valor `Request.Thinking` distinto de nil tiene prioridad sobre la política.
+Consulta [esfuerzo de razonamiento](../runtime/#thinking-effort) para ver los
+niveles admitidos y migrar los presupuestos numéricos.
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` aplica topes de capacidad para evitar bucles descontrolados y aplicar límites de ejecución.
@@ -1491,7 +1511,10 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### History
 
-`History(dsl)` define cómo el runtime prepara el historial de conversación cuando el planificador llama por primera vez a `PrepareMessages()` en cada actividad. Si no necesita mensajes y omite la llamada, la política no se ejecuta. Consulta el [ciclo de vida de los mensajes](../runtime/#preparing-conversation-messages). Las políticas de historial transforman el historial de mensajes preservando:
+`History(dsl)` define cómo prepara el runtime el historial en cada solicitud
+al modelo. Consultar los mensajes sin llamar al modelo no ejecuta la política.
+Consulta el [ciclo de vida de los mensajes](../runtime/#preparing-conversation-messages).
+Las políticas de historial preservan:
 
 - Los prompts de sistema al inicio de la conversación
 - Los límites lógicos de turno (usuario + asistente + llamadas/resultados de herramientas como unidades atómicas)

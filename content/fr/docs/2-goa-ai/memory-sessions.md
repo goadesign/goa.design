@@ -66,13 +66,13 @@ avant que le planificateur puisse les observer.
 
 ### Compression de l'historique
 
-La politique `History(...)` d'un agent peut résumer les anciens tours tout en
-conservant une fin exacte et limitée. Les valeurs `CompressAt...` déterminent
-le début de la compression ; les valeurs `KeepMax...` déterminent les tours
+Lorsqu’un planificateur appelle `Complete` ou `Stream` via un client de modèle
+du runtime, la politique `History(...)` de l’agent peut résumer les anciens
+tours dans cette requête tout en conservant une fin exacte et limitée, sans
+réécrire la transcription enregistrée. Les valeurs `CompressAt...` déterminent
+le début de la compression ; les valeurs `KeepMax...` déterminent les tours
 complets les plus récents qui restent inchangés. Le runtime ne tronque jamais
-un tour. Cette préparation a lieu au premier appel à `PrepareMessages`, pas
-avant chaque invocation du planificateur ; voir le
-[contrat de préparation](../runtime/#preparing-conversation-messages).
+un tour ; voir le [contrat de préparation](../runtime/#preparing-conversation-messages).
 
 La compression exige un `HistoryModel` configuré. Les déclencheurs et limites
 fondés sur les jetons exigent aussi le comptage exact de ce client. Bedrock
@@ -83,7 +83,7 @@ modèles Claude actuels exigent l'endpoint Mantle distinct d'AWS. Consultez
 
 ### Comment cela simplifie les planificateurs et les interfaces utilisateur
 
-- **Les planificateurs** : Obtiennent la transcription préparée en appelant `PrepareMessages` sur `PlanInput` ou `PlanResumeInput` et en traitant l'erreur avant de lire les messages. Ils peuvent alors décider à partir de cette transcription, sans maintenir un état parallèle.
+- **Les planificateurs** : Lisent la conversation enregistrée depuis `Messages` sur `planner.PlanInput` ou `planner.PlanResumeInput` et la traitent en lecture seule. La politique d’historique s’applique à chaque requête de modèle effectuée par le planificateur, qui peut donc décider à partir de ces messages sans maintenir un historique parallèle.
 - **UIs** : L'historique du chat, les rubans d'outils et les cartes d'agent peuvent être rendus à partir de la même transcription sous-jacente que celle qui est conservée pour le modèle. Aucune structure séparée de "journal d'outil" n'est nécessaire.
 - **Adaptateurs de fournisseurs** : Ne devinent jamais quels outils ont été appelés ou quels résultats appartiennent à quel endroit ; ils mappent simplement les parties de la transcription → les blocs du fournisseur.
 
@@ -111,20 +111,42 @@ if err != nil {
 }
 ```
 
-`BuildMessagesFromRunLog` parcourt les pages de
-`storage.Store.ListRunRecords` et relit uniquement les enregistrements
-canoniques de transcription dans leur ordre de stockage. Si les enregistrements
-sont déjà chargés, `ReplayRunLogEvents` effectue la même projection. Les
-adaptateurs de fournisseur préservent l’ordre des parties ;
-`ValidatePlannerTranscript` et `ValidateBedrock` permettent de vérifier une
-transcription à la frontière appropriée.
+`BuildMessagesFromRunLog` vérifie que l’exécution possède un sujet Agent (les
+exécutions d’outils de service n’ont pas d’historique de modèle), parcourt les
+pages de `storage.Store.ListRunRecords` pour trouver le dernier enregistrement
+validé, puis délègue à `BuildMessagesFromRunLogPrefix` afin de développer toute
+graine publiée (y compris les préfixes ancêtres liés) suivie des enregistrements
+canoniques `transcript_messages_seeded` et `transcript_messages_appended` dans
+leur ordre de stockage. Lorsque l’identifiant exact de l’enregistrement validé
+est déjà connu, appelez directement
+`BuildMessagesFromRunLogPrefix(ctx, runtimeStore, runID, endID)`. Si les
+enregistrements sont déjà chargés, `ReplayRunLogEvents` projette dans l’ordre
+les enregistrements canoniques de transcription pour les événements à sujet
+Agent.
 
-`ValidatePlannerTranscript` exige que chaque groupe d’appels d’outil de
-l’assistant soit suivi immédiatement d’un seul message utilisateur contenant
-exactement un résultat pour chaque identifiant d’appel. Lorsque le raisonnement
-est activé, `ValidateBedrock` exige en plus que chaque message de l’assistant
-qui appelle un outil commence par un `ThinkingPart`. Aucun validateur ne
-modifie les messages.
+Les adaptateurs de fournisseur préservent l’ordre des parties et
+`ValidatePlannerTranscript` vérifie le contrat partagé de la boucle d’outils à
+la frontière du planificateur sans modifier les messages : chaque réponse
+contiguë de l’assistant contenant des `ToolUsePart` doit être immédiatement
+suivie d’un seul message utilisateur contenant exactement un `ToolResultPart`
+correspondant à chaque identifiant d’appel non vide et unique, sans
+`ToolResultPart` orphelin. `transcript.ValidateBedrock` a été supprimé car
+Bedrock Converse utilise le mode de raisonnement adaptatif du fournisseur et
+autorise les tours d’assistant appelant des outils sans `ThinkingPart` en tête.
+
+Au cours d’un échange d’outils inachevé, d’une confirmation ou d’une reprise
+après suspension, les adaptateurs rejouent à l’identique les blocs
+`ThinkingPart` signés ou expurgés ainsi que les métadonnées natives de
+continuation (y compris les métadonnées de raisonnement du fournisseur et les
+signatures de pensée Gemini 3 sur les pensées, appels d’outils, textes et
+parties autonomes). Pour un **nouveau tour utilisateur** construit à partir d’un
+historique terminé, appelez `transcript.WithoutCompletedReasoning` (ou passez
+`runtime.WithoutPriorReasoning()` lors de la préparation ou du démarrage d’une
+exécution initiale) pour copier l’historique sans `ThinkingPart`, sans
+métadonnées natives de raisonnement ni signatures opaques de pensée tout en
+conservant le texte visible, les citations, les appels et résultats d’outils et
+les autres métadonnées. N’appliquez jamais ces fonctions à un échange d’outils
+inachevé, à une confirmation ou à un tour suspendu.
 
 Ces enregistrements servent à la reprise et à l’inspection des workflows. Ils ne
 remplacent pas la transcription détenue par le produit pour l’historique du
@@ -479,7 +501,7 @@ JSON exact décrit ci-dessus.
 
 - **Utiliser des schémas solides et descriptifs** : Des types, descriptions et exemples riches en `Args` / `Return` dans votre conception de Goa produisent des charges utiles/résultats d'outils plus clairs dans la transcription
 
-- **Laissez le runtime gérer l'état** : Évitez de maintenir des tableaux parallèles d'« historique des outils » ou de « messages précédents ». Appelez `PrepareMessages`, traitez l'erreur et lisez la transcription renvoyée ; le runtime ajoute les nouvelles parties.
+- **Laissez le runtime gérer l'état** : Évitez de maintenir des tableaux parallèles d'« historique des outils » ou de « messages précédents ». Lisez `Messages` depuis l’entrée du planificateur et laissez le runtime ajouter les nouvelles parties à la transcription enregistrée.
 
 - **Les transcriptions ne sont conservées qu'une seule fois et réutilisées partout** : Quel que soit le magasin que vous choisissez, traitez la transcription comme une infrastructure réutilisable - la même transcription soutenant les appels de modèle, l'interface de discussion, l'interface de débogage et l'analyse hors ligne
 

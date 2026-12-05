@@ -358,7 +358,7 @@ Ce `RunLink` permet :
 
 ## Flux détenu par la session
 
-Goa-AI publie les événements `stream.Event` dans un unique **flux détenu par la session** :
+Goa-AI publie les événements `stream.Event` pour l’hôte de l’application dans un unique **flux détenu par la session** :
 
 - `session/<session_id>`
 
@@ -367,35 +367,20 @@ Ce flux contient les événements pour toutes les exécutions de la session, y c
 - `child_run_linked` : relie un appel d’outil parent (`tool_call_id`) à l’exécution enfant (`child_run_id`)
 - `run_stream_end` : marqueur explicite signifiant « plus aucun événement visible ne sera émis pour cette exécution »
 
-Les consommateurs s’abonnent **une fois par session** et ferment SSE/WebSocket lorsqu’ils observent `run_stream_end` pour le `run_id` actif.
+Configurez `stream.RuntimeHostProfile()` côté producteur avec `runtime.WithStream`.
+L’hôte de confiance s’abonne à `session/<session_id>` et envoie ses propres
+événements publics au navigateur. Il ferme la connexion au navigateur lorsqu’il
+reçoit `run_stream_end` pour l’exécution active.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt := <-events:
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Pour arrêter un abonnement Pulse, annulez son contexte parent et continuez
+à lire les deux canaux jusqu’à leur fermeture. Signalez les erreurs reçues
+pendant la fermeture. Consultez l’[exemple d’abonnement Pulse](../runtime/#consommation-dun-flux-de-session-pulse).
 
 ---
 
 ## Profils de flux
 
-`stream.StreamProfile` décrit quels types d’événements sont émis pour une audience.
+`stream.StreamProfile` sélectionne les types d’événements transmis au récepteur.
 
 ### Structure StreamProfile
 
@@ -404,11 +389,15 @@ type StreamProfile struct {
     Assistant          bool // assistant_reply
     AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
     PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -423,34 +412,35 @@ type StreamProfile struct {
 
 Goa-AI fournit des profils intégrés pour les cas d’utilisation courants :
 
-- `stream.DefaultProfile()` émet tous les types d’événements.
-- `stream.UserChatProfile()` convient aux interfaces utilisateur finales.
-- `stream.AgentDebugProfile()` convient aux vues de débogage/développeur.
-- `stream.MetricsProfile()` n’émet que `Usage` et `Workflow`.
+- `stream.RuntimeHostProfile()` alimente un hôte de confiance qui conserve, rejoue ou présente l’activité de l’agent.
+- `stream.AgentDebugProfile()` transmet les mêmes événements privés à des outils de diagnostic à accès restreint.
+- `stream.MetricsProfile()` émet uniquement les événements `Usage` et `Workflow` pour la télémétrie.
+
+L’hôte crée ses propres événements publics à partir des champs autorisés pour
+le navigateur. Il peut, par exemple, publier le texte des réponses et les liens
+vers les exécutions enfants. Les messages exacts d’`AssistantTurn` peuvent
+contenir des données privées du fournisseur même si `Thoughts` est désactivé.
 
 Dans le modèle de streaming détenu par la session, il n’y a pas de souscriptions séparées pour les exécutions enfants. `child_run_linked` sert à construire l’arbre d’exécution et à attacher les événements à la bonne carte tout en consommant un seul flux `session/<session_id>`.
 
 ### Câblage des profils aux abonnés
 
-Appliquer des profils lors de la création d'abonnés à des flux :
+Passez un récepteur et un profil explicite à `stream.NewSubscriber`.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -461,31 +451,34 @@ if err != nil {
 Pour des besoins spécifiques, créez des profils personnalisés en définissant des champs individuels :
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// Activité des outils, état du workflow et liens vers les exécutions enfants.
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// Exclure les événements d’utilisation du récepteur d’un hôte de confiance.
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### Lignes directrices pour la sélection des profils
 
-| Audience | Profil recommandé | Justification |
+| Audience | Événements ou profil | Justification |
 |----------|------------------|---------------|
-| UI chat utilisateur final | `UserChatProfile()` | Structure épurée avec des cartes d'agents imbriquées |
+| UI chat utilisateur final | Événements publics de l’application | Affiche les réponses et les cartes d’agents à partir des champs retenus |
 | Console d'administration/débogage | `AgentDebugProfile()` | Visibilité complète des outils, attentes et phases |
 | Métriques/facturation | `MetricsProfile()` | Événements minimaux pour l'agrégation |
-| Audit | `DefaultProfile()` | Enregistrement complet avec champs de corrélation par exécution |
-| Tableaux de bord en temps réel | Personnalisé (workflow + usage) | Suivi de l'état et des coûts uniquement |
+| Journal d’audit de confiance | `RuntimeHostProfile()` | Corrèle les événements par exécution avec un accès restreint |
+| Tableaux de bord en temps réel | `MetricsProfile()` | Suivi de l’état et des coûts |
 
 ---
 
@@ -516,19 +509,18 @@ provient pas du modèle ne peut pas demander la correction du même appel.
 - Les planificateurs peuvent poser une question ciblée et effectuer un appel
   corrigé lorsque `RecoveryCorrectCall` l'autorise.
 
-Les applications choisissent le profil lors du câblage des puits et des ponts (par exemple, Pulse, SSE, WebSocket) :
-- Les interfaces de dialogue en ligne restent propres et structurées (cartes imbriquées pilotées par `child_run_linked`)
-- Les consoles de débogage peuvent voir le détail complet dans le même flux de session
-- Les pipelines de métrologie voient juste assez pour agréger l'utilisation et les statuts
+L’hôte applique le profil à son récepteur et convertit les informations de
+récupération admises en événements d’interface propres à l’application.
 
 ---
 
 ## Concevoir des interfaces utilisateur avec des arbres d'exécution
 
-Étant donné l'arbre d'exécution + le modèle de flux, une interface utilisateur de chat typique peut.. :
+Les identifiants et les liens permettent de présenter l’arbre d’exécution dans une interface de chat.
 
-1. S’abonner au flux de session (`session/<session_id>`) avec un profil chat utilisateur.
-2. Suivre l’exécution active (`active_run_id`) et rendre :
+1. S’abonner à `session/<session_id>` depuis l’hôte de confiance et envoyer
+   au navigateur les événements publics de l’application.
+2. Suivre l’exécution active (`active_run_id`) et créer les événements publics à partir de :
    - Réponses de l’assistant (`assistant_reply`)
    - Cycle de vie des outils (`tool_start`/`tool_update`/`tool_end`)
    - Liens d’exécutions enfants (`child_run_linked`) comme **cartes d’agent** imbriquées par `child_run_id`

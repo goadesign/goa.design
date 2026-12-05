@@ -176,6 +176,10 @@ Typed completion helpers are intentionally strict:
 - Completion streams use their generated typed wrapper directly; planner
   streaming helpers are for assistant transcript text and tool calls.
 - Providers that do not implement structured output surface `model.ErrStructuredOutputUnsupported`. The OpenAI, Anthropic, and AWS Bedrock Responses (unary `text.format` `json_schema`) adapters support structured output.
+- When a provider stops at the output-token limit and the structured result is
+  missing or invalid, the model client classifies the failure as `output_limited`.
+  A complete result that passes validation remains usable and its response
+  retains `OutputLimited: true`.
 - Generated schemas are canonical and provider-neutral; provider adapters may normalize them to a supported subset, but must fail explicitly when they cannot preserve the declared contract.
 
 ---
@@ -835,11 +839,19 @@ Contract:
 In production, the common pattern is:
 
 - publish runtime stream events to Pulse (Redis Streams) using a `stream.Sink`
-- subscribe to the **session stream** (`session/<session_id>`) from your UI fan-out (SSE/WebSocket)
+- subscribe on the trusted host to the **session stream** (`session/<session_id>`)
 - stop streaming a run when you observe `type=="run_stream_end"` for the active run ID
+
+The runtime uses the profile to select events from its `stream.Subscriber`.
+`RuntimeHostProfile` includes live thinking and exact provider messages for a
+trusted host. Define a public event shape and copy only permitted fields
+into it before exposing events to browsers.
 
 ```go
 import (
+    "context"
+    "errors"
+
     pulsestream "goa.design/goa-ai/features/stream/pulse"
     "goa.design/goa-ai/runtime/agent/runtime"
     "goa.design/goa-ai/runtime/agent/stream"
@@ -849,39 +861,56 @@ streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
 })
 if err != nil {
-    panic(err)
+    return err
 }
 rt := runtime.New(
     runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(streams.Sink()),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 
-sub, err := streams.NewSubscriber(pulsestream.SubscriberOptions{SinkName: "ui"})
+sub, err := streams.NewSubscriber(pulsestream.SubscriberOptions{SinkName: "host"})
 if err != nil {
-    panic(err)
+    return err
 }
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
+streamCtx, stop := context.WithCancel(ctx)
+defer stop()
+
+events, errs, cancel, err := sub.Subscribe(streamCtx, "session/session-123")
 if err != nil {
-    panic(err)
+    return err
 }
 defer cancel()
 
 activeRunID := "run-123"
-for {
+var streamErr error
+for events != nil || errs != nil {
     select {
     case evt, ok := <-events:
         if !ok {
-            return
+            events = nil
+            continue
         }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
+        if streamCtx.Err() != nil || evt.RunID() != activeRunID {
+            continue
         }
-        // evt.SessionID(), evt.RunID(), evt.Type(), evt.Payload()
-    case err := <-errs:
-        panic(err)
+        if evt.Type() == stream.EventRunStreamEnd {
+            stop()
+            continue
+        }
+        // Project authorized fields into the public event contract here.
+    case err, ok := <-errs:
+        if !ok {
+            errs = nil
+            continue
+        }
+        if err != nil {
+            streamErr = errors.Join(streamErr, err)
+            stop()
+        }
     }
 }
+return streamErr
 ```
 
 ---
@@ -1139,7 +1168,7 @@ never send them to an untrusted client. Goa-AI validates the checkpoint's
 version and pending request, restores saved payloads through the current
 generated codecs, and resumes planning.
 
-The accepted suspension format is `goa-ai.run-suspension.v14`. It references saved
+The accepted suspension format is `goa-ai.run-suspension.v15`. It references saved
 history while retaining active tool and recovery state. Earlier versions are rejected.
 Follow the coordinated [upgrade and rollback
 requirements](../provider-operations/#upgrade) before switching workers.
@@ -1583,6 +1612,45 @@ available tool choices, and the recovery-turn limit remain unchanged; arguments
 are never repaired and no retry is added. See the
 [framework contract](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#model-visible-tool-arguments).
 
+### Reasoning effort {#thinking-effort}
+
+Set `model.Request.Thinking` to choose the model's reasoning effort and request
+a readable summary.
+
+```go
+req.Thinking = &model.ThinkingOptions{
+    Effort:    model.ThinkingEffortHigh,
+    Summaries: true,
+}
+```
+
+A non-nil `Thinking` requires an effort. `default` uses the provider's effort.
+`none` requests off and cannot be combined with summaries. The other choices,
+in increasing order, are `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`.
+Support depends on the model. Adapters return `model.ErrThinkingUnsupported`
+when they detect a choice the provider cannot represent.
+
+An agent's [Thinking policy](../dsl-reference/#thinking-policy) supplies the
+default for `PlannerModelClient` calls with a nil `Request.Thinking`. The
+generated agent config can replace the policy at registration. An explicit
+request value overrides it. Calls through `ModelClient`, typed completions,
+and history summaries use their own request settings. Numeric reasoning
+budgets and the former enable and interleaving switches are replaced by effort
+and summaries. Follow the [thinking migration guide](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#upgrading-thinking-settings).
+
+### Token usage {#token-usage}
+
+For model calls, `model.TokenUsage` separates standard input (`InputTokens`),
+cache reads (`CacheReadTokens`), cache writes (`CacheWriteTokens`), and output
+(`OutputTokens`). `TotalTokens` includes these counts and any measured but
+uncategorized `UnclassifiedTokens`. `ReasoningTokens` is a subset of output
+when the provider supplies that breakdown. A total-only report keeps its
+total with an empty breakdown.
+
+The rate limiter reconciles capacity using the provider's raw load estimate.
+The model client computes billed totals after middleware. For provider-specific
+mappings and changes to existing reports, see the [token usage guide](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#token-usage).
+
 ### Provider Adapters
 
 Goa-AI ships with adapters for popular LLM providers:
@@ -1646,7 +1714,6 @@ geminiClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
     HighModel:      "gemini-3-pro-preview",
     SmallModel:     "gemini-2.5-flash-lite",
     MaxTokens:      4096,
-    ThinkingBudget: 10000,
 })
 
 // Claude on Vertex. This is pure construction: it builds an Anthropic SDK
@@ -1661,16 +1728,12 @@ claudeOnVertexClient, err := rt.NewVertexAnthropicModelClient(ctx, runtime.Verte
 })
 ```
 
-Gemini 3-class models attach an opaque **thought signature** to `functionCall`
-parts (not only to thought/thinking parts) to authenticate the reasoning chain
-behind a tool call. The Vertex adapter round-trips this signature through
-`model.ToolCall.ThoughtSignature` / `model.ToolUsePart.ThoughtSignature` using
-the same base64 convention as `ThinkingPart.Signature`. The runtime captures
-this signature at the model-client boundary — before either integration style
-below ever produces a `planner.ToolRequest` — and reattaches it by tool-call
-ID when rebuilding the provider transcript. `planner.ToolRequest` never
-carries a signature field; planner code does not need to know signatures
-exist.
+Gemini 3-class models can return opaque thought signatures on reasoning
+parts, function calls, text, or signature-only parts. The Vertex adapter
+preserves each signature on its original part during transcript replay.
+It stores signatures for text and signature-only parts in provider metadata.
+Preserve `model.Message.Meta` when storing or replaying this history.
+`planner.ToolRequest` only needs the tool call.
 
 ### Provider Capability Differences
 
@@ -1680,10 +1743,10 @@ their APIs cannot preserve:
 | Provider | Contract enforced before or during the call |
 | --- | --- |
 | OpenAI | Structured output uses strict schema projection. Tools and structured output cannot be combined. Overlapping `oneOf` branches are rejected rather than widened. Strict schemas are bounded to 5,000 properties, 1,000 enum values, 10 object levels, and 120,000 aggregate name/enum characters; fine-tuned models reject additional unsupported keywords. Thinking requests reject temperature. |
-| Anthropic | Current Claude models use native structured output where supported. Adaptive thinking permits tools and normal forced choice, while older manual thinking rejects forced `any` or named-tool choice. Current-generation Claude models omit deprecated sampling parameters. Streams must close every content block and report a stop reason. |
-| Bedrock | Claude 4.5 and 4.6 use native `OutputConfig`; other Claude models use one private forced tool and validate its result against the same contract. Event-stream exceptions retain their provider error kind. Runtime `CountTokens` rejects models that require the separate Mantle endpoint and cannot count structured-output requests. |
+| Anthropic | Compatible Claude models offer native structured output and adaptive reasoning. Models that require a manual budget reject requests for explicit reasoning. Streams must close every content block and report a stop reason. |
+| Bedrock | Structured output depends on the model and transport. Converse uses native JSON Schema on Claude 4.5 and a strict private tool on Claude 4.6. Unsupported combinations fail before inference. `CountTokens` rejects models that require the separate Mantle endpoint. |
 | OpenAI Responses on Bedrock | Unary `Complete` supports native `StructuredOutput` on compatible models, using strict schema projection and validation against the original schema. It cannot be combined with tools. `Stream` rejects structured output before HTTP; `CountTokens` includes the schema in its local estimate and returns `Exact=false`. See the [framework reference](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#openai-responses-on-amazon-bedrock). |
-| Vertex Gemini | Gemini 3 uses thinking levels, rejects numeric thinking budgets and explicit thinking disablement, and forwards API-valid temperatures. Tool-call thought signatures are retained and replayed by the runtime. Streams require exactly one candidate and a finish reason. |
+| Vertex Gemini | Gemini 3 maps supported efforts to thinking levels. Explicit off is unsupported. The adapter preserves signed parts for replay, forwards API-valid temperatures, and requires one candidate and a finish reason on streams. |
 
 For Claude Opus 4.7+, Sonnet 5+, Haiku 5+, Fable, and Mythos, the Anthropic and
 Bedrock adapters omit `temperature`, `top_p`, and `top_k` because those models
@@ -1766,7 +1829,6 @@ func (p *MyPlanner) PlanStart(ctx context.Context, input *planner.PlanInput) (*p
     }
     return &planner.PlanResult{
         FinalResponse: final,
-        Streamed: true, // Assistant text was already streamed
     }, nil
 }
 ```
@@ -1810,7 +1872,6 @@ if final == nil {
 }
 return &planner.PlanResult{
     FinalResponse: final,
-    Streamed:      true,
 }, nil
 ```
 
@@ -2050,25 +2111,13 @@ requirements.
 
 ### Bedrock Message Ordering Validation
 
-When using AWS Bedrock with thinking mode enabled, the runtime validates message ordering constraints before sending requests. Bedrock requires:
+Bedrock Converse uses adaptive thinking on supported Claude models and accepts
+tool turns without a leading thinking block. Remove calls to the former
+`transcript.ValidateBedrock` helper when upgrading. Preserve assistant tool
+calls and their matching results in the transcript. The adapter still
+validates streamed responses before handing them to planner code.
 
-1. Any assistant message containing `tool_use` must start with a thinking block
-2. Each user message containing `tool_result` must immediately follow an assistant message with matching `tool_use` blocks
-3. The number of `tool_result` blocks cannot exceed the prior `tool_use` count
-
-The Bedrock client validates these constraints early and returns a descriptive error if violated:
-
-```
-bedrock: invalid message ordering with thinking enabled (run=xxx, model=yyy): 
-bedrock: assistant message with tool_use must start with thinking
-```
-
-This validation ensures that transcript ledger reconstruction produces provider-compliant message sequences.
-
-This ordering check runs before the provider call. Stream validation is a
-separate boundary: incomplete content blocks, unsigned reasoning, and missing
-stop reasons fail as output-contract errors before planner code receives an
-accepted response.
+See [Claude thinking and tool choice](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#thinking-and-tool-choice-on-claude) for model-specific support.
 
 ---
 

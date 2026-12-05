@@ -125,6 +125,28 @@ additional values. Ordinary objects remain closed; ordinary byte fields use base
 
 ## Upgrade and rollback {#upgrade}
 
+### Upgrading to v0.91.0 {#upgrade-v091}
+
+- **Agent suspensions.** Finish or close outstanding suspensions on workers
+  that can read them before switching versions. v0.91.0 resumes only
+  `goa-ai.run-suspension.v15`. Earlier formats use different token accounting.
+  Before rolling back, finish or close v15 suspensions on v0.91.0 workers and
+  keep compatible readers for newly written results.
+- **Model gateways.** Upgrade gRPC clients and servers together. Requests now
+  carry reasoning effort and the summary flag. Usage messages require
+  `reasoning_tokens` and `unclassified_tokens`.
+- **Service starts.** Upgrade all workers that call `RegisterToolWorkflow`
+  before submitters begin writing the compact service-tool contract. Upgraded
+  workers can read earlier service starts and checkpoints. On rollback, revert
+  submitters first and keep upgraded workers until all runs and suspensions
+  using the compact contract finish. Confirmation callbacks read registry and
+  tool identity from `call.Subject` on new starts.
+
+See the [v0.91.0 release notes](https://github.com/goadesign/goa-ai/releases/tag/v0.91.0)
+for regeneration instructions and the reasoning and accounting migrations.
+
+### Earlier provider-operation changes
+
 This is a coordinated source, wire, and saved-data upgrade. Regenerate and rebuild
 providers and consumers; replace resolver `Messages` with required `History` and move
 resolver registration to provider workers. An intentionally empty history is
@@ -134,7 +156,7 @@ longer duplicates `Origin`; `RunSeed.Origin` is taken directly from the
 `BeginRunPreparationOperation` parameter. Validate every retained declaration group,
 including retired entries, before activation.
 
-Current suspensions use `goa-ai.run-suspension.v14`; top-level results use
+Top-level results use
 `json/goa-ai-run-output-v3`. Earlier formats are rejected. Update custom Stores, engine
 adapters, common run envelopes, event consumers, and generated transports for required
 `Subject`. Inventory saved starts, preparations, bindings, checkpoints, parent histories

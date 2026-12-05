@@ -127,6 +127,31 @@ fermés et les octets ordinaires utilisent base64.
 
 ## Mise à niveau et retour arrière {#upgrade}
 
+### Passer à la version v0.91.0 {#upgrade-v091}
+
+- **Suspensions d'agents.** Terminez ou clôturez les suspensions en attente
+  sur des workers capables de les lire avant de changer de version. v0.91.0
+  reprend uniquement `goa-ai.run-suspension.v15`. Les formats précédents
+  comptabilisent les jetons différemment. Avant un retour arrière, terminez
+  ou clôturez les suspensions v15 sur des workers v0.91.0 et conservez des
+  lecteurs compatibles avec les nouveaux résultats.
+- **Passerelles de modèles.** Mettez à jour les clients et serveurs gRPC
+  ensemble. Les requêtes portent l'effort de raisonnement et l'indicateur de
+  résumé. Les messages d'utilisation exigent `reasoning_tokens` et
+  `unclassified_tokens`.
+- **Démarrages de services.** Mettez à jour tous les workers qui appellent
+  `RegisterToolWorkflow` avant que les émetteurs utilisent le contrat compact
+  des outils de service. Les workers à jour lisent les anciens démarrages et
+  points de reprise. En cas de retour arrière, rétablissez d'abord les émetteurs,
+  puis conservez les workers à jour jusqu'à la fin des exécutions et suspensions
+  qui utilisent le contrat compact. Pour les nouveaux démarrages, les fonctions
+  de confirmation lisent l'identité du registre et de l'outil dans `call.Subject`.
+
+Les [notes de la version v0.91.0](https://github.com/goadesign/goa-ai/releases/tag/v0.91.0)
+expliquent la régénération et la migration des réglages de raisonnement et des compteurs de jetons.
+
+### Changements antérieurs des opérations exécutées par le fournisseur
+
 Cette mise à niveau coordonne le code, les formats échangés et les données conservées.
 Régénérez et reconstruisez fournisseurs et consommateurs ; remplacez `Messages` par
 `History` obligatoire et enregistrez le resolver chez le fournisseur. Un historique
@@ -136,7 +161,7 @@ et `Queue`. `SeedDeclaration` ne duplique plus `Origin` ; `RunSeed.Origin` est e
 directement du paramètre `BeginRunPreparationOperation`. Validez chaque groupe de
 déclarations conservé, y compris les entrées retirées, avant l'activation.
 
-Les suspensions utilisent `goa-ai.run-suspension.v14` et les résultats principaux
+Les résultats principaux utilisent
 `json/goa-ai-run-output-v3`. Les anciens formats sont refusés. Adaptez Stores, moteurs,
 enregistrements, consommateurs et transports à `Subject` obligatoire. Inventoriez
 démarrages, préparations, sélections, checkpoints, historiques parents contenant des

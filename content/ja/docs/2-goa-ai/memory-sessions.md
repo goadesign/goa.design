@@ -69,7 +69,7 @@ compression には設定済みの `HistoryModel` が必要です。token-based t
 
 ### プランナーと UI がどのように簡素化されるか
 
-- **プランナー**: `planner.PlanInput` または `planner.PlanResumeInput` の `PrepareMessages()` を呼び、エラーを確認してから準備済みのトランスクリプトを使います。追加の状態を持ち回らず、メッセージにもとづいて判断できます。詳細は[メッセージの準備](../runtime/#preparing-conversation-messages)を参照してください。
+- **プランナー**: `planner.PlanInput` または `planner.PlanResumeInput` の `Messages` から保存済み会話を読み取り専用として参照します。履歴ポリシーはプランナーが行う各モデルリクエストに適用されるため、並行した履歴を維持せずにメッセージにもとづいて判断できます。詳細は[メッセージの準備](../runtime/#preparing-conversation-messages)を参照してください。
 - **UI**: チャット履歴、ツールリボン、エージェントカードなどを、モデルのために永続化した同じトランスクリプトから描画できます。別の「ツールログ」構造は不要です。
 - **プロバイダーアダプター**: どのツールが呼ばれ、どの結果がどこに属するかを推測しません。トランスクリプトのパーツをプロバイダーのブロックに写像するだけです。
 
@@ -94,16 +94,35 @@ if err != nil {
 }
 ```
 
-`BuildMessagesFromRunLog` は `storage.Store.ListRunRecords` をページ単位で読み、
-保存順に正規のトランスクリプト記録だけを再生します。記録をすでに読み込んでいる場合は、
-`ReplayRunLogEvents` が同じ変換を行います。プロバイダーアダプターはパーツの順序を保持し、
-`ValidatePlannerTranscript` と `ValidateBedrock` は適切な境界でトランスクリプトを検証します。
+`BuildMessagesFromRunLog` は、その run が Agent subject を持つことを確認し
+（service tool の run にはモデル履歴がありません）、
+`storage.Store.ListRunRecords` をページ単位で読んで最新の確定済みレコードを
+特定したうえで、`BuildMessagesFromRunLogPrefix` に委譲します。これにより、
+公開済みの seed（リンクされた祖先プレフィックスを含む）を展開したあと、正規の
+`transcript_messages_seeded` と `transcript_messages_appended` レコードを保存順に
+再生します。正確な確定済みレコード ID がすでに分かっている場合は、
+`BuildMessagesFromRunLogPrefix(ctx, runtimeStore, runID, endID)` を直接
+呼び出せます。レコードがすでに読み込まれている場合は、`ReplayRunLogEvents` が
+Agent subject のイベントから正規のトランスクリプト記録を順に投影します。
 
-`ValidatePlannerTranscript` は、assistant の各 tool call group の直後に、すべての
-tool call ID と一対一で対応する result を含む user message が一つだけあることを
-要求します。thinking が有効な場合、`ValidateBedrock` は tool を呼ぶ各 assistant
-message が `ThinkingPart` で始まることも要求します。どちらの validator も message
-を変更しません。
+プロバイダーアダプターはパーツの順序を保持し、`ValidatePlannerTranscript` は
+メッセージを変更せずにプランナー境界で共通のツールループ規約を検証します。
+`ToolUsePart` を含む連続した assistant 応答の直後には、空でなく一意なすべての
+tool call ID と一対一で対応する `ToolResultPart` を持つ user message が一つだけ
+続く必要があり、対応先のない `ToolResultPart` は拒否されます。Bedrock Converse
+はプロバイダーの adaptive thinking モードを使い、先頭に `ThinkingPart` がない
+ツール呼び出しターンを許容するため、`transcript.ValidateBedrock` は削除されました。
+
+未完了のツール往復、確認待ち、または中断からの継続では、アダプターは署名済み
+またはマスク済みの `ThinkingPart` ブロックとネイティブの継続メタデータ
+（プロバイダーの推論メタデータや、思考・ツール呼び出し・テキスト・単独パーツに
+付く Gemini 3 の thought signature を含む）を変更せずに再生します。完了済み
+履歴から **新しいユーザーターン** を開始するときに以前の内部推論を除外したい
+場合は、`transcript.WithoutCompletedReasoning` を呼ぶか、初回ランの準備／開始時に
+`runtime.WithoutPriorReasoning()` を渡します。これにより、可視テキスト、引用、
+ツール呼び出しと結果、無関係なメタデータを保持したまま `ThinkingPart`、
+ネイティブ推論メタデータ、不透明な thought signature を除いたコピーを作成できます。
+未完了のツール往復、確認待ち、または中断中のターンには決して適用しないでください。
 
 これらのランタイム記録は、workflow の復旧と調査のためのものです。
 チャット履歴、評価、検索、保持期間、顧客データの削除に使う、
@@ -404,7 +423,7 @@ implementation は同時に更新してください。
 
 - **強く記述的なスキーマを使う**: Goa の設計で、豊富な `Args` / `Return` 型、説明、例を用意すると、トランスクリプトにより明確なツールのペイロード/結果が残ります。
 
-- **状態はランタイムに持たせる**: プランナー内で「ツール履歴」配列や「以前のメッセージ」スライスを並行して維持しないでください。`PrepareMessages()` を呼び、エラーを確認して準備済みのメッセージを使い、新しいパーツの追加はランタイムに任せます。
+- **状態はランタイムに持たせる**: プランナー内で「ツール履歴」配列や「以前のメッセージ」スライスを並行して維持しないでください。プランナー入力の `Messages` を読み取り、保存済みトランスクリプトへの新しいパーツの追加はランタイムに任せます。
 
 - **一度保存したトランスクリプトをどこでも再利用する**: どのストアを選ぶにしても、トランスクリプトは再利用可能なインフラとして扱いましょう。同じトランスクリプトが、モデル呼び出し、チャット UI、デバッグ UI、オフライン分析を支えます。
 

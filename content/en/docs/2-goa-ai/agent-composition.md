@@ -358,7 +358,7 @@ This `RunLink` allows:
 
 ## Session-Owned Streams
 
-Goa-AI publishes client-facing `stream.Event` values into a single **session-owned stream**:
+Goa-AI publishes `stream.Event` values for the application host into a single **session-owned stream**:
 
 - `session/<session_id>`
 
@@ -369,36 +369,20 @@ Two events are critical for UIs:
 - `child_run_linked`: links a parent tool call (`tool_call_id`) to the spawned child run (`child_run_id`)
 - `run_stream_end`: explicit boundary marker meaning “no more stream-visible events will appear for this run”
 
-Consumers subscribe **once per session** and close SSE/WebSocket when they observe `run_stream_end` for the run they’re currently attached to.
+Set `stream.RuntimeHostProfile()` on the producer with `runtime.WithStream`.
+The trusted host subscribes to `session/<session_id>` and sends its own public
+events to the browser. It closes the browser connection when it sees
+`run_stream_end` for the active run.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-// events come from the session stream
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt := <-events:
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+To stop a Pulse subscription, cancel its parent context and keep reading
+both channels until they close. Report errors received while draining. See the
+[Pulse subscription example](../runtime/#consuming-a-session-stream-pulse).
 
 ---
 
 ## Stream Profiles
 
-`stream.StreamProfile` describes what an audience sees. Each profile controls which event kinds are emitted by the subscriber.
+`stream.StreamProfile` selects the event types that reach the sink.
 
 ### StreamProfile Structure
 
@@ -407,11 +391,15 @@ type StreamProfile struct {
     Assistant          bool // assistant_reply
     AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
     PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -426,34 +414,34 @@ type StreamProfile struct {
 
 Goa-AI provides built-in profiles for common use cases:
 
-- `stream.DefaultProfile()` emits all event kinds.
-- `stream.UserChatProfile()` is suitable for end-user chat views.
-- `stream.AgentDebugProfile()` is suitable for developer/debug views.
-- `stream.MetricsProfile()` emits only `Usage` and `Workflow` events for telemetry pipelines.
+- `stream.RuntimeHostProfile()` feeds a trusted application host that saves, replays, or presents agent activity.
+- `stream.AgentDebugProfile()` sends the same private events to restricted diagnostics.
+- `stream.MetricsProfile()` emits only `Usage` and `Workflow` events for telemetry.
+
+The host builds its own public events from the fields approved for the browser.
+For example, it can publish reply text and child-run links. Exact `AssistantTurn`
+messages can contain provider-only data even when `Thoughts` is disabled.
 
 In the session-owned streaming model, child runs do not require separate subscriptions. `child_run_linked` exists to let consumers build a run tree and attach child events to the correct UI card while still consuming a single `session/<session_id>` stream.
 
 ### Wiring Profiles to Subscribers
 
-Apply profiles when creating stream subscribers:
+Pass a sink and an explicit profile to `stream.NewSubscriber`.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -464,31 +452,34 @@ if err != nil {
 For specialized needs, create custom profiles by setting individual fields:
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// Tool activity, workflow status, and child-run links.
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// Exclude usage events from a trusted host's sink.
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### Profile Selection Guidelines
 
-| Audience | Recommended Profile | Rationale |
+| Audience | Events or profile | Rationale |
 |----------|---------------------|-----------|
-| End-user chat UI | `UserChatProfile()` | Clean structure with expandable agent cards |
+| End-user chat UI | Host-owned public events | Show replies and nested agent cards from selected fields |
 | Admin/debug console | `AgentDebugProfile()` | Full visibility into tools, awaits, and workflow phases |
 | Metrics/billing | `MetricsProfile()` | Minimal events for aggregation |
-| Audit logging | `DefaultProfile()` | Complete record with run-scoped correlation fields |
-| Real-time dashboards | Custom (workflow + usage) | Status and cost tracking only |
+| Trusted audit sink | `RuntimeHostProfile()` | Correlate internal events by run |
+| Real-time dashboards | `MetricsProfile()` | Status and cost tracking |
 
 ---
 
@@ -515,10 +506,8 @@ cannot request same-call correction.
 - Planners can ask a targeted question and make a corrected call when
   `RecoveryCorrectCall` permits it.
 
-Applications choose the profile when wiring sinks and bridges (e.g., Pulse, SSE, WebSocket) so:
-- Chat UIs stay clean and structured (nested agent cards driven by `child_run_linked`)
-- Debug consoles can see full event detail with the same session stream
-- Metrics pipelines see just enough to aggregate usage and statuses
+The host applies the profile to its sink and turns admitted recovery details
+into application-owned UI events.
 
 ---
 
@@ -526,8 +515,9 @@ Applications choose the profile when wiring sinks and bridges (e.g., Pulse, SSE,
 
 Given the run tree + streaming model, a typical chat UI can:
 
-1. Subscribe to the session stream (`session/<session_id>`) using a user chat profile.
-2. Track the active run you’re attached to (`active_run_id`) and render:
+1. Subscribe to `session/<session_id>` inside the trusted host and send the
+   browser the application's own public events.
+2. Track the active run (`active_run_id`) and build public events from:
    - Assistant replies (`assistant_reply`)
    - Tool lifecycle (`tool_start`/`tool_update`/`tool_end`)
    - Child run links (`child_run_linked`) as nested **Agent Cards** keyed by `child_run_id`

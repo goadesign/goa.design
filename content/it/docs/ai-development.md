@@ -58,7 +58,7 @@ Per il tool di un agente, scrivi una descrizione che spieghi quando usarlo e cos
 ### 3. Genera e implementa
 
 ```bash
-goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 ```
 
 Implementa o aggiorna le interfacce generate nei file di proprietà dell'applicazione. `goa example` crea i file iniziali una sola volta e non aggiorna la logica di business esistente quando il design cambia. Non modificare mai `gen/` per far sparire un errore del compilatore: correggi il design o l'implementazione applicativa e rigenera.
@@ -79,14 +79,12 @@ La generazione non garantisce l'autorizzazione, non rende idempotenti gli effett
 
 Questo catalogo espone la stessa operazione su **HTTP, gRPC e JSON-RPC** e fornisce a un agente un tool collegato a essa. `LookupPayload` e `Product` definiscono entrambi i contratti; i campi numerati definiscono anche il mapping Protocol Buffer. Implementa la ricerca dei prodotti e il planner nel codice applicativo.
 
-Crea un modulo e installa le versioni usate in questo esempio:
-
-Questa guida usa la release `v0.90.0` di Goa-AI (che richiede Go 1.27.3 o successivo). Il suo modulo Go seleziona automaticamente una dipendenza compatibile Goa `v3.35+` (oppure esegui `go get goa.design/goa/v3@v3.36.0` per fissare l'ultima release di Goa). Esegui il generatore tramite `go run` affinché utilizzi la versione selezionata dal modulo.
+Questa guida usa Goa-AI `v0.91.0` e richiede Go 1.27.3 o successivo. Esegui il generatore con `go run` per usare la versione di Goa selezionata dal tuo modulo.
 
 ```bash
 mkdir catalog && cd catalog
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
@@ -159,7 +157,7 @@ go mod tidy
 go test ./...
 ```
 
-Esamina l'interfaccia del servizio generata, il server e il client HTTP, le specifiche OpenAPI, gli schemi e i codec dei tool dell'agente e `AGENTS_QUICKSTART.md`. Su questo `design/catalog.go` di 54 righe, `goa gen` produce 57 file sotto `gen/` (5.388 righe in totale: 5.108 righe di Go più OpenAPI, Protobuf e schemi JSON dei tool) oltre ad `AGENTS_QUICKSTART.md` senza consumare token di output del modello. Lo scaffolding applicativo è un punto di partenza: implementa la logica di lookup e sostituisci il planner di esempio prima dell'uso in produzione.
+Esamina l'interfaccia del servizio generata, il server e il client HTTP, le specifiche OpenAPI, gli schemi e i codec dei tool dell'agente e `AGENTS_QUICKSTART.md`. Su questo `design/catalog.go` di 54 righe, `goa gen` produce 57 file sotto `gen/` (5.401 righe in totale: 5.121 righe di Go più OpenAPI, Protobuf e schemi JSON dei tool) oltre ad `AGENTS_QUICKSTART.md` senza consumare token di output del modello. Lo scaffolding applicativo è un punto di partenza: implementa la logica di lookup e sostituisci il planner di esempio prima dell'uso in produzione.
 
 {{< anchors "un-prompt-utile" >}}
 ## Un prompt operativo efficace

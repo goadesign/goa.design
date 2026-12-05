@@ -22,14 +22,11 @@ your design:
 
 ## Version prerequisite {#version-prerequisite}
 
-Design-declared prompts (`SystemPrompt`, `Prompt`, `Template`, `Role`, `Args`),
-generated prompt packages, and typed override validation landed in
-`goa.design/goa-ai` after `v0.90.0`. Until the next tagged release, pin
-`goa.design/goa-ai` to commit `fb00df97927e61cfa444423e77584b950d753bda`
-(`goa-ai`'s module requirement automatically selects a compatible `goa.design/goa/v3`):
+Goa-AI `v0.91.0` includes design-declared prompts, typed render helpers, and
+validation for runtime overrides. In your application module, install the release.
 
 ```bash
-go get goa.design/goa-ai@fb00df97927e61cfa444423e77584b950d753bda
+go get goa.design/goa-ai@v0.91.0
 ```
 
 ## Concepts {#concepts}
@@ -147,7 +144,7 @@ if err := assistant.RegisterAssistantAgent(ctx, rt, assistant.AssistantAgentConf
 }
 ```
 
-`NewAssistantRegistration(rt, cfg)` populates `AgentRegistration.PromptSpecs`
+`NewAssistantAgentRegistration(rt, cfg)` populates `AgentRegistration.PromptSpecs`
 from the generated `PromptSpecs()` slice without mutating the registry, and
 `RegisterAssistantAgent` calls `rt.RegisterAgent(ctx, reg)`.
 

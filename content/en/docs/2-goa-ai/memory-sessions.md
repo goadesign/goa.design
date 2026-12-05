@@ -124,17 +124,37 @@ if err != nil {
 }
 ```
 
-`BuildMessagesFromRunLog` pages through `storage.Store.ListRunRecords` and
-replays only the canonical transcript records in their stored order. If records
-are already loaded, `ReplayRunLogEvents` performs the same projection. Provider
-adapters preserve part order, and `ValidatePlannerTranscript` or
-`ValidateBedrock` can check a transcript at the relevant boundary.
+`BuildMessagesFromRunLog` verifies that the run has an Agent subject
+(service-tool runs have no model history), pages through
+`storage.Store.ListRunRecords` to locate the latest committed record, and
+delegates to `BuildMessagesFromRunLogPrefix` to expand any published seed
+(including linked ancestor prefixes) followed by canonical
+`transcript_messages_seeded` and `transcript_messages_appended` records in
+stored order. When an exact committed record ID is already known, call
+`BuildMessagesFromRunLogPrefix(ctx, runtimeStore, runID, endID)` directly. If
+records are already loaded, `ReplayRunLogEvents` projects the canonical
+transcript records for Agent-subject events in order.
 
-`ValidatePlannerTranscript` requires every assistant tool-call group to be
+Provider adapters preserve part order, and `ValidatePlannerTranscript` checks
+the shared tool-loop contract at the planner boundary without modifying the
+messages: every contiguous assistant response containing `ToolUsePart`s must be
 followed immediately by one user message containing exactly one matching
-result for every tool-call ID. `ValidateBedrock` adds one rule when thinking is
-enabled: each assistant message containing a tool call must begin with a
-`ThinkingPart`. Neither validator changes the messages.
+`ToolResultPart` for every non-empty, unique tool-call ID, with no orphan
+`ToolResultPart`s. `transcript.ValidateBedrock` has been removed because Bedrock
+Converse uses the provider's adaptive thinking mode and allows tool-calling
+assistant turns without a leading `ThinkingPart`.
+
+Across an unfinished tool exchange, confirmation, or suspended continuation,
+adapters replay signed or redacted `ThinkingPart` blocks and native
+continuation metadata (including provider reasoning metadata and Gemini 3
+thought signatures on thoughts, tool calls, text, and standalone parts)
+unchanged. For a **new user turn** built from completed history, call
+`transcript.WithoutCompletedReasoning` (or pass
+`runtime.WithoutPriorReasoning()` when preparing or starting an initial run) to
+copy the history without `ThinkingPart`s, native reasoning metadata, or opaque
+thought signatures while keeping visible text, citations, tool calls and
+results, and unrelated metadata intact. Never apply either helper to an
+unfinished tool exchange, confirmation, or suspended turn.
 
 These runtime records support workflow replay and inspection. They do not
 replace the product-owned transcript used for chat history, ratings, search,

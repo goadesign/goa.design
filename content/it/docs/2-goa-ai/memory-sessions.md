@@ -66,12 +66,12 @@ completa prima che il codice del planner possa osservarle.
 
 ### Compressione della cronologia
 
-La policy `History(...)` di un agente può riassumere i turni meno recenti
-mantenendo una coda esatta e limitata. I valori `CompressAt...` stabiliscono
-quando avviare il riepilogo; i valori `KeepMax...` stabiliscono quali turni
-completi più recenti restano invariati. Il runtime non tronca mai un turno.
-La preparazione avviene alla prima chiamata a `PrepareMessages`, non prima di
-ogni invocazione del pianificatore; vedi il
+Quando un pianificatore chiama `Complete` o `Stream` tramite un client di
+modello del runtime, la policy `History(...)` dell’agente può riassumere i turni
+meno recenti in quella richiesta mantenendo una coda esatta e limitata, senza
+riscrivere la trascrizione salvata. I valori `CompressAt...` stabiliscono quando
+avviare il riepilogo; i valori `KeepMax...` stabiliscono quali turni completi
+più recenti restano invariati. Il runtime non tronca mai un turno; vedi il
 [contratto di preparazione](../runtime/#preparing-conversation-messages).
 
 La compressione richiede un `HistoryModel` configurato. I criteri basati sui
@@ -83,7 +83,7 @@ Vedere [Runtime → Policy della cronologia (in inglese)](https://goa.design/doc
 
 ### Come questo semplifica i pianificatori e le interfacce utente
 
-- **Pianificatori**: Ottengono la trascrizione preparata chiamando `PrepareMessages` su `PlanInput` o `PlanResumeInput` e gestendo l'errore prima di leggere i messaggi. Possono quindi decidere in base alla trascrizione senza mantenere uno stato parallelo.
+- **Pianificatori**: Leggono la conversazione salvata da `Messages` su `planner.PlanInput` o `planner.PlanResumeInput` e la trattano in sola lettura. La policy della cronologia viene applicata a ogni richiesta al modello effettuata dal pianificatore, che può quindi decidere in base a quei messaggi senza mantenere una cronologia parallela.
 - **UI**: Possono rendere la cronologia della chat, i nastri degli strumenti e le schede degli agenti dalla stessa trascrizione sottostante che persiste per il modello. Non sono necessarie strutture separate di "log degli strumenti".
 - adattatori **Provider**: Non indovinano mai quali strumenti sono stati chiamati o quali risultati appartengono a un determinato punto; mappano semplicemente le parti della trascrizione → i blocchi dei provider.
 
@@ -110,20 +110,42 @@ if err != nil {
 }
 ```
 
-`BuildMessagesFromRunLog` scorre le pagine di
-`storage.Store.ListRunRecords` e riproduce solo i record canonici della
-trascrizione nel loro ordine di archiviazione. Se i record sono già caricati,
-`ReplayRunLogEvents` esegue la stessa proiezione. Gli adattatori del provider
-mantengono l’ordine delle parti; `ValidatePlannerTranscript` e
-`ValidateBedrock` consentono di verificare una trascrizione al confine
-appropriato.
+`BuildMessagesFromRunLog` verifica che l’esecuzione abbia un soggetto Agent (le
+esecuzioni di strumenti di servizio non hanno cronologia del modello), scorre le
+pagine di `storage.Store.ListRunRecords` per individuare l’ultimo record
+confermato e delega a `BuildMessagesFromRunLogPrefix` l’espansione di ogni seed
+pubblicato (inclusi i prefissi degli antenati collegati) seguita dai record
+canonici `transcript_messages_seeded` e `transcript_messages_appended` nel loro
+ordine di archiviazione. Quando l’ID esatto del record confermato è già noto,
+chiama direttamente
+`BuildMessagesFromRunLogPrefix(ctx, runtimeStore, runID, endID)`. Se i record
+sono già caricati, `ReplayRunLogEvents` proietta in ordine i record canonici di
+trascrizione per gli eventi con soggetto Agent.
 
-`ValidatePlannerTranscript` richiede che ogni gruppo di chiamate a strumenti
-dell’assistente sia seguito immediatamente da un solo messaggio utente con
-esattamente un risultato per ogni ID di chiamata. Quando il ragionamento è
-abilitato, `ValidateBedrock` richiede inoltre che ogni messaggio dell’assistente
-che chiama uno strumento inizi con un `ThinkingPart`. Nessun validatore modifica
-i messaggi.
+Gli adattatori del provider mantengono l’ordine delle parti e
+`ValidatePlannerTranscript` verifica il contratto condiviso del ciclo degli
+strumenti al confine del planner senza modificare i messaggi: ogni risposta
+contigua dell’assistente contenente `ToolUsePart` deve essere seguita
+immediatamente da un solo messaggio utente con esattamente un `ToolResultPart`
+corrispondente per ogni ID di chiamata non vuoto e univoco, senza
+`ToolResultPart` orfani. `transcript.ValidateBedrock` è stato rimosso perché
+Bedrock Converse utilizza la modalità adattiva di ragionamento del provider e
+consente turni dell’assistente con chiamate a strumenti senza un `ThinkingPart`
+iniziale.
+
+Durante uno scambio di strumenti non ancora concluso, una conferma o una
+continuazione sospesa, gli adattatori riproducono invariati i blocchi
+`ThinkingPart` firmati o oscurati e i metadati nativi di continuazione (inclusi i
+metadati di ragionamento del provider e le firme di pensiero di Gemini 3 su
+pensieri, chiamate a strumenti, testo e parti autonome). Per un **nuovo turno
+utente** costruito da cronologia completata, chiama
+`transcript.WithoutCompletedReasoning` (oppure passa
+`runtime.WithoutPriorReasoning()` quando prepari o avvii un’esecuzione iniziale)
+per copiare la cronologia senza `ThinkingPart`, metadati nativi di ragionamento
+o firme opache di pensiero, preservando testo visibile, citazioni, chiamate e
+risultati degli strumenti e altri metadati. Non applicare mai nessuna delle due
+funzioni a uno scambio di strumenti incompleto, a una conferma o a un turno
+sospeso.
 
 Questi record servono al recupero e all’ispezione dei workflow. Non sostituiscono
 la trascrizione di proprietà del prodotto usata per cronologia chat,
@@ -441,7 +463,7 @@ descritto sopra.
 
 - **Utilizzare schemi forti e descrittivi**: Tipi, descrizioni ed esempi ricchi di `Args` / `Return` nella progettazione di Goa producono carichi utili/risultati più chiari nella trascrizione
 
-- **Lasciare che sia il runtime a gestire lo stato**: Evitare array paralleli per la cronologia degli strumenti o i messaggi precedenti. Chiamare `PrepareMessages`, gestire l'errore e leggere la trascrizione restituita; il runtime aggiunge le nuove parti.
+- **Lasciare che sia il runtime a gestire lo stato**: Evitare array paralleli per la cronologia degli strumenti o i messaggi precedenti. Leggere `Messages` dall'input del pianificatore e lasciare che il runtime aggiunga le nuove parti alla trascrizione salvata.
 
 - **Persistere le trascrizioni una volta, riutilizzarle ovunque**: Qualunque sia lo store scelto, trattate la trascrizione come un'infrastruttura riutilizzabile: la stessa trascrizione supporta le chiamate al modello, l'interfaccia della chat, l'interfaccia di debug e l'analisi offline
 

@@ -59,7 +59,7 @@ Goa-AI では、アプリケーションルートに出力される **`AGENTS_QU
 ### 3. 生成して実装する
 
 ```bash
-goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 ```
 
 アプリケーション側のファイルで、生成されたインターフェースを実装または更新します。`goa example` は雛形ファイルを一度だけ作成するコマンドであり、設計変更時に既存のビジネスロジックを更新することはありません。コンパイルエラーを解消するために `gen/` を直接書き換えてはいけません。必ず設計またはアプリケーション実装を修正して再生成してください。
@@ -80,14 +80,12 @@ go test ./...
 
 このカタログは、同じ操作を **HTTP、gRPC、JSON-RPC** で公開しつつ、そのメソッドにバインドされたツールをエージェントに与えます。`LookupPayload` と `Product` が両方の契約を定義し、フィールド番号は Protocol Buffer のマッピングも兼ねています。商品検索ロジックとプランナーはアプリケーションコードで実装します。
 
-モジュールを作成し、この例で使用するバージョンを導入します：
-
-このガイドでは Goa-AI `v0.90.0` リリース（Go 1.27.3 以降が必要）を使用します。Go モジュールが互換性のある Goa `v3.35+` の依存関係を自動選択します（最新の Goa リリースを明示固定する場合は `go get goa.design/goa/v3@v3.36.0` を実行してください）。ジェネレーターはモジュールで選択されたバージョンを使うよう `go run` 経由で実行します。
+このガイドでは Goa-AI `v0.91.0` を使用します。Go 1.27.3 以降が必要です。モジュールが選択したバージョンの Goa を使うため、ジェネレーターは `go run` で実行してください。
 
 ```bash
 mkdir catalog && cd catalog
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
@@ -160,7 +158,7 @@ go mod tidy
 go test ./...
 ```
 
-生成されたサービスインターフェース、HTTP サーバーとクライアント、OpenAPI 仕様、エージェントのツールスキーマとコーデック、および `AGENTS_QUICKSTART.md` を確認してください。この 54 行の `design/catalog.go` から、`goa gen` はモデルの出力トークンを一切消費せずに `gen/` 配下の 57 ファイル（合計 5,388 行：5,108 行の Go コードに加え、OpenAPI、Protobuf、ツール JSON スキーマ）と `AGENTS_QUICKSTART.md` を生成します。生成されたアプリケーションの雛形は出発点です。本番プロダクトで使う前に、検索処理の実装とサンプルプランナーの置き換えを行ってください。
+生成されたサービスインターフェース、HTTP サーバーとクライアント、OpenAPI 仕様、エージェントのツールスキーマとコーデック、および `AGENTS_QUICKSTART.md` を確認してください。この 54 行の `design/catalog.go` から、`goa gen` はモデルの出力トークンを一切消費せずに `gen/` 配下の 57 ファイル（合計 5,401 行：5,121 行の Go コードに加え、OpenAPI、Protobuf、ツール JSON スキーマ）と `AGENTS_QUICKSTART.md` を生成します。生成されたアプリケーションの雛形は出発点です。本番プロダクトで使う前に、検索処理の実装とサンプルプランナーの置き換えを行ってください。
 
 {{< anchors "タスクを渡すためのプロンプト" >}}
 ## 実用的なタスクプロンプト例

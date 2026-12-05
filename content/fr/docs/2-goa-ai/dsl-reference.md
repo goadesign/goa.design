@@ -1342,6 +1342,26 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+Déclarez `Thinking` dans `RunPolicy` pour définir le comportement par défaut
+des appels via `PlannerModelClient`. Indiquez une seule valeur `Effort` et
+ajoutez `Summaries()` pour demander un résumé de raisonnement lisible.
+Les résumés exigent un niveau pris en charge autre que `none`.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+Une valeur `Request.Thinking` non nil prend le pas sur la politique. La section
+[effort de raisonnement](../runtime/#thinking-effort) explique les choix
+possibles et la migration des budgets chiffrés.
+
 ### Caps par défaut
 
 `DefaultCaps(opts...)` applique des plafonds de capacités pour éviter les boucles incontrôlables et appliquer les limites d'exécution.
@@ -1506,10 +1526,9 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### Histoire
 
-`History(dsl)` définit la préparation de l'historique au premier appel à
-`PrepareMessages` dans une invocation du planificateur. Une décision qui ne lit
-pas les messages n'effectue pas cette préparation. Voir le
-[contrat de préparation](../runtime/#preparing-conversation-messages).
+`History(dsl)` définit la préparation de l'historique pour chaque requête au
+modèle. La lecture des messages sans appel au modèle ne déclenche pas cette
+politique. Voir le [contrat de préparation](../runtime/#preparing-conversation-messages).
 Les politiques d'historique préservent :
 
 - Invites du système au début de la conversation
