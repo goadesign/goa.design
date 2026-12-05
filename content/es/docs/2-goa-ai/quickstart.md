@@ -138,7 +138,7 @@ actualizaciones del scaffold y mantén las modificaciones de la aplicación en
 
 **El bucle plan/execute:**
 
-1. `PlanStart` recibe `PrepareMessages` para obtener los mensajes iniciales cuando los necesite.
+1. `PlanStart` recibe la conversación guardada en `in.Messages`.
 2. El planificador devuelve un `FinalResponse`, llamadas a herramientas o una solicitud de await.
 3. El runtime valida y ejecuta las llamadas a herramientas admitidas utilizando las especificaciones generadas y los ejecutores registrados.
 4. `PlanResume` recibe las salidas de herramientas visibles para el planificador.
@@ -275,8 +275,10 @@ if err := rt.RegisterModel("default", modelClient); err != nil {
 }
 ```
 
-Esbozo del planificador. Antes de leer o transformar el historial, llama a
-`PrepareMessages` y comprueba el error; consulta el
+El planificador recibe la conversación guardada en `in.Messages`. Trátala como
+datos de solo lectura. Cuando el planificador llama a `Complete` o `Stream`
+mediante un cliente de modelo del runtime, el runtime aplica la política de
+historial a esa solicitud. Consulta el
 [ciclo de vida de los mensajes](../runtime/#preparing-conversation-messages).
 
 ```go
@@ -285,13 +287,8 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if !ok {
 		return nil, errors.New("model client default is not registered")
 	}
-
-	messages, err := in.PrepareMessages()
-	if err != nil {
-		return nil, err
-	}
 	summary, err := mc.Stream(ctx, &model.Request{
-		Messages: messages,
+		Messages: in.Messages,
 		Tools:    in.Agent.AdvertisedToolDefinitions(),
 		Stream:   true,
 	})
