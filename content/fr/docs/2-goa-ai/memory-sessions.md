@@ -111,20 +111,42 @@ if err != nil {
 }
 ```
 
-`BuildMessagesFromRunLog` parcourt les pages de
-`storage.Store.ListRunRecords` et relit uniquement les enregistrements
-canoniques de transcription dans leur ordre de stockage. Si les enregistrements
-sont déjà chargés, `ReplayRunLogEvents` effectue la même projection. Les
-adaptateurs de fournisseur préservent l’ordre des parties ;
-`ValidatePlannerTranscript` et `ValidateBedrock` permettent de vérifier une
-transcription à la frontière appropriée.
+`BuildMessagesFromRunLog` vérifie que l’exécution possède un sujet Agent (les
+exécutions d’outils de service n’ont pas d’historique de modèle), parcourt les
+pages de `storage.Store.ListRunRecords` pour trouver le dernier enregistrement
+validé, puis délègue à `BuildMessagesFromRunLogPrefix` afin de développer toute
+graine publiée (y compris les préfixes ancêtres liés) suivie des enregistrements
+canoniques `transcript_messages_seeded` et `transcript_messages_appended` dans
+leur ordre de stockage. Lorsque l’identifiant exact de l’enregistrement validé
+est déjà connu, appelez directement
+`BuildMessagesFromRunLogPrefix(ctx, runtimeStore, runID, endID)`. Si les
+enregistrements sont déjà chargés, `ReplayRunLogEvents` projette dans l’ordre
+les enregistrements canoniques de transcription pour les événements à sujet
+Agent.
 
-`ValidatePlannerTranscript` exige que chaque groupe d’appels d’outil de
-l’assistant soit suivi immédiatement d’un seul message utilisateur contenant
-exactement un résultat pour chaque identifiant d’appel. Lorsque le raisonnement
-est activé, `ValidateBedrock` exige en plus que chaque message de l’assistant
-qui appelle un outil commence par un `ThinkingPart`. Aucun validateur ne
-modifie les messages.
+Les adaptateurs de fournisseur préservent l’ordre des parties et
+`ValidatePlannerTranscript` vérifie le contrat partagé de la boucle d’outils à
+la frontière du planificateur sans modifier les messages : chaque réponse
+contiguë de l’assistant contenant des `ToolUsePart` doit être immédiatement
+suivie d’un seul message utilisateur contenant exactement un `ToolResultPart`
+correspondant à chaque identifiant d’appel non vide et unique, sans
+`ToolResultPart` orphelin. `transcript.ValidateBedrock` a été supprimé car
+Bedrock Converse utilise le mode de raisonnement adaptatif du fournisseur et
+autorise les tours d’assistant appelant des outils sans `ThinkingPart` en tête.
+
+Au cours d’un échange d’outils inachevé, d’une confirmation ou d’une reprise
+après suspension, les adaptateurs rejouent à l’identique les blocs
+`ThinkingPart` signés ou expurgés ainsi que les métadonnées natives de
+continuation (y compris les métadonnées de raisonnement du fournisseur et les
+signatures de pensée Gemini 3 sur les pensées, appels d’outils, textes et
+parties autonomes). Pour un **nouveau tour utilisateur** construit à partir d’un
+historique terminé, appelez `transcript.WithoutCompletedReasoning` (ou passez
+`runtime.WithoutPriorReasoning()` lors de la préparation ou du démarrage d’une
+exécution initiale) pour copier l’historique sans `ThinkingPart`, sans
+métadonnées natives de raisonnement ni signatures opaques de pensée tout en
+conservant le texte visible, les citations, les appels et résultats d’outils et
+les autres métadonnées. N’appliquez jamais ces fonctions à un échange d’outils
+inachevé, à une confirmation ou à un tour suspendu.
 
 Ces enregistrements servent à la reprise et à l’inspection des workflows. Ils ne
 remplacent pas la transcription détenue par le produit pour l’historique du
