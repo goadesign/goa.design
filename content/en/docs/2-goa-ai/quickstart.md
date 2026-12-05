@@ -26,11 +26,11 @@ You will build:
 ```bash
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa-ai@v0.89.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-This guide uses the `v0.89.0` Goa-AI release (requiring Go 1.27.3 or later). Its Go module selects the matching Goa dependency (`v3.35.0`). Run the generator through `go run` so it uses that selected version.
+This guide uses Goa-AI `v0.91.0` and requires Go 1.27.3 or later. Run the generator with `go run` to use the Goa version selected by your module.
 
 ---
 
@@ -262,7 +262,7 @@ events, and passes planner-visible outputs to `PlanResume`.
 Register provider clients with the runtime, then access them from planners by ID.
 For streaming planners, prefer `PlannerModelClient`; it owns assistant/thinking
 and usage event emission. This example uses OpenAI; see
-[Runtime → LLM Integration](./runtime/#llm-integration) for AWS Bedrock and
+[Runtime → LLM Integration](../runtime/#llm-integration) for AWS Bedrock and
 Google Vertex AI (Gemini and Claude-on-Vertex) equivalents.
 
 ```go
@@ -303,10 +303,7 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if final == nil {
 		return nil, errors.New("model stream ended without a canonical response")
 	}
-	return &planner.PlanResult{
-		FinalResponse: final,
-		Streamed: true,
-	}, nil
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
@@ -327,7 +324,7 @@ for the full contract.
 ## 8. Add Streaming
 
 Goa-AI emits typed stream events for assistant text, tool starts/ends, workflow
-status, awaits, usage, and child run links. Wire any `stream.Sink`:
+status, awaits, usage, and child run links. Configure a `stream.Sink` and a profile on the trusted host.
 
 ```go
 type ConsoleSink struct{}
@@ -348,12 +345,13 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
 For production UIs, publish to Pulse and subscribe to the session stream
-(`session/<session_id>`). Close the user connection when you observe
-`run_stream_end` for the active run.
+(`session/<session_id>`) from the trusted host. Translate the fields the UI needs
+into application events before sending them to the browser. Close the user
+connection when you observe `run_stream_end` for the active run.
 
 ---
 
@@ -419,7 +417,7 @@ normal tool result with a `RunLink` to the child run.
 - A generated runtime client with sessionful and one-shot execution.
 - A path to model-backed planning, streaming UIs, agent composition, and
   generated evaluation suites (declare a `Suite` in the design; see
-  [Evaluations](evaluations/)).
+  [Evaluations](../evaluations/)).
 
 For production, add the Temporal engine for durability, one host-owned runtime
 store, a product-owned memory store when needed, Pulse for distributed
@@ -432,12 +430,12 @@ remains the source of truth.
 
 | Guide | What You'll Learn |
 |-------|-------------------|
-| [DSL Reference](dsl-reference/) | All DSL functions: policies, MCP, registries |
-| [Runtime](runtime/) | Plan/execute loop, engines, memory stores |
-| [Toolsets](toolsets/) | Service-backed tools, transforms, executors |
-| [Agent Composition](agent-composition/) | Deep dive on agent-as-tool patterns |
-| [Evaluations](evaluations/) | Generated eval suites, evidence collection, LLM judge |
-| [Production](production/) | Temporal setup, streaming to UIs, rate limiting |
+| [DSL Reference](../dsl-reference/) | All DSL functions: policies, MCP, registries |
+| [Runtime](../runtime/) | Plan/execute loop, engines, memory stores |
+| [Toolsets](../toolsets/) | Service-backed tools, transforms, executors |
+| [Agent Composition](../agent-composition/) | Deep dive on agent-as-tool patterns |
+| [Evaluations](../evaluations/) | Generated eval suites, evidence collection, LLM judge |
+| [Production](../production/) | Temporal setup, streaming to UIs, rate limiting |
 
 
 See [Tool search and dynamic catalogs](../tool-search/) for current source resolution, generated contracts, provider behavior, and migration.

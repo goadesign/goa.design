@@ -81,7 +81,7 @@ when they express the same domain contract.
 ### 3. Generate and implement
 
 ```bash
-goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 ```
 
 Implement or update the generated interfaces in application-owned files.
@@ -109,14 +109,12 @@ where the application owns them.
 
 This catalog exposes the same operation over **HTTP, gRPC, and JSON-RPC**, and gives an agent a tool bound to it. `LookupPayload` and `Product` define both contracts. The numbered fields also define the Protocol Buffer mapping. Implement product lookup and the planner in application code.
 
-Create a module and install the versions used for this example:
-
-This guide uses the `v0.90.0` Goa-AI release (requiring Go 1.27.3 or later). Its Go module selects a compatible Goa `v3.35+` dependency automatically (or run `go get goa.design/goa/v3@v3.36.0` to pin the latest Goa release). Run the generator through `go run` so it uses the module's selected version.
+This guide uses Goa-AI `v0.91.0` and requires Go 1.27.3 or later. Run the generator with `go run` to use the Goa version selected by your module.
 
 ```bash
 mkdir catalog && cd catalog
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
@@ -192,7 +190,7 @@ go test ./...
 Inspect the generated service interface, HTTP server and client, OpenAPI
 specifications, agent tool schemas and codecs, and `AGENTS_QUICKSTART.md`. On
 this 54-line `design/catalog.go`, `goa gen` produces 57 files under `gen/`
-(5,388 lines in total: 5,108 lines of Go plus OpenAPI, Protobuf, and tool JSON schemas) plus
+(5,401 lines in total: 5,121 lines of Go plus OpenAPI, Protobuf, and tool JSON schemas) plus
 `AGENTS_QUICKSTART.md` without spending model output tokens. Application
 scaffolding is a starting point: implement lookup behavior and replace the
 example planner before using it in a product.

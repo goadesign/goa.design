@@ -8,7 +8,7 @@ llm_optimized: true
 
 Goa-AI brings Goa's contract compiler to AI agents, MCP servers, and hosted tool registries. You define tool arguments, return types, prompt templates, and run policies in Go; `goa gen` produces JSON schemas, boundary validation codecs, service bindings, and **`AGENTS_QUICKSTART.md`**. Your code owns the planner and domain handlers.
 
-- **Start locally (in-memory engine, no external infra):** **[Build your first agent](quickstart/)** (Go 1.27+, works standalone without a separate Goa service)
+- **Start locally (in-memory engine, no external infra):** **[Build your first agent](quickstart/)** (Go 1.27.3+, works standalone without a separate Goa service)
 - **Only need an MCP server?** Jump straight to **[MCP integration](mcp-integration/)**
 - **Using a coding agent?** Pair generated **`AGENTS_QUICKSTART.md`** with the **[coding-agent workflow](../ai-development/)**
 
@@ -77,7 +77,7 @@ Save `design/catalog.go` above, then initialize the module and run the generator
 
 ```bash
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 go mod tidy
 go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 go run goa.design/goa/v3/cmd/goa example example.com/catalog/design

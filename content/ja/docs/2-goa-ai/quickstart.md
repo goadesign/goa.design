@@ -25,11 +25,11 @@ aliases:
 ```bash
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa-ai@v0.89.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-このガイドは `v0.89.0` Goa-AI リリース（Go 1.27.3 以降が必要）を使用します。その Go モジュールは対応する Goa の依存関係（`v3.35.0`）を選択します。ジェネレーターは選択されたバージョンを使用するよう `go run` 経由で実行してください。
+このガイドでは Goa-AI `v0.91.0` を使用します。Go 1.27.3 以降が必要です。モジュールが選択したバージョンの Goa を使うため、ジェネレーターは `go run` で実行してください。
 
 ---
 
@@ -233,7 +233,7 @@ if err := chat.RegisterUsedToolsets(ctx, rt, chat.WithHelpersExecutor(&HelpersEx
 
 ## 7. モデルを接続する
 
-プロバイダークライアントをランタイムへ登録し、プランナーから ID で参照します。ストリーミングプランナーでは、assistant/thinking/usage イベントの発行を所有する `PlannerModelClient` を優先してください。この例では OpenAI を使用します。AWS Bedrock や Google Vertex AI（Gemini / Claude-on-Vertex）の同等な例は [Runtime → LLM 統合](./runtime/#llm-統合) を参照してください。
+プロバイダークライアントをランタイムへ登録し、プランナーから ID で参照します。ストリーミングプランナーでは、assistant/thinking/usage イベントの発行を所有する `PlannerModelClient` を優先してください。この例では OpenAI を使用します。AWS Bedrock や Google Vertex AI（Gemini / Claude-on-Vertex）の同等な例は [Runtime → LLM 統合](../runtime/#llm-統合) を参照してください。
 
 ```go
 modelClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
@@ -280,10 +280,7 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if final == nil {
 		return nil, errors.New("model stream ended without a canonical response")
 	}
-	return &planner.PlanResult{
-		FinalResponse: final,
-		Streamed: true,
-	}, nil
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
@@ -293,7 +290,7 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 
 ## 8. ストリーミングを追加する
 
-Goa-AI は、assistant text、tool start/end、workflow status、await、usage、child run link のための型付きストリームイベントを発行します。任意の `stream.Sink` を配線できます:
+Goa-AI は、assistant text、tool start/end、workflow status、await、usage、child run link のための型付きストリームイベントを発行します。信頼できるホスト上で `stream.Sink` とプロファイルを指定します。
 
 ```go
 type ConsoleSink struct{}
@@ -314,10 +311,10 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
-本番 UI では Pulse へ publish し、セッションストリーム（`session/<session_id>`）を購読します。アクティブ run の `run_stream_end` を観測したらユーザー接続を閉じます。
+本番 UI では、信頼できるホストから Pulse に発行し、セッションストリーム（`session/<session_id>`）を購読します。ブラウザーに送る前に、UI が必要とするフィールドをアプリケーションのイベントに変換します。実行中の run の `run_stream_end` を受け取ったら、ユーザー接続を閉じます。
 
 ---
 
@@ -371,7 +368,7 @@ Agent("coordinator", "Delegates specialist work", func() {
 - 生成された payload/result codec、ツールごとの型付き descriptor、モデル向け JSON Schema。
 - 型付き直接 completion 契約。
 - セッション付き実行と one-shot 実行を備えた生成ランタイムクライアント。
-- モデル連携プランニング、ストリーミング UI、エージェント合成、生成 evaluation suite へ進む道筋（デザインで `Suite` を宣言します。詳細は [Evaluations](evaluations/)）。
+- モデル連携プランニング、ストリーミング UI、エージェント合成、生成 evaluation suite へ進む道筋（デザインで `Suite` を宣言します。詳細は [Evaluations](../evaluations/)）。
 
 プロダクションでは、耐久実行のための Temporal engine、ホスト所有の単一ランタイムストア、必要に応じてプロダクト所有のメモリストア、分散ストリーミングのための Pulse、プロバイダのレート制限に対応するモデルミドルウェアを追加します。Goa design が引き続き唯一の定義元です。
 
@@ -381,12 +378,12 @@ Agent("coordinator", "Delegates specialist work", func() {
 
 | ガイド | 学べること |
 |-------|-------------------|
-| [DSL Reference](dsl-reference/) | すべての DSL 関数: ポリシー、MCP、レジストリ |
-| [Runtime](runtime/) | plan/execute ループ、エンジン、メモリストア |
-| [Toolsets](toolsets/) | サービス実装ツール、変換、executor |
-| [Agent Composition](agent-composition/) | agent-as-tool パターンの詳細 |
-| [Evaluations](evaluations/) | 生成 eval suite、evidence collection、LLM judge |
-| [Production](production/) | Temporal セットアップ、UI へのストリーミング、レート制限 |
+| [DSL Reference](../dsl-reference/) | すべての DSL 関数: ポリシー、MCP、レジストリ |
+| [Runtime](../runtime/) | plan/execute ループ、エンジン、メモリストア |
+| [Toolsets](../toolsets/) | サービス実装ツール、変換、executor |
+| [Agent Composition](../agent-composition/) | agent-as-tool パターンの詳細 |
+| [Evaluations](../evaluations/) | 生成 eval suite、evidence collection、LLM judge |
+| [Production](../production/) | Temporal セットアップ、UI へのストリーミング、レート制限 |
 
 
 現在のソース解決、生成済み契約、プロバイダー動作、移行については[ツール検索と動的カタログ](../tool-search/)を参照してください。

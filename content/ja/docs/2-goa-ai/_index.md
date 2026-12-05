@@ -8,7 +8,7 @@ llm_optimized: true
 
 Goa-AI は、Goa の契約コンパイラを AI エージェント、MCP サーバー、ホスト型ツールレジストリへと拡張します。ツールの引数、戻り値の型、プロンプトテンプレート、実行ポリシーを Go で定義すると、`goa gen` が JSON Schema、境界バリデーション用コーデック、サービスバインディング、および **`AGENTS_QUICKSTART.md`** を生成します。プランナーとドメインハンドラーはアプリケーション側で実装します。
 
-- **ローカルですぐ試す（インメモリエンジン・外部インフラ不要）：** **[最初のエージェントをつくる](quickstart/)**（Go 1.27+、別途 Goa サービスを立てなくても単体で動作）
+- **ローカルですぐ試す（インメモリエンジン・外部インフラ不要）：** **[最初のエージェントをつくる](quickstart/)**（Go 1.27.3+、別途 Goa サービスを立てなくても単体で動作）
 - **MCP サーバーだけが必要ですか？** **[MCP 統合](mcp-integration/)** へ直接進んでください
 - **コーディングエージェントをお使いですか？** 生成される **`AGENTS_QUICKSTART.md`** と **[コーディングエージェントとの開発手順](../ai-development/)** を組み合わせてください
 
@@ -77,7 +77,7 @@ var _ = Service("catalog", func() {
 
 ```bash
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 go mod tidy
 go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 go run goa.design/goa/v3/cmd/goa example example.com/catalog/design

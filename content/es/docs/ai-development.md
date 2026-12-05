@@ -83,7 +83,7 @@ cuando expresen el mismo contrato de dominio.
 ### 3. Genera e implementa
 
 ```bash
-goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 ```
 
 Implementa o actualiza las interfaces generadas en los archivos propios de la aplicación.
@@ -111,14 +111,12 @@ capa de aplicación que las gobierna.
 
 Este catálogo expone la misma operación sobre **HTTP, gRPC y JSON-RPC**, y ofrece a un agente una herramienta vinculada a ella. `LookupPayload` y `Product` definen ambos contratos. Los campos numerados definen también el mapeo de Protocol Buffers. Implementa la búsqueda de productos y el planificador en el código de la aplicación.
 
-Crea un módulo e instala las versiones utilizadas en este ejemplo:
-
-Esta guía emplea la versión `v0.90.0` de Goa-AI (que requiere Go 1.27.3 o posterior). Su módulo Go selecciona automáticamente una dependencia compatible de Goa `v3.35+` (o ejecuta `go get goa.design/goa/v3@v3.36.0` para fijar la última versión de Goa). Ejecuta el generador con `go run` para utilizar la versión seleccionada por el módulo.
+Esta guía usa Goa-AI `v0.91.0` y requiere Go 1.27.3 o posterior. Ejecuta el generador con `go run` para usar la versión de Goa que selecciona tu módulo.
 
 ```bash
 mkdir catalog && cd catalog
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
@@ -194,7 +192,7 @@ go test ./...
 Inspecciona la interfaz de servicio generada, el servidor y cliente HTTP, las especificaciones
 OpenAPI, los esquemas y códecs de herramientas del agente y `AGENTS_QUICKSTART.md`. A partir de
 estas 54 líneas de `design/catalog.go`, `goa gen` produce 57 archivos bajo `gen/`
-(5.388 líneas en total: 5.108 líneas de Go además de OpenAPI, Protobuf y esquemas JSON de herramientas) junto con
+(5.401 líneas en total: 5.121 líneas de Go además de OpenAPI, Protobuf y esquemas JSON de herramientas) junto con
 `AGENTS_QUICKSTART.md`, sin gastar tokens de salida del modelo. El código inicial de la
 aplicación es un punto de partida: implementa la búsqueda real y sustituye el planificador de
 ejemplo antes de llevarlo a producción.

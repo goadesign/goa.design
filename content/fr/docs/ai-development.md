@@ -58,7 +58,7 @@ Pour un outil d’agent, rédigez une description qui précise quand l’utilise
 ### 3. Générer et implémenter
 
 ```bash
-goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
 ```
 
 Implémentez ou mettez à jour les interfaces générées dans les fichiers appartenant à l’application. `goa example` crée les fichiers de départ une seule fois ; il ne met pas à jour la logique métier existante lorsque la conception évolue. Ne modifiez jamais `gen/` pour faire taire une erreur de compilation : corrigez la conception ou l’implémentation applicative, puis régénérez.
@@ -79,14 +79,12 @@ La génération n’établit pas l’autorisation, ne rend pas les effets extern
 
 Ce catalogue expose la même opération via **HTTP, gRPC et JSON-RPC**, et fournit à un agent un outil lié à celle-ci. `LookupPayload` et `Product` définissent les deux contrats. Les champs numérotés définissent également la correspondance Protocol Buffer. Implémentez la recherche de produits et le planificateur dans le code applicatif.
 
-Créez un module et installez les versions utilisées pour cet exemple :
-
-Ce guide utilise la version `v0.90.0` de Goa-AI (nécessitant Go 1.27.3 ou ultérieur). Son module Go sélectionne automatiquement une dépendance Goa `v3.35+` compatible (ou lancez `go get goa.design/goa/v3@v3.36.0` pour épingler la dernière version de Goa). Exécutez le générateur via `go run` afin d’utiliser la version sélectionnée par le module.
+Ce guide utilise Goa-AI `v0.91.0` et nécessite Go 1.27.3 ou une version ultérieure. Exécutez le générateur avec `go run` pour utiliser la version de Goa sélectionnée par votre module.
 
 ```bash
 mkdir catalog && cd catalog
 go mod init example.com/catalog
-go get goa.design/goa-ai@v0.90.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
@@ -159,7 +157,7 @@ go mod tidy
 go test ./...
 ```
 
-Inspectez l’interface de service générée, le serveur et le client HTTP, les spécifications OpenAPI, les schémas et codecs d’outils de l’agent ainsi qu’`AGENTS_QUICKSTART.md`. Sur ce fichier `design/catalog.go` de 54 lignes, `goa gen` produit 57 fichiers dans `gen/` (5 388 lignes au total : 5 108 lignes de Go ainsi que les schémas OpenAPI, Protobuf et JSON d’outils) et `AGENTS_QUICKSTART.md` sans dépenser de tokens de sortie modèle. Le squelette applicatif généré constitue un point de départ : implémentez la recherche et remplacez le planificateur d’exemple avant toute mise en production.
+Inspectez l’interface de service générée, le serveur et le client HTTP, les spécifications OpenAPI, les schémas et codecs d’outils de l’agent ainsi qu’`AGENTS_QUICKSTART.md`. Sur ce fichier `design/catalog.go` de 54 lignes, `goa gen` produit 57 fichiers dans `gen/` (5 401 lignes au total : 5 121 lignes de Go ainsi que les schémas OpenAPI, Protobuf et JSON d’outils) et `AGENTS_QUICKSTART.md` sans dépenser de tokens de sortie modèle. Le squelette applicatif généré constitue un point de départ : implémentez la recherche et remplacez le planificateur d’exemple avant toute mise en production.
 
 {{< anchors "une-consigne-utile" >}}
 ## Un prompt de tâche efficace

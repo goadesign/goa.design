@@ -26,11 +26,11 @@ Costruirai:
 ```bash
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa-ai@v0.89.0
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-Questa guida usa la versione `v0.89.0` di Goa-AI (che richiede Go 1.27.3 o successivo). Il suo modulo Go seleziona la dipendenza corrispondente di Goa (`v3.35.0`). Esegui il generatore tramite `go run` per fargli usare quella versione selezionata.
+Questa guida usa Goa-AI `v0.91.0` e richiede Go 1.27.3 o successivo. Esegui il generatore con `go run` per usare la versione di Goa selezionata dal tuo modulo.
 
 ---
 
@@ -248,7 +248,7 @@ eventi e passa gli output visibili dal pianificatore a `PlanResume`.
 Registra i clienti del fornitore con il runtime, quindi accedi ad essi dai pianificatori tramite ID.
 Per i pianificatori di streaming, preferisci `PlannerModelClient`; possiede assistente/pensiero
 e l'emissione di eventi di utilizzo. Questo esempio usa OpenAI; vedi
-[Runtime → Integrazione LLM](./runtime/#integrazione-llm) per gli equivalenti
+[Runtime → Integrazione LLM](../runtime/#integrazione-llm) per gli equivalenti
 AWS Bedrock e Google Vertex AI (Gemini e Claude-on-Vertex).
 
 ```go
@@ -294,10 +294,7 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if final == nil {
 		return nil, errors.New("model stream ended without a canonical response")
 	}
-	return &planner.PlanResult{
-		FinalResponse: final,
-		Streamed: true,
-	}, nil
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
@@ -314,7 +311,7 @@ con `planner.ConsumeStream`. Scegli un proprietario dello stream per turno del p
 ## 8. Aggiungi streaming
 
 Goa-AI emette eventi di flusso digitati per il testo dell'assistente, l'avvio/fine dello strumento, il flusso di lavoro
-stato, attesa, utilizzo e collegamenti di esecuzione figlio. Cablare qualsiasi `stream.Sink`:
+stato, attesa, utilizzo e collegamenti di esecuzione figlio. Configura uno `stream.Sink` e un profilo sull'host attendibile.
 
 ```go
 type ConsoleSink struct{}
@@ -335,12 +332,13 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
 Per le UI di produzione, pubblica su Pulse e iscriviti al flusso della sessione
-(`session/<session_id>`). Chiudi la connessione utente quando osservi
-`run_stream_end` per la corsa attiva.
+(`session/<session_id>`) dall'host attendibile. Converti i campi che servono alla
+UI in eventi applicativi prima di inviarli al browser. Chiudi la connessione
+con l'utente quando ricevi `run_stream_end` per l'esecuzione attiva.
 
 ---
 
@@ -409,8 +407,13 @@ Per la produzione, aggiungi il motore Temporal per la durabilità, un unico arch
 
 ## Passaggi successivi
 
-| Guida | Cosa imparerai ||-------|-------------------|
-| [DSL Reference](dsl-reference/) | Tutte le funzioni DSL: policy, MCP, registri || [Runtime](runtime/) | Pianifica/esegui loop, motori, archivi di memoria || [Toolsets](../toolsets/) | Strumenti supportati da servizi, trasformazioni, esecutori || [Agent Composition](agent-composition/) | Approfondimento sui modelli di agente come strumento || [Production](production/) | Configurazione temporale, streaming alle interfacce utente, limitazione della velocità |
+| Guida | Cosa imparerai |
+|-------|-------------------|
+| [DSL Reference](../dsl-reference/) | Tutte le funzioni DSL: policy, MCP, registri |
+| [Runtime](../runtime/) | Pianifica/esegui loop, motori, archivi di memoria |
+| [Toolsets](../toolsets/) | Strumenti supportati da servizi, trasformazioni, esecutori |
+| [Agent Composition](../agent-composition/) | Approfondimento sui modelli di agente come strumento |
+| [Production](../production/) | Configurazione temporale, streaming alle interfacce utente, limitazione della velocità |
 
 
 Vedi [Ricerca degli strumenti e cataloghi dinamici](../tool-search/) per risoluzione attuale, contratti generati, provider e migrazione.
