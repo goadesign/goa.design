@@ -366,32 +366,14 @@ Questo stream contiene eventi per tutte le run della sessione, incluse le run an
 - `child_run_linked`: collega una chiamata allo strumento padre (`tool_call_id`) con la run figlia (`child_run_id`)
 - `run_stream_end`: marcatore esplicito che significa “non appariranno altri eventi visibili per questa run”
 
-L’host si iscrive **una volta per sessione** e chiude la connessione SSE o WebSocket quando osserva `run_stream_end` per il `run_id` attivo.
+Configurare `stream.RuntimeHostProfile()` sul produttore con `runtime.WithStream`.
+L’host fidato si iscrive a `session/<session_id>` e invia al browser i propri
+eventi pubblici. Chiude la connessione con il browser quando riceve
+`run_stream_end` per la run attiva.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt, ok := <-events:
-        if !ok {
-            return
-        }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Per terminare una sottoscrizione Pulse, annullare il contesto padre e
+continuare a leggere entrambi i canali fino alla loro chiusura. Segnalare gli
+errori ricevuti durante la chiusura. Vedere l’[esempio di sottoscrizione Pulse](../runtime/#consumare-lo-stream-di-sessione-pulse).
 
 ---
 
@@ -506,7 +488,8 @@ eventi dell’interfaccia definiti dall’applicazione.
 
 Dato il modello run tree + streaming, una tipica interfaccia utente di chat può:
 
-1. Nell’host fidato, sottoscrivere `session/<session_id>` con `RuntimeHostProfile()` e inviare al browser gli eventi pubblici dell’applicazione.
+1. Sottoscrivere `session/<session_id>` dall’host fidato e inviare al browser
+   gli eventi pubblici dell’applicazione.
 2. Tracciare la run attiva (`active_run_id`) e creare eventi pubblici a partire da:
    - Risposte dell'assistente (`assistant_reply`)
    - Ciclo di vita degli strumenti (`tool_start`/`tool_update`/`tool_end`)

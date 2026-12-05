@@ -365,32 +365,14 @@ Ese flujo contiene eventos para todas las ejecuciones de la sesión, incluidas e
 - `child_run_linked`: vincula una llamada de herramienta padre (`tool_call_id`) con la ejecución hija (`child_run_id`)
 - `run_stream_end`: marcador explícito que significa “no habrá más eventos visibles para esta ejecución”
 
-El host se suscribe **una vez por sesión** y cierra la conexión SSE o WebSocket al observar `run_stream_end` para el `run_id` activo.
+Configura `stream.RuntimeHostProfile()` en el productor con `runtime.WithStream`.
+El host de confianza se suscribe a `session/<session_id>` y envía al navegador
+sus propios eventos públicos. Cierra la conexión con el navegador cuando recibe
+`run_stream_end` para la ejecución activa.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt, ok := <-events:
-        if !ok {
-            return
-        }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Para detener una suscripción de Pulse, cancela su contexto padre y sigue
+leyendo ambos canales hasta que se cierren. Informa de los errores recibidos
+durante el cierre. Consulta el [ejemplo de suscripción a Pulse](../runtime/#consumir-un-stream-de-sesión-pulse).
 
 ---
 
@@ -505,7 +487,8 @@ admitidos en eventos de interfaz propios de la aplicación.
 
 Dado el modelo de árbol de ejecución + streaming, una interfaz de usuario de chat típica puede:
 
-1. En el host de confianza, suscribirse a `session/<session_id>` con `RuntimeHostProfile()` y enviar al navegador los eventos públicos de la aplicación.
+1. Suscribirse a `session/<session_id>` desde el host de confianza y enviar
+   al navegador los eventos públicos de la aplicación.
 2. Seguir la ejecución activa (`active_run_id`) y crear eventos públicos a partir de:
    - Respuestas del asistente (`assistant_reply`)
    - Ciclo de vida de herramientas (`tool_start`/`tool_update`/`tool_end`)

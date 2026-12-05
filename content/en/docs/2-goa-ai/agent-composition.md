@@ -369,30 +369,14 @@ Two events are critical for UIs:
 - `child_run_linked`: links a parent tool call (`tool_call_id`) to the spawned child run (`child_run_id`)
 - `run_stream_end`: explicit boundary marker meaning “no more stream-visible events will appear for this run”
 
-The host subscribes **once per session** and closes the SSE or WebSocket connection when it observes `run_stream_end` for the active run.
+Set `stream.RuntimeHostProfile()` on the producer with `runtime.WithStream`.
+The trusted host subscribes to `session/<session_id>` and sends its own public
+events to the browser. It closes the browser connection when it sees
+`run_stream_end` for the active run.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-// events come from the session stream
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt := <-events:
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+To stop a Pulse subscription, cancel its parent context and keep reading
+both channels until they close. Report errors received while draining. See the
+[Pulse subscription example](../runtime/#consuming-a-session-stream-pulse).
 
 ---
 
@@ -531,7 +515,8 @@ into application-owned UI events.
 
 Given the run tree + streaming model, a typical chat UI can:
 
-1. In the trusted host, subscribe to `session/<session_id>` with `RuntimeHostProfile()` and send the browser the application's own public events.
+1. Subscribe to `session/<session_id>` inside the trusted host and send the
+   browser the application's own public events.
 2. Track the active run (`active_run_id`) and build public events from:
    - Assistant replies (`assistant_reply`)
    - Tool lifecycle (`tool_start`/`tool_update`/`tool_end`)

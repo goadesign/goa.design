@@ -367,29 +367,14 @@ Ce flux contient les événements pour toutes les exécutions de la session, y c
 - `child_run_linked` : relie un appel d’outil parent (`tool_call_id`) à l’exécution enfant (`child_run_id`)
 - `run_stream_end` : marqueur explicite signifiant « plus aucun événement visible ne sera émis pour cette exécution »
 
-L’hôte s’abonne **une fois par session** et ferme la connexion SSE ou WebSocket lorsqu’il observe `run_stream_end` pour le `run_id` actif.
+Configurez `stream.RuntimeHostProfile()` côté producteur avec `runtime.WithStream`.
+L’hôte de confiance s’abonne à `session/<session_id>` et envoie ses propres
+événements publics au navigateur. Il ferme la connexion au navigateur lorsqu’il
+reçoit `run_stream_end` pour l’exécution active.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt := <-events:
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Pour arrêter un abonnement Pulse, annulez son contexte parent et continuez
+à lire les deux canaux jusqu’à leur fermeture. Signalez les erreurs reçues
+pendant la fermeture. Consultez l’[exemple d’abonnement Pulse](../runtime/#consommation-dun-flux-de-session-pulse).
 
 ---
 
@@ -533,7 +518,8 @@ récupération admises en événements d’interface propres à l’application.
 
 Les identifiants et les liens permettent de présenter l’arbre d’exécution dans une interface de chat.
 
-1. Depuis l’hôte de confiance, s’abonner à `session/<session_id>` avec `RuntimeHostProfile()` et envoyer au navigateur les événements publics de l’application.
+1. S’abonner à `session/<session_id>` depuis l’hôte de confiance et envoyer
+   au navigateur les événements publics de l’application.
 2. Suivre l’exécution active (`active_run_id`) et créer les événements publics à partir de :
    - Réponses de l’assistant (`assistant_reply`)
    - Cycle de vie des outils (`tool_start`/`tool_update`/`tool_end`)

@@ -345,32 +345,12 @@ Goa-AI はアプリケーションホスト向けの `stream.Event` を単一の
 - `child_run_linked`: 親ツール呼び出し（`tool_call_id`）と子 run（`child_run_id`）をリンクする
 - `run_stream_end`: 「この run に対してこれ以上ストリーム可視イベントは出ない」ことを示す明示マーカー
 
-ホストは **セッション単位で 1 回** 購読し、アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了します。
+イベントの発行側で `runtime.WithStream` に `stream.RuntimeHostProfile()` を指定します。
+信頼されたホストは `session/<session_id>` を購読し、アプリケーションの公開イベントをブラウザーへ送ります。
+アクティブ run の `run_stream_end` を受信したら、ブラウザーとの接続を閉じます。
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt, ok := <-events:
-        if !ok {
-            return
-        }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Pulse の購読を停止するには、親コンテキストをキャンセルし、両方のチャネルが閉じるまで受信を続けます。
+終了処理中に受け取ったエラーも報告します。[Pulse の購読例](../runtime/#セッションストリームの消費pulse)を参照してください。
 
 ---
 
@@ -494,7 +474,7 @@ if err != nil {
 
 ランツリー + ストリーミングモデルを踏まえると、典型的なチャット UI は次のように設計できます:
 
-1. 信頼されたホストで `RuntimeHostProfile()` を使って `session/<session_id>` を購読し、アプリケーションの公開イベントをブラウザーに送る
+1. 信頼されたホストで `session/<session_id>` を購読し、アプリケーションの公開イベントをブラウザーに送る
 2. アクティブ run（`active_run_id`）を追跡し、次の情報から公開イベントを作る
    - アシスタントの返信（`assistant_reply`）
    - ツールのライフサイクル（`tool_start`/`tool_update`/`tool_end`）
