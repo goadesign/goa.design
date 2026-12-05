@@ -766,28 +766,51 @@ In produzione, il pattern tipico è:
 - chiudere SSE/WebSocket quando si osserva `run_stream_end` per il `run_id` attivo
 
 ```go
-import "goa.design/goa-ai/runtime/agent/stream"
+import (
+    "context"
+    "errors"
 
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streamCtx, stop := context.WithCancel(ctx)
+defer stop()
+
+events, errs, cancel, err := sub.Subscribe(streamCtx, "session/session-123")
 if err != nil {
-    panic(err)
+    return err
 }
 defer cancel()
 
 activeRunID := "run-123"
-for {
+var streamErr error
+for events != nil || errs != nil {
     select {
     case evt, ok := <-events:
         if !ok {
-            return
+            events = nil
+            continue
         }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
+        if streamCtx.Err() != nil || evt.RunID() != activeRunID {
+            continue
         }
-    case err := <-errs:
-        panic(err)
+        if evt.Type() == stream.EventRunStreamEnd {
+            stop()
+            continue
+        }
+        // Copia qui i campi autorizzati nel contratto pubblico degli eventi.
+    case err, ok := <-errs:
+        if !ok {
+            errs = nil
+            continue
+        }
+        if err != nil {
+            streamErr = errors.Join(streamErr, err)
+            stop()
+        }
     }
 }
+return streamErr
 ```
 
 ---

@@ -767,28 +767,51 @@ workflow start request を変えることはありません。
 - アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了する
 
 ```go
-import "goa.design/goa-ai/runtime/agent/stream"
+import (
+    "context"
+    "errors"
 
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streamCtx, stop := context.WithCancel(ctx)
+defer stop()
+
+events, errs, cancel, err := sub.Subscribe(streamCtx, "session/session-123")
 if err != nil {
-    panic(err)
+    return err
 }
 defer cancel()
 
 activeRunID := "run-123"
-for {
+var streamErr error
+for events != nil || errs != nil {
     select {
     case evt, ok := <-events:
         if !ok {
-            return
+            events = nil
+            continue
         }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
+        if streamCtx.Err() != nil || evt.RunID() != activeRunID {
+            continue
         }
-    case err := <-errs:
-        panic(err)
+        if evt.Type() == stream.EventRunStreamEnd {
+            stop()
+            continue
+        }
+        // ここで許可されたフィールドを公開イベント契約に変換します。
+    case err, ok := <-errs:
+        if !ok {
+            errs = nil
+            continue
+        }
+        if err != nil {
+            streamErr = errors.Join(streamErr, err)
+            stop()
+        }
     }
 }
+return streamErr
 ```
 
 ---

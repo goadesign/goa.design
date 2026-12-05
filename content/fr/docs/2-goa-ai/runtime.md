@@ -864,6 +864,9 @@ transmettre au navigateur.
 
 ```go
 import (
+    "context"
+    "errors"
+
     pulsestream "goa.design/goa-ai/features/stream/pulse"
     "goa.design/goa-ai/runtime/agent/runtime"
     "goa.design/goa-ai/runtime/agent/stream"
@@ -873,7 +876,7 @@ streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
 })
 if err != nil {
-    panic(err)
+    return err
 }
 rt := runtime.New(
     runtimeStore,
@@ -883,29 +886,46 @@ rt := runtime.New(
 
 sub, err := streams.NewSubscriber(pulsestream.SubscriberOptions{SinkName: "host"})
 if err != nil {
-    panic(err)
+    return err
 }
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
+streamCtx, stop := context.WithCancel(ctx)
+defer stop()
+
+events, errs, cancel, err := sub.Subscribe(streamCtx, "session/session-123")
 if err != nil {
-    panic(err)
+    return err
 }
 defer cancel()
 
 activeRunID := "run-123"
-for {
+var streamErr error
+for events != nil || errs != nil {
     select {
     case evt, ok := <-events:
         if !ok {
-            return
+            events = nil
+            continue
         }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
+        if streamCtx.Err() != nil || evt.RunID() != activeRunID {
+            continue
         }
-        // evt.SessionID(), evt.RunID(), evt.Type(), evt.Payload()
-    case err := <-errs:
-        panic(err)
+        if evt.Type() == stream.EventRunStreamEnd {
+            stop()
+            continue
+        }
+        // Copiez ici les champs autorisés dans le contrat d'événements public.
+    case err, ok := <-errs:
+        if !ok {
+            errs = nil
+            continue
+        }
+        if err != nil {
+            streamErr = errors.Join(streamErr, err)
+            stop()
+        }
     }
 }
+return streamErr
 ```
 
 ---
