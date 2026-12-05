@@ -336,7 +336,7 @@ RunLink *run.Handle
 
 ## セッション所有ストリーム
 
-Goa-AI は `stream.Event` を単一の **セッション所有ストリーム** に発行します:
+Goa-AI はアプリケーションホスト向けの `stream.Event` を単一の **セッション所有ストリーム** に発行します:
 
 - `session/<session_id>`
 
@@ -345,7 +345,7 @@ Goa-AI は `stream.Event` を単一の **セッション所有ストリーム** 
 - `child_run_linked`: 親ツール呼び出し（`tool_call_id`）と子 run（`child_run_id`）をリンクする
 - `run_stream_end`: 「この run に対してこれ以上ストリーム可視イベントは出ない」ことを示す明示マーカー
 
-コンシューマは **セッション単位で 1 回** 購読し、アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了します。
+ホストは **セッション単位で 1 回** 購読し、アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了します。
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
@@ -376,7 +376,7 @@ for {
 
 ## ストリームプロファイル
 
-`stream.StreamProfile` は「どのオーディエンスに何を見せるか」を記述し、購読者（subscriber）が出力するイベント種別を制御します。
+`stream.StreamProfile` はシンクに送るイベントの種類を選びます。
 
 ### StreamProfile の構造
 
@@ -385,11 +385,15 @@ type StreamProfile struct {
     Assistant          bool // assistant_reply
     AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
     PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -402,34 +406,34 @@ type StreamProfile struct {
 
 ### 組み込みプロファイル
 
-- `stream.DefaultProfile()` は全イベント種別を出力します。
-- `stream.UserChatProfile()` はエンドユーザー向け UI に適したプロファイルです。
-- `stream.AgentDebugProfile()` はデバッグ/開発者向けのプロファイルです。
-- `stream.MetricsProfile()` は `Usage` と `Workflow` のみを出力します。
+- `stream.RuntimeHostProfile()` は、エージェントの動作を保存、再生、表示するために、信頼されたアプリケーションホストへイベントを送ります。
+- `stream.AgentDebugProfile()` は、同じ非公開イベントをアクセス制限のある診断環境に送ります。
+- `stream.MetricsProfile()` はテレメトリ用の `Usage` と `Workflow` イベントに絞ります。
+
+ホストはブラウザーへの公開を許可したフィールドから、アプリケーション独自の公開イベントを作ります。
+たとえば、応答本文や子 run へのリンクを公開できます。`Thoughts` を無効にしても、
+`AssistantTurn` の元のメッセージにはプロバイダー固有の非公開データが含まれる場合があります。
 
 セッション所有ストリーミングでは子 run のために別ストリーム購読は不要です。`child_run_linked` を使って run tree を構築し、同一の `session/<session_id>` ストリームを `run_id` でフィルタしてカードに紐付けます。
 
 ### サブスクライバへのプロファイル適用
 
-ストリーム購読者の作成時にプロファイルを適用します:
+シンクと明示的なプロファイルを `stream.NewSubscriber` に渡します。
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -440,37 +444,34 @@ if err != nil {
 特殊な要件がある場合は、フィールドを個別に設定してカスタムプロファイルを作成します:
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// ツールの動作、ワークフローの状態、子 run へのリンク。
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// 信頼されたホストのシンクから使用量イベントを除外します。
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### プロファイル選択のガイドライン
 
-| オーディエンス | 推奨プロファイル | 理由 |
+| オーディエンス | イベントまたはプロファイル | 理由 |
 |----------------|------------------|------|
-| エンドユーザー向けチャット UI | `UserChatProfile()` | エージェントカードを展開できる、クリーンで構造化された表示 |
+| エンドユーザー向けチャット UI | アプリケーションの公開イベント | 選択したフィールドから応答と子エージェントのカードを表示 |
 | 管理者/デバッグコンソール | `AgentDebugProfile()` | ツール、await、workflow フェーズの詳細を可視化 |
 | メトリクス/課金 | `MetricsProfile()` | 集計に必要な最小限のイベント |
-| 監査ログ | `DefaultProfile()` | run 相関フィールドを含む完全な記録 |
-| リアルタイムダッシュボード | カスタム（workflow + usage） | ステータスとコスト追跡のみ |
-
-アプリケーションは、シンクやブリッジ（例: Pulse、SSE、WebSocket）を配線する際にプロファイルを選択することで、次を両立できます:
-
-- チャット UI はクリーンで構造化されたまま（`child_run_linked` によるネストカード）
-- デバッグコンソールは同じセッションストリームで詳細を可視化
-- メトリクスパイプラインは使用量とステータスを集計するのに十分な情報のみを取得
+| アクセスを制限した監査ログ | `RuntimeHostProfile()` | イベントを run ごとに関連付ける |
+| リアルタイムダッシュボード | `MetricsProfile()` | 状態とコストを追跡 |
 
 ---
 
@@ -493,8 +494,8 @@ sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
 
 ランツリー + ストリーミングモデルを踏まえると、典型的なチャット UI は次のように設計できます:
 
-1. セッションストリーム（`session/<session_id>`）をユーザーチャットプロファイルで購読する
-2. アクティブ run（`active_run_id`）を追跡し、次をレンダリングする:
+1. 信頼されたホストで `RuntimeHostProfile()` を使って `session/<session_id>` を購読し、アプリケーションの公開イベントをブラウザーに送る
+2. アクティブ run（`active_run_id`）を追跡し、次の情報から公開イベントを作る
    - アシスタントの返信（`assistant_reply`）
    - ツールのライフサイクル（`tool_start`/`tool_update`/`tool_end`）
    - 子 run リンク（`child_run_linked`）をネストされた **エージェントカード** として表示（`child_run_id` でカードを作る）

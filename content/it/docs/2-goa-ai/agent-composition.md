@@ -357,7 +357,7 @@ Questo `RunLink` permette a:
 
 ## Stream di proprietà della sessione
 
-Goa-AI pubblica gli eventi `stream.Event` in un unico **stream di proprietà della sessione**:
+Goa-AI pubblica gli eventi `stream.Event` per l’host dell’applicazione in un unico **stream di proprietà della sessione**:
 
 - `session/<session_id>`
 
@@ -366,7 +366,7 @@ Questo stream contiene eventi per tutte le run della sessione, incluse le run an
 - `child_run_linked`: collega una chiamata allo strumento padre (`tool_call_id`) con la run figlia (`child_run_id`)
 - `run_stream_end`: marcatore esplicito che significa “non appariranno altri eventi visibili per questa run”
 
-I consumatori si iscrivono **una volta per sessione** e chiudono SSE/WebSocket quando osservano `run_stream_end` per il `run_id` attivo.
+L’host si iscrive **una volta per sessione** e chiude la connessione SSE o WebSocket quando osserva `run_stream_end` per il `run_id` attivo.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
@@ -397,7 +397,7 @@ for {
 
 ## Profili di flusso
 
-`stream.StreamProfile` descrive quali tipi di eventi vengono emessi per un pubblico.
+`stream.StreamProfile` seleziona i tipi di evento che arrivano al sink.
 
 ### Struttura di StreamProfile
 
@@ -406,11 +406,15 @@ type StreamProfile struct {
     Assistant          bool // assistant_reply
     AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
     PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -425,34 +429,35 @@ type StreamProfile struct {
 
 Goa-AI fornisce profili integrati per casi d'uso comuni:
 
-- `stream.DefaultProfile()` emette tutti i tipi di eventi.
-- `stream.UserChatProfile()` è adatto alle UI utente finali.
-- `stream.AgentDebugProfile()` è adatto alle viste di debug/sviluppatore.
-- `stream.MetricsProfile()` emette solo `Usage` e `Workflow`.
+- `stream.RuntimeHostProfile()` invia gli eventi a un host fidato che salva, riproduce o presenta l’attività dell’agente.
+- `stream.AgentDebugProfile()` invia gli stessi eventi privati agli strumenti di diagnostica con accesso limitato.
+- `stream.MetricsProfile()` emette solo gli eventi `Usage` e `Workflow` per la telemetria.
+
+L’host crea i propri eventi pubblici a partire dai campi autorizzati per il
+browser. Per esempio, può pubblicare il testo delle risposte e i collegamenti
+alle run figlie. I messaggi esatti di `AssistantTurn` possono contenere dati
+privati del fornitore anche quando `Thoughts` è disattivato.
 
 Nel modello di streaming di proprietà della sessione, non sono necessarie sottoscrizioni separate per le run figlie. `child_run_linked` serve a costruire l’albero di run e ad associare gli eventi alla scheda corretta consumando un unico stream `session/<session_id>`.
 
 ### Cablaggio dei profili ai sottoscrittori
 
-Applicare i profili quando si creano gli abbonati al flusso:
+Passare un sink e un profilo esplicito a `stream.NewSubscriber`.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -463,36 +468,37 @@ if err != nil {
 Per esigenze specifiche, è possibile creare profili personalizzati impostando singoli campi:
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// Attività degli strumenti, stato del workflow e collegamenti alle run figlie.
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// Esclude gli eventi di utilizzo dal sink di un host fidato.
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### Linee guida per la selezione dei profili
 
-| Pubblico | Profilo raccomandato | Motivazione |
+| Pubblico | Eventi o profilo | Motivazione |
 |----------|---------------------|-----------|
-| UI di chat per l'utente finale | `UserChatProfile()` | Struttura pulita con schede agente espandibili |
+| UI di chat per l'utente finale | Eventi pubblici dell’applicazione | Mostra risposte e schede agente annidate usando i campi selezionati |
 | Console di amministrazione/debug | `AgentDebugProfile()` | Visibilità completa di strumenti, attese e fasi |
 | Metriche/fatturazione | `MetricsProfile()` | Eventi minimi per l'aggregazione |
-| Registrazione di audit | `DefaultProfile()` | Registrazione completa con campi di correlazione per run |
-| Cruscotti in tempo reale | Personalizzati (flusso di lavoro + utilizzo) | Solo monitoraggio dello stato e dei costi |
+| Log di audit fidato | `RuntimeHostProfile()` | Correla gli eventi per run con accesso limitato |
+| Cruscotti in tempo reale | `MetricsProfile()` | Monitoraggio di stato e costi |
 
-Le applicazioni scelgono il profilo quando cablano i sink e i bridge (ad esempio, Pulse, SSE, WebSocket) in modo che:
-- Le interfacce utente della chat rimangono pulite e strutturate (schede annidate guidate da `child_run_linked`)
-- Le console di debug possono vedere il dettaglio completo nello stesso stream di sessione
-- Le pipeline di metriche vedono solo quanto basta per aggregare l'utilizzo e gli stati
+L’host applica il profilo al sink e converte i dettagli di recupero ammessi in
+eventi dell’interfaccia definiti dall’applicazione.
 
 ---
 
@@ -500,8 +506,8 @@ Le applicazioni scelgono il profilo quando cablano i sink e i bridge (ad esempio
 
 Dato il modello run tree + streaming, una tipica interfaccia utente di chat può:
 
-1. Sottoscrivere lo stream di sessione (`session/<session_id>`) con un profilo chat utente.
-2. Tracciare la run attiva (`active_run_id`) e renderizzare:
+1. Nell’host fidato, sottoscrivere `session/<session_id>` con `RuntimeHostProfile()` e inviare al browser gli eventi pubblici dell’applicazione.
+2. Tracciare la run attiva (`active_run_id`) e creare eventi pubblici a partire da:
    - Risposte dell'assistente (`assistant_reply`)
    - Ciclo di vita degli strumenti (`tool_start`/`tool_update`/`tool_end`)
    - Link a run figlie (`child_run_linked`) come **schede agente** annidate per `child_run_id`
