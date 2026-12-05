@@ -519,7 +519,7 @@ operaciones pendientes y el checkpoint guardado siguen necesitando contratos
 compatibles para entradas, resultados y significado. No reinterpretes una
 escritura pendiente ni repitas efectos completados para reconstruir el historial.
 
-El runtime actual solo acepta `goa-ai.run-suspension.v14`; las versiones anteriores de checkpoint
+El runtime actual solo acepta `goa-ai.run-suspension.v15`; las versiones anteriores de checkpoint
 son rechazadas. Siga [Cambios del contrato generado](#cambios-del-contrato-generado)
 para una actualización incompatible en lugar de este procedimiento de superposición de workers.
 El control de versiones de workers no puede traducir valores almacenados incompatibles.
@@ -532,24 +532,15 @@ las completions, drena o detén el trabajo afectado y despliega conjuntamente el
 runtime, los workers y los llamadores. Goa-AI no ofrece lectura dual para los
 contratos generados del runtime.
 
-El runtime acepta únicamente el esquema exacto
-`goa-ai.run-suspension.v8`. Los planificadores que esperan preguntas,
-aclaraciones o herramientas externas conservan el `ModelToolCallID` del
-proveedor; el workflow asigna el `ToolCallID` independiente del runtime antes
-de guardar la suspensión. Las suspensiones con otros esquemas no se reanudan.
-La versión ocho también conserva las opciones anunciadas cuando un plan de
-recuperación aceptado espera una entrada. Antes de reemplazar los workers que
-poseen trabajo guardado anterior, aplica la decisión del host sobre conservación
-y posibilidad de reanudar descrita en
-[Entrada externa y continuaciones de workflow](../runtime/#entrada-externa-y-continuaciones-de-workflow);
-no añadas un lector dual ni deduzcas campos ausentes.
+Cuando un planificador espera una pregunta, una aclaración o una herramienta
+externa, conserva el `ModelToolCallID` del proveedor. El workflow asigna un
+`ToolCallID` de runtime distinto antes de guardar la suspensión. El estado de
+recuperación guardado también conserva las opciones presentadas al pedir la
+entrada. Sigue los [pasos de actualización a v0.91.0](../provider-operations/#upgrade-v091)
+para coordinar checkpoints, gateways y workers de servicio, incluida la reversión.
 
-Antes de aceptar trabajo nuevo, actualiza conjuntamente los workers de todas
-las colas de workflows y actividades, los paquetes generados y los llamadores.
-Una vez que los nuevos workers guardan suspensiones v8, los anteriores no
-pueden reanudarlas: revertir solo una imagen no recupera esa capacidad.
-Conserva el historial completado y los resultados guardados de herramientas;
-cualquier conversión del almacenamiento físico es una operación separada del host.
+Conserva el historial completado y los resultados guardados de las herramientas.
+La conversión del almacenamiento físico, si es necesaria, corresponde al host.
 
 ### Buenas prácticas
 
@@ -614,7 +605,7 @@ case stream.PlannerThought:
 case stream.ToolStart:
     // e.Data.ToolCallID, e.Data.ToolName, e.Data.Payload
 case stream.ToolEnd:
-    // e.Data.Result, e.Data.Error, e.Data.ResultPreview
+    // e.Data.Result, e.Data.Failure, e.Data.ResultPreview
 case stream.ChildRunLinked:
     // e.Data.ToolName, e.Data.ToolCallID, e.Data.ChildRunID, e.Data.ChildAgentID
 case stream.RunStreamEnd:
@@ -625,31 +616,67 @@ case stream.RunStreamEnd:
 ### Ejemplo: sumidero SSE
 
 ```go
+import (
+    "context"
+    "encoding/json"
+    "fmt"
+    "net/http"
+
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
 type SSESink struct {
     w http.ResponseWriter
 }
 
+type publicRunEvent struct {
+    Type       string `json:"type"`
+    RunID      string `json:"run_id"`
+    Text       string `json:"text,omitempty"`
+    ToolCallID string `json:"tool_call_id,omitempty"`
+    CallRunID  string `json:"call_run_id,omitempty"`
+    ToolName   string `json:"tool_name,omitempty"`
+    ChildRunID string `json:"child_run_id,omitempty"`
+    Status     string `json:"status,omitempty"`
+}
+
 func (s *SSESink) Send(ctx context.Context, event stream.Event) error {
+    if err := ctx.Err(); err != nil {
+        return err
+    }
+
+    public := publicRunEvent{Type: string(event.Type()), RunID: event.RunID()}
     switch e := event.(type) {
     case stream.AssistantReply:
-        fmt.Fprintf(s.w, "data: assistant: %s\n\n", e.Data.Text)
-    case stream.PlannerThought:
-        if e.Data.Note != "" {
-            fmt.Fprintf(s.w, "data: thinking: %s\n\n", e.Data.Note)
-        }
+        public.Text = e.Data.Text
     case stream.ToolStart:
-        fmt.Fprintf(s.w, "data: tool_start: %s\n\n", e.Data.ToolName)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
     case stream.ToolEnd:
-        fmt.Fprintf(s.w, "data: tool_end: %s status=%v\n\n",
-            e.Data.ToolName, e.Data.Error == nil)
+        public.ToolCallID = e.Data.ToolCallID
+        public.CallRunID = e.Data.CallRunID
+        public.ToolName = e.Data.ToolName
+        public.Status = "completed"
+        if e.Data.Failure != nil {
+            public.Status = "failed"
+        }
     case stream.ChildRunLinked:
-        fmt.Fprintf(s.w, "data: child_run_linked: %s child=%s\n\n",
-            e.Data.ToolName, e.Data.ChildRunID)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
+        public.ChildRunID = e.Data.ChildRunID
     case stream.RunStreamEnd:
-        fmt.Fprintf(s.w, "data: run_stream_end: %s\n\n", e.RunID())
+    default:
+        return nil
     }
-    s.w.(http.Flusher).Flush()
-    return nil
+
+    raw, err := json.Marshal(public)
+    if err != nil {
+        return fmt.Errorf("encode public event: %w", err)
+    }
+    if _, err := fmt.Fprintf(s.w, "data: %s\n\n", raw); err != nil {
+        return fmt.Errorf("write SSE event: %w", err)
+    }
+    return http.NewResponseController(s.w).Flush()
 }
 
 func (s *SSESink) Close(ctx context.Context) error {
@@ -659,7 +686,7 @@ func (s *SSESink) Close(ctx context.Context) error {
 
 ### Suscripción al stream de sesión (Pulse)
 
-En producción, las UIs consumen el stream de sesión (`session/<session_id>`) desde un bus compartido (Pulse / Redis Streams) y filtran por `run_id`. Cierra SSE/WebSocket cuando observes `run_stream_end` para la ejecución activa.
+En producción, un host de confianza consume el stream de sesión (`session/<session_id>`) desde un bus compartido como Pulse sobre Redis Streams. Filtra por `run_id` y publica los campos seleccionados para la interfaz a través del contrato público de eventos de la aplicación. Cierra SSE o WebSocket cuando el host observe `run_stream_end` para la ejecución activa.
 
 ### Sumidero global de stream
 
@@ -668,13 +695,14 @@ Para transmitir todas las ejecuciones a través de un sumidero global (por ejemp
 ```go
 rt := runtime.New(
     runtimeStore,
-    runtime.WithStream(pulseSink), // or your custom sink
+    runtime.WithStream(pulseSink, stream.RuntimeHostProfile()),
 )
 ```
 
-El runtime instala por defecto un `stream.Subscriber` que:
-- mapea eventos de hook a valores `stream.Event`
-- usa el **`StreamProfile` por defecto**, que emite respuestas del asistente, pensamientos del planner, start/update/end de herramientas, esperas, uso, workflow, enlaces `child_run_linked` y el marcador terminal `run_stream_end`
+El runtime usa el perfil para seleccionar los eventos de su `stream.Subscriber`.
+`RuntimeHostProfile` incluye razonamiento en directo y mensajes exactos del
+proveedor para un host de confianza. Define un formato de evento público y
+copia solo los campos permitidos antes de exponerlos al navegador.
 
 ### Perfiles de stream
 
@@ -682,23 +710,20 @@ No todos los consumidores necesitan todos los eventos. Los **perfiles de stream*
 
 | Perfil | Caso de uso | Eventos incluidos |
 |---------|----------|-----------------|
-| `UserChatProfile()` | UI de chat de usuario final | Respuestas del asistente, start/end de herramientas, finalización del workflow |
+| `RuntimeHostProfile()` | Host de runtime de confianza | Todos los eventos, incluidos los mensajes exactos del proveedor |
 | `AgentDebugProfile()` | Depuración del desarrollador | Todo, incluidos los pensamientos del planner |
 | `MetricsProfile()` | Pipelines de observabilidad | Solo eventos de uso y de workflow |
 
 **Uso de perfiles incorporados:**
 
 ```go
-// Chat para el usuario: respuestas, estado de herramienta, finalización
-profile := stream.UserChatProfile()
+// Eventos para un host de confianza, incluidos los mensajes exactos del proveedor
+profile := stream.RuntimeHostProfile()
 
-// Vista de depuración: todo incluyendo pensamientos del planner
-profile := stream.AgentDebugProfile()
-
-// Pipeline de métricas: solo eventos de uso y workflow
-profile := stream.MetricsProfile()
-
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 **Perfiles personalizados:**
@@ -707,16 +732,17 @@ sub, _ := stream.NewSubscriberWithProfile(sink, profile)
 // Control granular sobre qué eventos emitir
 profile := stream.StreamProfile{
     Assistant:  true,
-    Thoughts:   false,  // Omitir pensamientos del planner
     ToolStart:  true,
     ToolUpdate: true,
     ToolEnd:    true,
-    Usage:      false,  // Omitir eventos de uso
     Workflow:   true,
     ChildRuns:  true,   // Incluir enlaces herramienta padre → ejecución hija
 }
 
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 Los perfiles personalizados son útiles cuando:
@@ -737,23 +763,23 @@ Goa-AI proporciona:
 Cableado típico:
 
 ```go
-pulseClient := pulse.NewClient(redisClient)
-s, err := pulseSink.NewSink(pulseSink.Options{
+import (
+    pulsestream "goa.design/goa-ai/features/stream/pulse"
+    "goa.design/goa-ai/runtime/agent/runtime"
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
-    // Optional: override stream naming (defaults to `session/<SessionID>`).
-    StreamID: func(ev stream.Event) (string, error) {
-        if ev.SessionID() == "" {
-            return "", errors.New("missing session id")
-        }
-        return fmt.Sprintf("session/%s", ev.SessionID()), nil
-    },
 })
-if err != nil { log.Fatal(err) }
+if err != nil {
+    return err
+}
 
 rt := runtime.New(
     runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(s),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 ```
 

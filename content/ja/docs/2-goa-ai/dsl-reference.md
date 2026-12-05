@@ -1286,6 +1286,25 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+`RunPolicy` に `Thinking` を宣言し、`PlannerModelClient` を使う呼び出しの
+既定値を設定します。`Effort` は一度だけ指定します。読みやすい推論の要約を
+要求する場合は `Summaries()` を追加し、`none` 以外の対応する強度を選びます。
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+`Request.Thinking` が nil でない場合はポリシーより優先されます。
+選択できる強度と数値予算からの移行については、[推論の強度](../runtime/#thinking-effort)
+を参照してください。
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` は、暴走ループを防止し実行制限を強制するためのケイパビリティ上限を適用します。
@@ -1444,7 +1463,10 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### History
 
-`History(dsl)` は、プランナーが各アクティビティで初めて `PrepareMessages()` を呼ぶ時に、ランタイムが会話履歴をどう準備するかを定義します。メッセージが不要で呼び出しを省略した場合、ポリシーは実行しません。詳細は[メッセージの準備](../runtime/#preparing-conversation-messages)を参照してください。履歴ポリシーは次を保持しつつ、メッセージ履歴を変換します:
+`History(dsl)` では、モデルリクエストごとの履歴の準備方法を定義します。
+モデルを呼ばずにメッセージを読む場合はポリシーが実行されません。
+詳細は[メッセージの準備](../runtime/#preparing-conversation-messages)を参照してください。
+履歴ポリシーは次を保持します。
 
 - 会話先頭のシステムプロンプト
 - 論理的なターン境界（ユーザー + アシスタント + ツール呼び出し/結果を 1 単位とする）

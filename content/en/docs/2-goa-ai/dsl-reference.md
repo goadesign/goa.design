@@ -1403,6 +1403,26 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+Declare `Thinking` inside `RunPolicy` to set the default for calls through
+`PlannerModelClient`. Use one `Effort` value and add `Summaries()` to request
+a readable reasoning summary. Use summaries with a supported effort other
+than `none`.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+A non-nil `Request.Thinking` takes precedence over the policy. See
+[reasoning effort](../runtime/#thinking-effort) for supported choices and
+migration from numeric budgets.
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` applies capability caps to prevent runaway loops and enforce execution limits.

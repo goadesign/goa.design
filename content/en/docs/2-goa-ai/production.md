@@ -570,7 +570,7 @@ the continued availability of a completed tool. Pending operations and the saved
 checkpoint still require compatible input, result and meaning contracts. Do not
 reinterpret a pending write or repeat completed effects to rebuild history.
 
-The current runtime accepts only `goa-ai.run-suspension.v14`; earlier checkpoint
+The current runtime accepts only `goa-ai.run-suspension.v15`; earlier checkpoint
 versions are rejected. Follow [Generated contract changes](#generated-contract-changes)
 for an incompatible upgrade rather than this overlapping-worker procedure.
 Worker versioning cannot translate incompatible stored values.
@@ -633,21 +633,15 @@ all agents and completions, drain or stop affected work, and deploy the runtime,
 workers, and callers as one coordinated release. Goa-AI does not provide a
 dual-read mode for generated runtime contracts.
 
-The runtime accepts only the exact `goa-ai.run-suspension.v8` schema. Planners
-that wait for questions, clarification, or external tools preserve the
-provider's `ModelToolCallID`; the workflow assigns the separate runtime
-`ToolCallID` before it saves the suspension. Other suspension schemas do not
-resume. Version eight also retains the advertised choices when an accepted
-recovery plan waits for input. Follow the host-owned preservation and
-resumability decision in [External Input and Workflow Continuations](../runtime/#external-input-and-workflow-continuations)
-before replacing workers that own older saved work; do not add a dual reader or
-infer fields.
+When a planner waits for a question, clarification, or external tool, it
+preserves the provider's `ModelToolCallID`. The workflow assigns a separate
+runtime `ToolCallID` before saving the suspension. Saved recovery state also
+retains the choices the planner advertised when it requested input. For the
+checkpoint, gateway, and service worker rollout and rollback order, follow
+the [v0.91.0 upgrade steps](../provider-operations/#upgrade-v091).
 
-Update cooperating workers for every workflow and activity queue, generated
-packages, and callers before accepting new work. Once new workers save v8
-suspensions, older workers cannot resume those suspensions: reverting an image
-alone does not restore resumability. Preserve completed history and stored tool
-results; any physical storage conversion is a separate host-owned operation.
+Preserve completed history and saved tool results. Any physical storage
+conversion is a separate host-owned operation.
 
 #### Release verification
 
@@ -729,7 +723,7 @@ case stream.PlannerThought:
 case stream.ToolStart:
     // e.Data.ToolCallID, e.Data.ToolName, e.Data.Payload
 case stream.ToolEnd:
-    // e.Data.Result, e.Data.Error, e.Data.ResultPreview
+    // e.Data.Result, e.Data.Failure, e.Data.ResultPreview
 case stream.ChildRunLinked:
     // e.Data.ToolName, e.Data.ToolCallID, e.Data.ChildRunID, e.Data.ChildAgentID
 case stream.RunStreamEnd:
@@ -740,31 +734,67 @@ case stream.RunStreamEnd:
 ### Example: SSE Sink
 
 ```go
+import (
+    "context"
+    "encoding/json"
+    "fmt"
+    "net/http"
+
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
 type SSESink struct {
     w http.ResponseWriter
 }
 
+type publicRunEvent struct {
+    Type       string `json:"type"`
+    RunID      string `json:"run_id"`
+    Text       string `json:"text,omitempty"`
+    ToolCallID string `json:"tool_call_id,omitempty"`
+    CallRunID  string `json:"call_run_id,omitempty"`
+    ToolName   string `json:"tool_name,omitempty"`
+    ChildRunID string `json:"child_run_id,omitempty"`
+    Status     string `json:"status,omitempty"`
+}
+
 func (s *SSESink) Send(ctx context.Context, event stream.Event) error {
+    if err := ctx.Err(); err != nil {
+        return err
+    }
+
+    public := publicRunEvent{Type: string(event.Type()), RunID: event.RunID()}
     switch e := event.(type) {
     case stream.AssistantReply:
-        fmt.Fprintf(s.w, "data: assistant: %s\n\n", e.Data.Text)
-    case stream.PlannerThought:
-        if e.Data.Note != "" {
-            fmt.Fprintf(s.w, "data: thinking: %s\n\n", e.Data.Note)
-        }
+        public.Text = e.Data.Text
     case stream.ToolStart:
-        fmt.Fprintf(s.w, "data: tool_start: %s\n\n", e.Data.ToolName)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
     case stream.ToolEnd:
-        fmt.Fprintf(s.w, "data: tool_end: %s status=%v\n\n",
-            e.Data.ToolName, e.Data.Error == nil)
+        public.ToolCallID = e.Data.ToolCallID
+        public.CallRunID = e.Data.CallRunID
+        public.ToolName = e.Data.ToolName
+        public.Status = "completed"
+        if e.Data.Failure != nil {
+            public.Status = "failed"
+        }
     case stream.ChildRunLinked:
-        fmt.Fprintf(s.w, "data: child_run_linked: %s child=%s\n\n",
-            e.Data.ToolName, e.Data.ChildRunID)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
+        public.ChildRunID = e.Data.ChildRunID
     case stream.RunStreamEnd:
-        fmt.Fprintf(s.w, "data: run_stream_end: %s\n\n", e.RunID())
+    default:
+        return nil
     }
-    s.w.(http.Flusher).Flush()
-    return nil
+
+    raw, err := json.Marshal(public)
+    if err != nil {
+        return fmt.Errorf("encode public event: %w", err)
+    }
+    if _, err := fmt.Fprintf(s.w, "data: %s\n\n", raw); err != nil {
+        return fmt.Errorf("write SSE event: %w", err)
+    }
+    return http.NewResponseController(s.w).Flush()
 }
 
 func (s *SSESink) Close(ctx context.Context) error {
@@ -774,7 +804,7 @@ func (s *SSESink) Close(ctx context.Context) error {
 
 ### Session Stream Subscription (Pulse)
 
-In production, UIs consume the session stream (`session/<session_id>`) from a shared bus (Pulse / Redis Streams) and filter by `run_id`. Close SSE/WebSocket when you observe `run_stream_end` for the active run.
+In production, a trusted host consumes the session stream (`session/<session_id>`) from a shared bus such as Pulse over Redis Streams. It filters by `run_id` and publishes selected fields to the UI through the application's public event contract. Close SSE or WebSocket when the host sees `run_stream_end` for the active run.
 
 ### Global Stream Sink
 
@@ -783,13 +813,14 @@ To stream all runs through a global sink (for example, Pulse), configure the run
 ```go
 rt := runtime.New(
     runtimeStore,
-    runtime.WithStream(pulseSink), // or your custom sink
+    runtime.WithStream(pulseSink, stream.RuntimeHostProfile()),
 )
 ```
 
-The runtime installs a default `stream.Subscriber` that:
-- maps hook events to `stream.Event` values
-- uses the **default `StreamProfile`**, which emits assistant replies, planner thoughts, tool start/update/end, awaits, usage, workflow, `child_run_linked` links, and the terminal `run_stream_end` marker
+The runtime uses the profile to select events from its `stream.Subscriber`.
+`RuntimeHostProfile` includes live thinking and exact provider messages for a
+trusted host. Define a public event shape and copy only permitted fields
+into it before exposing events to browsers.
 
 ### Stream Profiles
 
@@ -797,23 +828,20 @@ Not every consumer needs every event. **Stream profiles** filter events for diff
 
 | Profile | Use Case | Included Events |
 |---------|----------|-----------------|
-| `UserChatProfile()` | End-user chat UI | Assistant replies, tool start/end, workflow completion |
+| `RuntimeHostProfile()` | Trusted runtime host | All events, including exact provider messages |
 | `AgentDebugProfile()` | Developer debugging | Everything including planner thoughts |
 | `MetricsProfile()` | Observability pipelines | Usage and workflow events only |
 
 **Using built-in profiles:**
 
 ```go
-// User-facing chat: replies, tool status, completion
-profile := stream.UserChatProfile()
+// Trusted host events, including exact provider messages
+profile := stream.RuntimeHostProfile()
 
-// Debug view: everything including planner thoughts
-profile := stream.AgentDebugProfile()
-
-// Metrics pipeline: just usage and workflow events
-profile := stream.MetricsProfile()
-
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 **Custom profiles:**
@@ -822,16 +850,17 @@ sub, _ := stream.NewSubscriberWithProfile(sink, profile)
 // Fine-grained control over which events to emit
 profile := stream.StreamProfile{
     Assistant:  true,
-    Thoughts:   false,  // Skip planner thinking
     ToolStart:  true,
     ToolUpdate: true,
     ToolEnd:    true,
-    Usage:      false,  // Skip usage events
     Workflow:   true,
     ChildRuns:  true,   // Include parent tool → child run links
 }
 
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 Custom profiles are useful when:
@@ -852,23 +881,23 @@ Goa-AI provides:
 Typical wiring:
 
 ```go
-pulseClient := pulse.NewClient(redisClient)
-s, err := pulseSink.NewSink(pulseSink.Options{
+import (
+    pulsestream "goa.design/goa-ai/features/stream/pulse"
+    "goa.design/goa-ai/runtime/agent/runtime"
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
-    // Optional: override stream naming (defaults to `session/<SessionID>`).
-    StreamID: func(ev stream.Event) (string, error) {
-        if ev.SessionID() == "" {
-            return "", errors.New("missing session id")
-        }
-        return fmt.Sprintf("session/%s", ev.SessionID()), nil
-    },
 })
-if err != nil { log.Fatal(err) }
+if err != nil {
+    return err
+}
 
 rt := runtime.New(
     runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(s),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 ```
 

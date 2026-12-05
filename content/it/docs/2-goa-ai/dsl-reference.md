@@ -1340,6 +1340,26 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+Dichiara `Thinking` in `RunPolicy` per impostare il valore predefinito delle
+chiamate tramite `PlannerModelClient`. Indica un solo `Effort` e aggiungi
+`Summaries()` per richiedere un riepilogo leggibile del ragionamento. I riepiloghi
+richiedono un livello supportato diverso da `none`.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+Un valore `Request.Thinking` diverso da nil ha la precedenza sulla policy.
+Consulta [sforzo di ragionamento](../runtime/#thinking-effort) per i livelli
+disponibili e la migrazione dei budget numerici.
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` applica limiti di capacità per prevenire cicli incontrollati e imporre limiti di esecuzione.
@@ -1497,10 +1517,9 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### Storia
 
-`History(dsl)` definisce la preparazione della cronologia alla prima chiamata a
-`PrepareMessages` in un'invocazione del pianificatore. Una decisione che non
-legge i messaggi non esegue questa preparazione. Vedi il
-[contratto di preparazione](../runtime/#preparing-conversation-messages).
+`History(dsl)` definisce la preparazione della cronologia per ogni richiesta
+al modello. Leggere i messaggi senza chiamare il modello non applica la
+policy. Vedi il [contratto di preparazione](../runtime/#preparing-conversation-messages).
 Le policy della cronologia preservano:
 
 - Il sistema richiede all'inizio della conversazione

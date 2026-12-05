@@ -126,6 +126,30 @@ y los bytes normales usan base64.
 
 ## Actualización y reversión {#upgrade}
 
+### Actualizar a v0.91.0 {#upgrade-v091}
+
+- **Suspensiones de agentes.** Completa o cierra las suspensiones pendientes
+  en workers que puedan leerlas antes de cambiar de versión. v0.91.0 solo
+  reanuda `goa-ai.run-suspension.v15`. Los formatos anteriores contabilizan los
+  tokens de otra forma. Para revertir, completa o cierra las suspensiones v15
+  en workers de v0.91.0 y conserva lectores compatibles con los nuevos resultados.
+- **Gateways de modelos.** Actualiza juntos los clientes y servidores gRPC.
+  Las solicitudes llevan el esfuerzo de razonamiento y el indicador de
+  resumen. Los mensajes de uso requieren `reasoning_tokens` y `unclassified_tokens`.
+- **Inicios de servicios.** Actualiza todos los workers que llaman a
+  `RegisterToolWorkflow` antes de que los emisores empiecen a usar el contrato
+  compacto de herramientas de servicio. Los workers actualizados pueden leer
+  inicios y checkpoints anteriores. Si reviertes el cambio, revierte primero
+  los emisores y conserva los workers actualizados hasta que finalicen todas
+  las ejecuciones y suspensiones que usan el contrato compacto. En los inicios
+  nuevos, los callbacks de confirmación consultan el registro y la identidad
+  de la herramienta en `call.Subject`.
+
+Consulta las [notas de v0.91.0](https://github.com/goadesign/goa-ai/releases/tag/v0.91.0)
+para regenerar el código y migrar los ajustes de razonamiento y el recuento de tokens.
+
+### Cambios anteriores de las operaciones a cargo del proveedor
+
 Es una actualización coordinada de código, formatos de intercambio y datos guardados.
 Regenera y recompila proveedores y consumidores; sustituye `Messages` del resolver por
 `History` obligatorio y registra el resolver en el proveedor. El historial vacío
@@ -135,7 +159,7 @@ seleccionar. Los destinos nativos requieren `Executor`, `Configuration`, `Workfl
 del parámetro de `BeginRunPreparationOperation`. Valida cada grupo de declaraciones
 retenido, incluidas las entradas retiradas, antes de la activación.
 
-Las suspensiones actuales usan `goa-ai.run-suspension.v14` y los resultados superiores
+Los resultados de nivel superior usan
 `json/goa-ai-run-output-v3`. Se rechazan formatos anteriores. Actualiza Stores,
 adaptadores del motor, registros, consumidores y transportes para `Subject` obligatorio.
 Inventaría inicios, preparaciones, selecciones, checkpoints, historiales padres con

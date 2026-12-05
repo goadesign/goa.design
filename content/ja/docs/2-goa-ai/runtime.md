@@ -173,6 +173,9 @@ fmt.Println(value.Name)
 - 型付き wrapper は clean end-of-stream と完全な validation の後だけ `Value()` を公開します。未検証 chunk を受け付ける公開 decoder はありません。
 - completion stream は生成された型付き wrapper を直接使います。planner streaming helper は assistant transcript text と tool call 用です。
 - structured output を実装しない provider は `model.ErrStructuredOutputUnsupported` を表面化します。OpenAI、Anthropic、および AWS Bedrock Responses（unary `text.format` `json_schema`）アダプターは structured output をサポートします。
+- プロバイダーが出力トークンの上限に達し、構造化結果が欠落しているか無効な場合、
+  クライアントは失敗を `output_limited` に分類します。検証に通った完全な結果は
+  使用でき、応答には `OutputLimited: true` が残ります。
 - 生成 schema は正規かつ provider-neutral です。provider adapter は対応 subset へ normalize できますが、宣言された contract を保てない場合は明示的に失敗しなければなりません。
 
 ---
@@ -278,7 +281,7 @@ if err := rt.Seal(ctx); err != nil {
    保存します。受理されたすべての workflow が `RunStarted` を保存します。
    キャンセル理由と要求 record の有効な 3 通りの保存方法は、
    [メモリとセッション](../memory-sessions/#cancellation-provenance)で定義します。
-3. runtime が `PrepareMessages` と、`RunID`、`SessionID`、`TurnID`、labels、policy caps
+3. runtime が `Messages` と、`RunID`、`SessionID`、`TurnID`、labels、policy caps
    を持つ `run.Context` を `PlanStart` に渡します。
 4. プランナーから返されたツール呼び出しをスケジュールします（プランナーは正規の JSON ペイロードを渡し、ランタイムは生成されたコーデックを使用してエンコード/デコードを処理します）。単一の `PlanResult` は、プロバイダーが選択したモデルツール呼び出しと、決定論的なプランナー作成のツール呼び出しを同じバッチ内で組み合わせることができます。
 5. プランナーから見えるまま残った tool output を添えて `PlanResume` を呼び出します。予算対象 tool は既定で可視です。失敗した bookkeeping tool は `ToolFailure.Recovery.Action` に従い、call の修正、その tool を除いた replanning、finalization のいずれかとして次の planner turn を schedule します。planner が final response、final tool result を返すか、成功した `TerminalRun` tool が run を完了するまで loop します。cap や deadline が finalization を強制した場合、planner は prose ではなく terminal bookkeeping tool で閉じられます。進行に応じて run は `run.Phase`（`prompted` / `planning` / `executing_tools` / `synthesizing` / terminal phase）を遷移します。
@@ -975,7 +978,7 @@ continuation の準備時に application が渡すのは、完了した run ID �
 場合があります。信頼できる access-controlled な application storage にだけ保存し、
 信頼できない client には決して送信しないでください。
 
-受理される中断形式は `goa-ai.run-suspension.v14`
+受理される中断形式は `goa-ai.run-suspension.v15`
 です。保存履歴を参照し、実行中のツールと復旧状態を保持します。以前の形式は拒否されます。ワーカーを切り替える前に[更新とロールバック要件](../provider-operations/#upgrade)に従ってください。
 
 回答が以前の workflow で model が作成した tool call を完了させる場合、新しい
@@ -1199,28 +1202,24 @@ finalization を永続的に完了する必要があります。
 
 ### 会話メッセージの準備 {#preparing-conversation-messages}
 
-`PlanInput` と `PlanResumeInput` には
-`PrepareMessages func() ([]*model.Message, error)` が必須です。代わりに使える
-`Messages` フィールドはありません。プランナーは履歴の読み取り、確認、変換、
-プロンプトやリマインダーの組み立ての前に `PrepareMessages()` を呼び、
-エラーを確認します。モデルを呼ばずにメッセージを使う処理も同じです。
-メッセージが不要な処理だけは呼び出しを省略でき、その場合は履歴ポリシーも、
-それに伴うトークン計数や要約も実行しません。
+`PlanInput.Messages` と `PlanResumeInput.Messages` には保存済みの会話履歴が
+入ります。読み取り専用として扱ってください。プランナーはトークンの計数や要約を
+実行せずに履歴を参照し、モデルへのリクエストを組み立てられます。
 
-最初の呼び出しは、アクティビティのコンテキストと期限を使って、メッセージと
-提示されたツールに履歴ポリシーを適用します。キャンセルはトークン計数と要約にも
-伝わります。ポリシーが未設定でも、ランタイムはこの関数を必ず渡します。
-同じプランナー呼び出し内では、並行呼び出しも含め、常に同じスライス、同じメッセージへの
-ポインター、同じエラーを返します。スライスやメッセージの並行変更は呼び出し側で
-同期する必要があります。この関数を後で使うために保存してはいけません。
-すべての呼び出しは `PlanStart` または
-`PlanResume` が戻る前に完了させます。準備エラーをプランナーが無視しても
-アクティビティは失敗し、未準備の履歴には切り替えません。元の準備エラーは、その後の
-プランナーやモデルのエラーより優先し、元の分類を保ちます。モデル出力の修復処理には
-変わりません。同じ試行内で失敗した準備を再実行することもありません。
-完了済みアクティビティの再生では保存した
-結果を使い、準備は繰り返しません。新しい試行やプランナー呼び出しでは改めて準備します。
-保存済みの履歴、圧縮規則、上限は変わりません。
+ランタイムのモデルクライアントで `Complete` または `Stream` を呼ぶたびに、
+ランタイムは実際に送るリクエストに履歴ポリシーを適用します。ポリシーには
+リクエスト全体、送信先モデルのトークンカウンター、再利用できる以前の要約が
+渡されます。オプションの異なるリクエストは個別に準備され、保存済みの履歴は
+保持されます。
+
+準備にはモデル呼び出しのコンテキストが使われます。計数や要約が失敗すると、
+モデル呼び出しがそのエラーを返します。完了済みアクティビティの再生では、
+記録済みの結果が使われます。
+
+更新時は、削除されたコールバック `PrepareMessages` を `Messages` に置き換えます。
+直接テストやプランナー入力の変換にも同じ変更を行い、モデル呼び出しで準備エラーを
+処理してください。独自の履歴ポリシーの移行は
+[Goa-AI の準備契約](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#preparing-conversation-messages)を参照してください。
 
 ---
 
@@ -1328,6 +1327,47 @@ runtime は `allOf` を含む独立した必須制約と、有効な識別子で
 引数を自動修復したり、再試行を追加したりすることもありません。
 詳細は[フレームワークの契約](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#model-visible-tool-arguments)を参照してください。
 
+### 推論の強度 {#thinking-effort}
+
+`model.Request.Thinking` でモデルの推論の強度を選び、人が読める推論の要約を
+要求できます。
+
+```go
+req.Thinking = &model.ThinkingOptions{
+    Effort:    model.ThinkingEffortHigh,
+    Summaries: true,
+}
+```
+
+`Thinking` が nil でない場合は強度を指定します。`default` はプロバイダーの
+既定値を使います。`none` は推論の無効化を要求し、要約とは併用できません。
+そのほかの強度は弱い順に `minimal`、`low`、`medium`、`high`、`xhigh`、
+`max` です。対応する強度はモデルによって異なります。プロバイダーの API で
+指定を表現できないことを検出すると、アダプターは
+`model.ErrThinkingUnsupported` を返します。
+
+`PlannerModelClient` の呼び出しで `Request.Thinking` が nil の場合は、
+エージェントの[推論ポリシー](../dsl-reference/#thinking-policy)が適用されます。
+登録時には生成されたエージェントの設定でポリシーを置き換えられます。
+リクエストで明示した値が優先されます。`ModelClient` 経由の呼び出し、
+型付きコンプリーション、履歴の要約には、それぞれのリクエストの設定が使われます。
+推論の強度と要約が、数値で指定していたトークン予算、有効化、インターリーブの
+設定を置き換えます。[移行ガイド](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#upgrading-thinking-settings)を参照してください。
+
+### トークン使用量 {#token-usage}
+
+`model.TokenUsage` は、標準料金の入力 (`InputTokens`)、キャッシュの読み取り
+(`CacheReadTokens`)、キャッシュへの書き込み (`CacheWriteTokens`)、出力
+(`OutputTokens`) を呼び出しごとに分けて報告します。`TotalTokens` には、
+これらに加えて計測済みで内訳が不明なトークン (`UnclassifiedTokens`) も含まれます。
+プロバイダーが報告する場合、`ReasoningTokens` は出力トークンのうち推論に
+使った分を示します。総数だけが報告された場合は、内訳を空にして総数を保持します。
+
+レートリミッターはプロバイダーが返した負荷の推定値で使用枠を調整します。
+モデルクライアントはミドルウェアの処理後に課金対象の合計を計算します。
+プロバイダーごとの対応や既存の集計を更新する方法は、
+[トークン使用量のガイド](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#token-usage)を参照してください。
+
 ### プロバイダーアダプター
 
 Goa-AI は一般的な LLM プロバイダー向けのアダプターを同梱しています。
@@ -1392,7 +1432,6 @@ geminiClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
     HighModel:      "gemini-3-pro-preview",
     SmallModel:     "gemini-2.5-flash-lite",
     MaxTokens:      4096,
-    ThinkingBudget: 10000,
 })
 
 // Vertex 上の Claude。これは純粋な構築です: SDK の Vertex トランスポートに
@@ -1407,16 +1446,12 @@ claudeOnVertexClient, err := rt.NewVertexAnthropicModelClient(ctx, runtime.Verte
 })
 ```
 
-Gemini 3 世代のモデルは、ツール呼び出しの背後にある推論チェーンを認証する
-ために、`functionCall` パート（thought/thinking パートだけでなく）に不透明な
-**thought signature** を付与します。Vertex アダプタはこのシグネチャを、
-`ThinkingPart.Signature` と同じ base64 規約で
-`model.ToolCall.ThoughtSignature` / `model.ToolUsePart.ThoughtSignature` を
-通じてラウンドトリップします。ランタイムはこのシグネチャをモデルクライアント
-境界で（以下のどちらの統合スタイルでも `planner.ToolRequest` が生成される前
-に）捕捉し、プロバイダー向けトランスクリプトを再構築する際にツールコール ID
-で再付与します。`planner.ToolRequest` にシグネチャフィールドはありません。
-プランナーコードがシグネチャの存在を意識する必要はありません。
+Gemini 3 世代のモデルは、推論、関数呼び出し、テキスト、署名だけを含む
+パートに不透明な推論署名を付けて返すことがあります。Vertex アダプターは
+会話を再送するときに、各署名を元のパートに戻します。テキストの署名と単独の
+署名はプロバイダーのメタデータに保存されます。この履歴を保存または再送するときは
+`model.Message.Meta` を保持してください。`planner.ToolRequest` には
+ツール呼び出しだけが必要です。
 
 ### provider capability の違い
 
@@ -1425,10 +1460,10 @@ Gemini 3 世代のモデルは、ツール呼び出しの背後にある推論�
 | Provider | call 前または call 中に強制される契約 |
 | --- | --- |
 | OpenAI | structured output は strict schema projection を使い、tool と併用できない。重複する `oneOf` branch は広げず拒否する。strict schema は property 5,000 個、enum value 1,000 個、object 10 level、name／enum 合計 120,000 文字までで、fine-tuned model は追加の非対応 keyword を拒否する。thinking request は temperature を拒否する。 |
-| Anthropic | 対応する現行 Claude model は native structured output を使う。adaptive thinking は tool と通常の forced choice を許すが、旧 manual thinking は forced `any`／named-tool choice を拒否する。現行世代は deprecated sampling parameter を省略する。stream は全 content block を閉じ、stop reason を報告しなければならない。 |
-| Bedrock | Claude 4.5／4.6 は native `OutputConfig` を使い、それ以外の Claude model は private forced tool 1 つを使って同じ契約で result を検証する。event-stream exception は provider error kind を保持する。Runtime `CountTokens` は別 Mantle endpoint が必要な model と structured-output request を拒否する。 |
+| Anthropic | 対応する Claude モデルはネイティブな構造化出力と適応型の推論を利用できます。手動予算を必要とするモデルは、明示的な推論の要求を拒否します。ストリームはすべてのコンテンツブロックを閉じ、終了理由を返す必要があります。 |
+| Bedrock | 構造化出力はモデルとトランスポートによって異なります。Converse は Claude 4.5 ではネイティブの JSON Schema を、Claude 4.6 では厳密な非公開ツールを使います。対応外の組み合わせは推論前に拒否されます。`CountTokens` は別の Mantle エンドポイントを必要とするモデルを拒否します。 |
 | Bedrock 上の OpenAI Responses | 非ストリーミングの `Complete` は、対応モデルで native `StructuredOutput` を使い、strict schema projection と元の schema による検証を行う。tool とは併用できない。`Stream` は HTTP 前に structured output を拒否する。`CountTokens` は schema を含むローカル推定を行い、`Exact=false` を返す。詳細は [framework reference](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#openai-responses-on-amazon-bedrock) を参照。 |
-| Vertex Gemini | Gemini 3 は thinking level を使い、数値 thinking budget と明示的な thinking disable を拒否し、API-valid temperature を転送する。tool-call thought signature は runtime が保持・replay する。stream は candidate が正確に 1 つで finish reason が必要。 |
+| Vertex Gemini | Gemini 3 は対応する推論の強度を推論レベルに変換します。明示的な無効化には対応しません。アダプターは署名付きのパートを再送用に保持し、ストリームに候補が 1 件と終了理由が含まれることを求めます。 |
 
 Claude Opus 4.7+、Sonnet 5+、Haiku 5+、Fable、Mythos では、Anthropic／Bedrock adapter は model が拒否する `temperature`、`top_p`、`top_k` を省略します。旧 Claude 世代には構成済み sampling value を引き続き渡します。
 
@@ -1483,12 +1518,8 @@ func (p *MyPlanner) PlanStart(ctx context.Context, input *planner.PlanInput) (*p
         return nil, errors.New("model not configured")
     }
 
-    messages, err := input.PrepareMessages()
-    if err != nil {
-        return nil, err
-    }
     req := &model.Request{
-        Messages: messages,
+        Messages: input.Messages,
         Tools:    input.Agent.AdvertisedToolDefinitions(),
         Stream:   true,
     }
@@ -1506,7 +1537,6 @@ func (p *MyPlanner) PlanStart(ctx context.Context, input *planner.PlanInput) (*p
     }
     return &planner.PlanResult{
         FinalResponse: final,
-        Streamed: true, // assistant テキストはすでにストリーム済み
     }, nil
 }
 ```
@@ -1523,12 +1553,8 @@ mc, ok := input.Agent.ModelClient("anthropic.claude-3-5-sonnet-20241022-v2:0")
 if !ok {
     return nil, errors.New("model not configured")
 }
-messages, err := input.PrepareMessages()
-if err != nil {
-    return nil, err
-}
 req := &model.Request{
-    Messages: messages,
+    Messages: input.Messages,
     Tools:    input.Agent.AdvertisedToolDefinitions(),
     Stream:   true,
 }
@@ -1549,7 +1575,6 @@ if final == nil {
 }
 return &planner.PlanResult{
     FinalResponse: final,
-    Streamed:      true,
 }, nil
 ```
 
@@ -1586,8 +1611,7 @@ remote endpoint が exact token count を実装するときだけ `NewCountingRe
 
 ### history policy
 
-履歴ポリシーはプランナー呼び出しの前ではなく、
-[`PrepareMessages`](#preparing-conversation-messages) を呼ぶ時に適用します。
+ランタイムは、[準備するモデルリクエストごと](#preparing-conversation-messages)に履歴ポリシーを適用します。
 
 history compression では、summary 開始条件と exact recent history の保持量を分けます。
 
@@ -1615,7 +1639,7 @@ Bedrock Runtime は structured-output request を count できません。Claude
 待ち時間を増やす可能性がありますが、要約呼び出しは一回のままです。要約と最新
 ターンだけでも収まらない場合や、計数・要約が失敗した場合、ポリシーは元の履歴と
 エラーを返します。この履歴で代わりに計画を進めることはできません。
-`PrepareMessages()` のエラーでアクティビティは失敗し、代替処理や自動再開はしません。
+モデル呼び出しは準備エラーを返します。
 
 全体上限がない場合は、除外する古い先頭部分だけを要約します。正確に保持する
 末尾部分は変わらず、重複対象や最終計数は追加しません。正の上限を使う場合、
@@ -1658,20 +1682,13 @@ compatible release は透過的に rollout できます。incompatible な生成
 
 ### Bedrock メッセージ順序の検証
 
-AWS Bedrock で thinking mode を有効にすると、ランタイムはリクエスト送信前にメッセージ順序制約を検証します。Bedrock は次を要求します。
+Bedrock Converse は対応する Claude モデルで適応型の推論を使うため、
+ツールを呼び出すターンに推論ブロックを先頭に置く必要はありません。
+更新時には `transcript.ValidateBedrock` の呼び出しを削除してください。
+アシスタントのツール呼び出しと、それに対応する結果は履歴に保持します。
+アダプターはストリーミング応答を検証してからプランナーに渡します。
 
-1. `tool_use` を含むアシスタントメッセージは、必ず thinking ブロックから始まること
-2. `tool_result` を含むユーザーメッセージは、対応する `tool_use` ブロックを持つアシスタントメッセージの直後に続くこと
-3. `tool_result` ブロック数は、直前の `tool_use` 数を超えないこと
-
-Bedrock クライアントはこれらを早期に検証し、違反時は説明的なエラーを返します。
-
-```
-bedrock: invalid message ordering with thinking enabled (run=xxx, model=yyy):
-bedrock: assistant message with tool_use must start with thinking
-```
-
-この検証は provider call 前に実行されます。stream validation は別の境界です。不完全な content block、署名のない reasoning、stop reason の欠落は、planner code が受理済み response を得る前に output-contract error となります。
+モデルごとの対応については、[Claude の推論とツール選択](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#thinking-and-tool-choice-on-claude)を参照してください。
 
 ---
 
