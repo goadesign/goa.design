@@ -20,7 +20,9 @@ edit that contract and application code; `goa gen` keeps the derived interfaces
 in agreement. Generated MCP servers run over HTTP (`New` and `Mount`) or `stdio`
 (`ServeStdio`).
 
-Use the [Quickstart module setup](../quickstart/) to install the `v0.89.0` Goa-AI release and its matching Goa dependency before generating an HTTP server. Generating a `stdio` server (`ServeStdio`) requires `goa.design/goa-ai` `v0.90.1-0.20261111075239-0114fb9d40d3` (`go get goa.design/goa-ai@0114fb9d40d3d0bf607459a9006a34ff601c83ea`) and running the module-pinned generator (`go run goa.design/goa/v3/cmd/goa gen <design-package>`).
+Follow the [Quickstart module setup](../quickstart/) to install Goa-AI
+`v0.91.0`. Generate both HTTP and `stdio` servers with the Goa version selected
+by your module. Run `go run goa.design/goa/v3/cmd/goa gen <design-package>`.
 
 | What you need | Declare or compose |
 |---|---|
@@ -334,7 +336,11 @@ if err != nil {
 
 Use `Listen` to receive an acknowledgment followed by accepted catalog or resource changes. Check the acknowledged filter: unsupported kinds can be omitted. The application implements `handleResourceChange`, reloads the relevant data, and honors cancellation. A connection loss is an error; the caller does not automatically reconnect.
 
-When an HTTP request accepts `text/event-stream` (`tools/call`, `prompts/get`, `resources/read`, or `notifications/subscribe`), the generated MCP HTTP server streams flushed SSE keepalive comment frames (`: keepalive\n\n`) every 15 seconds after middleware accepts the request so reverse proxies and load balancers do not time out long-running operations. Regenerate generated MCP servers when upgrading to `v0.89.0` so server handlers match the streaming runtime signature.
+For ordinary HTTP requests that accept `text/event-stream`, the generated
+server sends a flushed SSE comment (`: keepalive\n\n`) every 15 seconds while
+waiting for service work. This keeps idle proxies from closing the connection.
+Regenerate and rebuild MCP servers with the matching runtime when upgrading
+Goa-AI so streaming starts after middleware accepts the request.
 
 For a generated JSON-RPC client, use `WithSubscriptionEvents(ctx, handler)` and call its typed `SubscriptionsListen` endpoint. The endpoint returns the final result while the handler receives validated events. A missing handler fails before network dispatch.
 
@@ -485,14 +491,15 @@ for the full manifest, directory and host contracts.
 
 ## Breaking upgrade
 
-Regenerate servers, clients, executors and registry providers together. Remove
-initialization and session calls, protocol-selection options and JSON-text result
-decoders. Custom callers implement all four task-aware methods. Construct MCP
+Regenerate servers, clients, executors and registry providers together. The built-in callers
+send self-contained requests. When moving to them, remove initialization and
+session calls, protocol selectors and JSON-text result decoders. Basic
+`2025-11-25` clients keep the `initialize` handshake. Custom callers implement all four task-aware methods. Construct MCP
 adapters from configured Goa endpoints and protected servers from a resource
 verifier. Replace `ResourceSubscription` with `SubscriptionSource`; select
 completed or input-required branches through generated union methods.
 
-Old and new peers cannot share an endpoint. Drain incompatible accepted work and
+Drain incompatible accepted work and
 saved runs before changing workers, registry peers and application persistence.
 Reverting one dependency does not restore compatibility with newer saved data.
 Follow the [framework upgrade guide](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#preview-upgrade-guide)

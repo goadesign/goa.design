@@ -298,7 +298,7 @@ hook codec は別に test します。`RunStarted`、`RunSuspended`、`RunComple
 `ChildRunLinked` の decoder は、`null`、未知の field、末尾の二つ目の JSON 値を
 拒否する必要があります。
 
-continuation test は `goa-ai.run-suspension.v8` を受理し、それ以前の version は
+continuation test は `api.RunSuspensionVersion` (`goa-ai.run-suspension.v15`) を受理し、それ以前の version は
 payload の復元や planner 呼び出しの前に拒否することを確認します。
 input を待つ recovery plan では、失敗した tool だけでなく、提示したすべての代替手段が
 continuation に保持されることを確認します。現在の agent definition と実行 policy が、
@@ -570,8 +570,8 @@ func (s *DebugSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *DebugSink) Close(ctx context.Context) error { return nil }
 
-// Wire the sink into the runtime to observe all stream events.
-rt := runtime.New(storageinmem.New(), runtime.WithStream(&DebugSink{}))
+// Keep the debug stream in a trusted environment.
+rt := runtime.New(storageinmem.New(), runtime.WithStream(&DebugSink{}, stream.AgentDebugProfile()))
 ```
 
 #### 実行時に Tool Spec を調べる
