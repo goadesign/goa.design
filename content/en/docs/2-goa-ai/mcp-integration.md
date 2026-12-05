@@ -337,8 +337,8 @@ if err != nil {
 Use `Listen` to receive an acknowledgment followed by accepted catalog or resource changes. Check the acknowledged filter: unsupported kinds can be omitted. The application implements `handleResourceChange`, reloads the relevant data, and honors cancellation. A connection loss is an error; the caller does not automatically reconnect.
 
 For ordinary HTTP requests that accept `text/event-stream`, the generated
-server sends a flushed SSE comment (`: keepalive\n\n`) every 15 seconds while
-waiting for service work. This keeps idle proxies from closing the connection.
+server sends an empty SSE comment every 15 seconds while waiting for service
+work and flushes it immediately. This keeps idle proxies from closing the connection.
 Regenerate and rebuild MCP servers with the matching runtime when upgrading
 Goa-AI so streaming starts after middleware accepts the request.
 

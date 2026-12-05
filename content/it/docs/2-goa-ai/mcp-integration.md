@@ -325,7 +325,7 @@ if err != nil {
 Usare `Listen` per ricevere una conferma seguita dalle modifiche accettate. Verificare il filtro confermato: i tipi non supportati possono essere omessi. L’applicazione implementa `handleResourceChange`, ricarica i dati interessati e rispetta l’annullamento. La perdita della connessione restituisce un errore; il caller non si riconnette automaticamente.
 
 Per le normali richieste HTTP che accettano `text/event-stream`, il server
-generato invia subito un commento SSE (`: keepalive\n\n`) ogni 15 secondi
+generato invia subito un commento SSE vuoto ogni 15 secondi
 mentre attende il servizio. In questo modo i proxy non chiudono la connessione
 per inattività. Quando aggiorni Goa-AI, rigenera e ricompila i server MCP con il
 runtime corrispondente, così lo streaming inizia dopo che il middleware ha

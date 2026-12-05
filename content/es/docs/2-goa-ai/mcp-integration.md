@@ -330,7 +330,7 @@ if err != nil {
 Use `Listen` para recibir una confirmación seguida de los cambios aceptados. Compruebe el filtro confirmado: puede omitir tipos no compatibles. La aplicación implementa `handleResourceChange`, vuelve a cargar los datos correspondientes y respeta la cancelación. Perder la conexión produce un error; el caller no se reconecta automáticamente.
 
 Para solicitudes HTTP ordinarias que aceptan `text/event-stream`, el servidor
-generado envía un comentario SSE (`: keepalive\n\n`) cada 15 segundos y lo
+generado envía un comentario SSE vacío cada 15 segundos y lo
 transmite de inmediato mientras espera al servicio. Así los proxies no cierran
 la conexión por inactividad. Al actualizar Goa-AI, regenera y recompila los
 servidores MCP con el runtime correspondiente para que el streaming comience
