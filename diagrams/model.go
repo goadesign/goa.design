@@ -220,36 +220,48 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 	// Chorus Architecture Diagram - Multi-agent coordination over MCP and Pulse
 	// =========================================================================
 
-	var _ = SoftwareSystem("Coding Agents", "Claude, Codex, and Gemini sessions coordinating at POST /mcp", func() {
+	var _ = SoftwareSystem("Coding Agents", "Coding sessions that share channels and send direct messages", func() {
 		External()
-		Tag("goa")
+		Tag("Application")
 		Uses("Chorus/Chorus Server", "Calls who, join, leave, send, and read")
+		Uses("Chorus/Chorus CLI", "Starts watches and receives printed messages")
 	})
 
-	var _ = SoftwareSystem("Browser & Local Tools", "People and local apps using chorus ui and loopback HTTP", func() {
+	var _ = SoftwareSystem("Browser & Local Tools", "People and local apps following work in the swarm", func() {
 		External()
-		Tag("goa")
-		Uses("Chorus/Chorus Server", "Reads swarm view and posts messages")
+		Tag("Application")
+		Uses("Chorus/Chorus Server", "Reads activity, posts messages, and marks history seen")
+	})
+
+	var _ = SoftwareSystem("Herdr Core", "Runs local agent terminals and reports their status", func() {
+		External()
+		Tag("Application")
 	})
 
 	var ChorusArchSystem = SoftwareSystem("Chorus", "Multi-agent coordination over MCP and Pulse", func() {
-		Container("Chorus Server", "Stateless MCP & dashboard server", "Goa-AI & Pulse", func() {
-			Tag("goa")
-			Uses("Swarm Control Plane", "Presence, topics, pins, watermarks, wakeups", func() { Tag("async") })
-			Uses("Message Streams", "Channel and direct message deltas")
-			Uses("Publication Lock", "Linearizes sequence numbers")
+		Container("Chorus CLI", "Waits for unread messages in the background and prints them", "Go", func() {
+			Tag("Application")
+			Uses("Chorus/Chorus Server", "Collects unread messages and confirms them after printing")
 		})
 
-		Container("Swarm Control Plane", "Replicated in-memory state", "Pulse rmap", func() {
-			Tag("store")
+		Container("Chorus Server", "Serves MCP tools, watch requests, and the dashboard", "Goa-AI & Pulse", func() {
+			Tag("Application")
+			Uses("Herdr Core", "Labels terminals, checks running programs, and wakes idle agents", func() { Tag("async") })
+			Uses("Swarm Control Plane", "Shares presence, subscriptions, pins, and read positions", func() { Tag("async") })
+			Uses("Message Streams", "Stores posts and reads unread messages")
+			Uses("Publication Lock", "Orders posts, watch confirmations, and dashboard acknowledgements")
 		})
 
-		Container("Message Streams", "Bounded append-only #channel and @agent logs", "Pulse streaming", func() {
-			Tag("queue")
+		Container("Swarm Control Plane", "Replicates swarm state, including agent and dashboard read positions", "Redis & Pulse rmap", func() {
+			Tag("Storage")
 		})
 
-		Container("Publication Lock", "1-slot leased lock per target", "Pulse semaphore", func() {
-			Tag("store")
+		Container("Message Streams", "Retains recent channel and direct messages", "Redis Streams & Pulse streaming", func() {
+			Tag("Stream")
+		})
+
+		Container("Publication Lock", "One lease per channel or direct-message inbox", "Redis & Pulse semaphore", func() {
+			Tag("Storage")
 		})
 	})
 
@@ -359,13 +371,16 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 			AutoLayout(RankLeftRight)
 		})
 
-		ContainerView(ChorusArchSystem, "ChorusArchitecture", "Chorus multi-agent coordination over MCP and Pulse", func() {
+		ContainerView(ChorusArchSystem, "ChorusArchitecture", "How agents and people use Chorus and how it stores messages and read positions", func() {
 			Add("Coding Agents")
 			Add("Browser & Local Tools")
+			Add("Herdr Core")
+			Add("Chorus CLI")
 			Add("Chorus Server")
 			Add("Swarm Control Plane")
 			Add("Message Streams")
 			Add("Publication Lock")
+			SystemBoundariesVisible()
 			AutoLayout(RankLeftRight)
 		})
 
@@ -380,5 +395,22 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 		})
 
 		ApplyGoaStyles()
+		Styles(func() {
+			// Give the diagram readable colors when it is opened as its own SVG.
+			ElementStyle("Application", func() {
+				Background("#24509a")
+				Color("#ffffff")
+			})
+			ElementStyle("Storage", func() {
+				Background("#58418a")
+				Color("#ffffff")
+				Shape(ShapeCylinder)
+			})
+			ElementStyle("Stream", func() {
+				Background("#126366")
+				Color("#ffffff")
+				Shape(ShapePipe)
+			})
+		})
 	})
 })
