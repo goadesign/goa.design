@@ -66,6 +66,59 @@ describe("Chorus interactive browser demo adapter", () => {
     ]);
   });
 
+  it("stores direct messages without making unavailable recipients active", async () => {
+    const simulatedActions = [];
+    win.setTimeout = (action) => simulatedActions.push(action);
+    const runSimulatedActions = () => {
+      for (const action of simulatedActions.splice(0)) action();
+    };
+    const view = () => win.fetch("/swarms/auth/view?wait=0").then((response) => response.json());
+    const send = (to, text) => win.fetch("/swarms/auth/messages", {
+      method: "POST",
+      body: JSON.stringify({ sender: "dana", kind: "human", to, text }),
+    });
+
+    const departedDM = await send("@qa", "Is somebody taking over?");
+    expect(departedDM.status).toBe(201);
+    expect((await departedDM.json()).target).toBe("@qa");
+
+    runSimulatedActions();
+    const afterDeparture = await view();
+    expect(afterDeparture.departed).toMatchObject([{ handle: "qa", gone: "left" }]);
+    expect(afterDeparture.agents.map(({ handle }) => handle)).not.toContain("qa");
+    expect(afterDeparture.inboxes.find(({ recipient }) => recipient === "qa")).toMatchObject({
+      read_seq: 0, behind: 1, messages: [expect.objectContaining({ text: "Is somebody taking over?" })],
+    });
+    expect(afterDeparture.inboxes.some(({ recipient }) => recipient === "dana")).toBe(false);
+
+    const otherInbox = await win.fetch("/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        id: 1,
+        params: { name: "send", arguments: { agent: "dana", to: "@Qa", text: "Message to another handle." } },
+      }),
+    });
+    expect((await otherInbox.json()).result.content[0].text).toBe("sent @Qa#1");
+    runSimulatedActions();
+    const afterCaseVariant = await view();
+    expect(afterCaseVariant.agents.map(({ handle }) => handle)).not.toContain("Qa");
+    expect(afterCaseVariant.inboxes.find(({ recipient }) => recipient === "Qa")).toMatchObject({
+      read_seq: 0, behind: 1, messages: [expect.objectContaining({ text: "Message to another handle." })],
+    });
+    expect(afterCaseVariant.inboxes.some(({ recipient }) => recipient === "dana")).toBe(false);
+
+    await send("@codex", "Can you review this?");
+    runSimulatedActions();
+    const afterReply = await view();
+    expect(afterReply.inboxes.find(({ recipient }) => recipient === "codex").read_seq).toBe(1);
+    expect(afterReply.inboxes.find(({ recipient }) => recipient === "dana").messages[0].sender).toBe("codex");
+
+    await send("@codex", "Follow-up before reset.");
+    win.ChorusDemoAdapter.resetDemo();
+    runSimulatedActions();
+    expect((await view()).inboxes.map(({ recipient }) => recipient)).toEqual(["claude"]);
+  });
+
   it("enforces human/service kind conflicts, routes reply_to watermarks and replies, follows goa-theme, and resets cleanly", async () => {
     expect(win.localStorage.getItem("chorus_seen:auth:dana")).toBeTruthy();
     expect(win.localStorage.getItem("chorus_handle:auth")).toBe("dana");

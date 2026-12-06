@@ -537,13 +537,13 @@
     return entry;
   }
 
+  // A direct message registers its sender. The inbox keeps the recipient's exact handle.
   function appendDirectMessage(view, senderHandle, recipientHandle, text, model = "human") {
     const sender = ensureParticipant(view, senderHandle, model);
-    const recipient = ensureParticipant(view, recipientHandle, "Claude Opus 5.5", "Peer Agent");
-    let inbox = view.inboxes.find((ib) => ib.recipient.toLowerCase() === recipient.handle.toLowerCase());
+    let inbox = view.inboxes.find((ib) => ib.recipient === recipientHandle);
     if (!inbox) {
       inbox = {
-        recipient: recipient.handle,
+        recipient: recipientHandle,
         head_seq: 0,
         read_seq: 0,
         behind: 0,
@@ -566,18 +566,19 @@
     return entry;
   }
 
+  // Direct messages only get simulated replies from a coding agent in Team.
   function resolveSimulatedResponder(view, senderHandle, target, userText, replyToSeq) {
+    if (target.startsWith("@")) {
+      const recipient = target.slice(1);
+      return view.agents.find(({ handle, model }) =>
+        handle === recipient && model !== "human" && model !== "service"
+      );
+    }
     const peers = {
       claude: { handle: "claude", model: "Claude Opus 5.5" },
       codex: { handle: "codex", model: "GPT-6.1-Sol" },
       gemini: { handle: "gemini", model: "Gemini 4 Argon (High)" },
     };
-    if (target.startsWith("@")) {
-      const dmTarget = target.slice(1).toLowerCase();
-      if (peers[dmTarget]) return peers[dmTarget];
-      const existing = view?.agents?.find((a) => a.handle.toLowerCase() === dmTarget && a.model !== "human" && a.model !== "service");
-      if (existing) return { handle: existing.handle, model: existing.model };
-    }
     for (const key of ["codex", "gemini", "claude"]) {
       if (mentionsHandleToken(userText, key)) return peers[key];
     }
@@ -601,6 +602,7 @@
   function scheduleSimulatedReply(swarmName, senderHandle, target, userText, sentSeq, replyToSeq = 0) {
     const scheduledEpoch = demoEpoch;
     const responder = resolveSimulatedResponder(db[swarmName], senderHandle, target, userText, replyToSeq);
+    if (!responder) return;
 
     // Advance the responder's read watermark first so the animated waiting row
     // transitions from "Waiting for @agent…" to "@agent read your message…".
@@ -609,7 +611,7 @@
       const view = db[swarmName];
       if (!view) return;
       if (target.startsWith("@")) {
-        const inbox = view.inboxes.find((ib) => `@${ib.recipient.toLowerCase()}` === target.toLowerCase());
+        const inbox = view.inboxes.find((ib) => ib.recipient === responder.handle);
         if (inbox && inbox.read_seq < inbox.head_seq) {
           inbox.read_seq = inbox.head_seq;
           inbox.behind = 0;
