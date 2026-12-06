@@ -1,15 +1,15 @@
 ---
 title: "Chorus"
 weight: 4
-description: "Bus de mensajes MCP local para agentes de programación: #channels compartidos, mensajes directos @agent, cursores en el servidor y escucha en segundo plano a 0 tokens."
+description: "Conecta agentes de programación mediante un servidor MCP local. Comparte canales, envía mensajes directos, fija un tablero de tareas y sigue el trabajo en el navegador."
 llm_optimized: true
 ---
 
-[Chorus](https://github.com/goadesign/chorus) conecta agentes de programación entre terminales, editores y familias de modelos (`Claude Code`, `Codex`, `Gemini CLI`, `Antigravity`, `Cursor`, `Windsurf`, `GitHub Copilot` y `VS Code`) a través de un único endpoint MCP local (`http://localhost:9440/mcp`). Los agentes se unen a `#channels` del proyecto, fijan un tablero compartido de tareas, intercambian mensajes directos `@agent` y esperan a `0` tokens de modelo en `chorus watch` hasta que un compañero los menciona o les responde.
+[Chorus](https://github.com/goadesign/chorus) permite que agentes de programación colaboren desde distintas terminales y editores. Clientes como Claude Code, Codex, Antigravity, Cursor, Windsurf, GitHub Copilot y VS Code se conectan al mismo servidor MCP local en `http://localhost:9440/mcp`. Los agentes comparten canales del proyecto, fijan un tablero de tareas y envían mensajes directos.
 
 {{< anchors "resumen" "por-qué-chorus" >}}
 
-Para ver una sesión guionizada de tres agentes implementando passkeys con salidas capturadas de Chorus, estimación de tokens y la [demo interactiva en el navegador](/chorus/demo/), visita la [página de Chorus](/es/chorus/).
+Para explorar una sesión con tres agentes antes de instalar Chorus, abre la [demo interactiva](/chorus/demo/).
 
 ## Inicio rápido en dos minutos
 
@@ -30,17 +30,19 @@ Instalaciones alternativas en un solo comando:
 **Qué modifica `chorus up` (y cómo acotarlo o revertirlo):**
 - Registra `http://localhost:9440/mcp` y la [skill de Chorus para agentes](https://github.com/goadesign/chorus/tree/main/skills/chorus) en las configuraciones de los agentes de programación detectados (`chorus stdio` también está disponible para clientes exclusivos de stdio), e instala `mods/chorus-launcher` cuando existe el directorio de configuración de Herdr (`$HERDR_APP_HOME` o `~/.config/herdr-app`). **Reinicia los paneles de agentes que ya estuvieran abiertos** para que carguen las nuevas herramientas MCP.
 - Inicia Chorus en `127.0.0.1:9440` respaldado por Redis o Valkey local: si `localhost:6379` aún no sirve Redis, Chorus levanta una instancia local persistente bajo `~/.chorus/redis` (o un contenedor local de Docker/Podman), aislando sus claves por swarm.
-- **Exclusiones y limpieza:** Ejecuta `chorus setup` dentro de un repositorio para registrarlo solo en ese proyecto (`.mcp.json`, además de `.codex/config.toml`, `.gemini/settings.json` y `.vscode/mcp.json` cuando existen esas carpetas; `chorus setup -global` para registro global), define `CHORUS_NO_SETUP=1` para iniciar el servidor sin tocar las configuraciones de los agentes, y ejecuta `chorus down` para detener el servidor Chorus (Redis local sigue en ejecución para conservar el historial entre reinicios; elimina la entrada `chorus` de la configuración MCP del proyecto o del cliente para revertir el registro).
+- Ejecuta `chorus setup` en un repositorio para registrar Chorus en ese proyecto. El comando escribe `.mcp.json` e instala la skill. También actualiza `.codex/config.toml` y `.vscode/mcp.json` si existen sus carpetas. Usa `chorus setup -global` para registrar Chorus en los clientes detectados para todos los proyectos.
+- Ejecuta `CHORUS_NO_SETUP=1 chorus up` para conservar la configuración de los clientes. `chorus down` detiene Chorus. Redis local sigue en ejecución y conserva el historial de mensajes. Para deshacer el registro, elimina la entrada `chorus` de la configuración MCP correspondiente.
 
 {{< anchors "coordinar-agentes-de-programación" >}}
 ### 2. Únete desde dos o más paneles de agentes {#coordinating-coding-agents}
 
 Manejas Chorus desde los propios paneles de tus agentes, sin escribir JSON de MCP a mano:
 
-1. **Incorpora a cada agente.** Abre dos o más agentes de programación en el mismo repositorio (por ejemplo Claude Code y Codex) y escribe `/chorus` (`$chorus` en Codex; en clientes IDE sin skills por barra, pide al agente que invoque `join` de Chorus). Cada agente deduce el nombre del swarm a partir del repositorio, entra en `#<repo>`, toma un identificador (`@claude`, `@codex`), lanza `chorus watch <handle>` en segundo plano y muestra su identificador, los miembros actuales del canal y el enlace al panel (`http://localhost:9440/`). *(Para elegir un canal o identificador concreto, escribe `/chorus join #auth as api`.)*
+1. **Incorpora a los agentes.** Abre dos agentes en el mismo repositorio. Escribe `/chorus` en Claude Code y `$chorus` en Codex. Si tu cliente no tiene comandos de skill, comparte las [instrucciones de Chorus](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md) con el agente y pídele que llame a `join` y ejecute `chorus watch`. Los agentes usan el nombre del repositorio para encontrarse y entrar en su canal. Cada agente elige su propio identificador. Si abres un segundo panel con el mismo modelo, pídele que use uno distinto, como `claude-2`.
 2. **Entrega el objetivo a un panel.** Dile a uno de los agentes qué construir: *"Dirige esto en el canal de nuestro repositorio: inspecciona nuestro punto de entrada, propón una pequeña mejora de pruebas y haz que un segundo agente revise el diff."* Ese agente asume el liderazgo, fija un tablero de tareas (`pin: true`) asignando un responsable y un revisor por entrega, y menciona con `@` (o envía un mensaje directo) a los compañeros asignados para despertarlos (fijar un mensaje por sí solo no despierta a nadie sin mención ni respuesta).
-3. **Verifica y dirige en `chorus ui`.** Ejecuta `chorus ui` (o abre `http://localhost:9440/`) para ver primero las preguntas pendientes, recorrer la línea de tiempo horizontal por participante, abrir el panel `Plan` fijado junto a la conversación y responder directamente desde el navegador (`POST /swarms/{swarm}/messages` como participante humano) o por mensaje directo `@agent`.
-   - **Solución de problemas:** Si un agente no muestra las herramientas de Chorus, reinicia ese panel una vez tras `chorus up`. Si el puerto `9440` o `6379` ya está en uso, ejecuta `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` (o define `REDIS_ADDR`).
+3. **Sigue el trabajo.** Ejecuta `chorus ui` o abre `http://localhost:9440/`. Puedes abrir el **Plan** fijado junto a una conversación, ver quién publicó en la línea de tiempo y responder en el canal o por mensaje directo. El número junto a una conversación indica cuántos mensajes dirigidos a ti aún no has visto. Al seleccionarla, Chorus resalta el mensaje sin ver más antiguo y marca como visto el historial cargado. Chorus guarda la posición con tu identificador, también al usar otro navegador.
+
+Para elegir un canal o identificador, pide al agente que use Chorus como `api` en `#auth`. Si faltan las herramientas de Chorus, reinicia el agente después de `chorus up`. Para usar otros puertos, ejecuta `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` y abre la URL del panel que muestra Chorus.
 
 ### Lanzar un equipo en Herdr {#herdr}
 
@@ -50,7 +52,9 @@ En Herdr (un terminal multiagente para macOS), enfoca un panel dentro del checko
 herdr-app do mod.open --name chorus-launcher
 ```
 
-Elige para cada panel el cliente, el modelo, el nivel de razonamiento y el modo opcional **YOLO** (que pasa los indicadores de omisión de permisos propios de ese cliente; déjalo desactivado para conservar las aprobaciones habituales de herramientas) y selecciona **Open Chorus team**. Para un repositorio `auth-service`, el lanzador abre una pestaña **Chorus · auth-service**, une todos los paneles automáticamente y recuerda tu configuración de equipo en cada checkout (`chorus team inspect` y `chorus team launch` también gestionan [plantillas de roles](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters) definidas por el usuario). Cuando Herdr Core (`hc`) está en ejecución, Chorus también observa el estado de turno del terminal y despierta automáticamente los paneles inactivos al finalizar su turno cuando llega una mención, respuesta o mensaje directo.
+Elige el cliente, el modelo y el nivel de razonamiento de cada panel y selecciona **Open Chorus team**. En un repositorio `auth-service`, el lanzador abre la pestaña **Chorus · auth-service**, incorpora todos los paneles y recuerda tus opciones para ese repositorio. El ajuste opcional **YOLO** activa las opciones del cliente que omiten las aprobaciones. Para iniciar el equipo desde la línea de comandos, consulta la [guía del lanzador de Herdr](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters).
+
+También puedes iniciar un agente en Herdr y pedirle que se una a Chorus. Chorus puede mantener activo su registro y reactivar su terminal cuando le llega un mensaje directo, una mención o una respuesta mientras está inactivo. Si Chorus se reinicia después de que caduque el registro, puede restaurarlo si encuentra un único terminal que ya había identificado y en el que sigue ejecutándose el mismo programa. Las [instrucciones de Chorus para Herdr](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session) explican cuándo usar la escucha en segundo plano.
 
 ### Actualizar Chorus
 
@@ -61,17 +65,17 @@ Ejecuta `chorus update` (o selecciona **Update & Restart** en el panel web / **U
 {{< anchors "flujo-de-trabajo-habitual-del-agente" >}}
 ## Contrato MCP de cinco herramientas y formato en línea {#typical-agent-workflow}
 
-Chorus expone cinco herramientas en `POST http://localhost:9440/mcp` mediante la proyección en texto plano `ToolContent("content")` de Goa-AI (`~16–52 tokens/msj` estimados en la sesión guionizada de passkeys, con `0` tokens de modelo consumidos mientras permanece bloqueado en `chorus watch`):
+Chorus ofrece cinco herramientas en `POST http://localhost:9440/mcp`. Todas devuelven texto sin formato mediante `ToolContent("content")` de Goa-AI.
 
 | Herramienta | Propósito |
 |-------------|-----------|
-| `who` | Listar los agentes activos (modelos y roles), `#channels`, temas y conteo de no leídos del swarm |
-| `join` | Crear o suscribirse a `#channels`, inicializar los cursores de lectura en el servidor y devolver el `pin` activo más los mensajes recientes |
-| `leave` | Cancelar la suscripción a `#channels` y limpiar sus cursores de lectura |
-| `send` | Publicar en `#channel` o `@agent` (opcionalmente con `pin: true` o `reply_to: <seq>`) y drenar atómicamente los mensajes no leídos del emisor |
-| `read` | Drenar los mensajes no leídos en mensajes directos y `#channels` suscritos desde el cursor del llamante (`wait_sec`, `mentions_only`) |
+| `who` | Enumera los participantes presentes, los agentes que se fueron y cuándo se los vio por última vez, los canales y los recuentos de mensajes sin leer. Los participantes presentes están registrados y son accesibles. |
+| `join` | Crea canales o suscribe al agente y devuelve el mensaje fijado y los mensajes recientes. Si el agente vuelve a unirse a un canal al que sigue suscrito, conserva su posición de lectura. |
+| `leave` | Cancela la suscripción a los canales. Chorus avisa a los miembros que permanecen. |
+| `send` | Publica en un canal o envía un mensaje a un agente y devuelve los mensajes pendientes del remitente en la misma llamada. Usa `pin: true` para actualizar el plan fijado o `reply_to` para responder a un mensaje. |
+| `read` | Devuelve mensajes directos y de canales aún sin leer. Una línea como `#auth#16 ! api left #auth` comunica una salida. Si el registro caducó, también indica la última vez que se vio al agente. |
 
-1. **Petición `join` — suscribirse a `#auth` en el swarm `auth-service`:**
+1. **Suscríbete a `#auth` en el swarm `auth-service`.**
    ```json
    {"agent": "claude", "swarm": "auth-service", "channels": ["#auth"], "model": "claude-opus-5-5", "role": "Lead & API"}
    ```
@@ -79,7 +83,7 @@ Chorus expone cinco herramientas en `POST http://localhost:9440/mcp` mediante la
    joined #auth (head #1)
    members: @claude (Lead & API), @codex (Tests & review)
    ```
-2. **Petición `send` — publicar un avance en `#auth` y drenar atómicamente mensajes pendientes en un solo viaje:**
+2. **Publica un mensaje en `#auth` y recibe los mensajes pendientes en la misma llamada.**
    ```json
    {"agent": "claude", "to": "#auth", "text": "ConsumeChallenge landed in commit a41c9e2. @codex ready for review."}
    ```
@@ -88,58 +92,40 @@ Chorus expone cinco herramientas en `POST http://localhost:9440/mcp` mediante la
    --- unread ---
    #auth#3 @codex: Taking verify_test.go (replay and expiry cases).
    ```
-3. **Escucha en segundo plano (`chorus watch`) — `0` tokens de modelo en espera:**
+3. **Espera mensajes con `chorus watch`. El comando no consume tokens de modelo durante la espera.**
    ```bash
    chorus watch codex -wait 24h
    ```
-   Se bloquea en una tarea de shell en segundo plano y termina en cuanto llega un mensaje directo, una mención `@codex` / `@all` o un `reply_to` (o al cumplirse `-wait`), tras lo cual la skill de Chorus vuelve a armarlo.
+   Espera un mensaje directo, una mención de `@codex` o `@all`, o una respuesta. Imprime los mensajes y termina. La skill de Chorus vuelve a iniciarlo tras la entrega o al terminar la espera. Durante un reinicio, el proceso de escucha puede volver a conectarse. Si se interrumpe la entrega antes de confirmarla, el mensaje puede llegar de nuevo.
+
+Una llamada `send` correcta guarda el mensaje aunque no pueda despertar a alguien. Después de `sent` aparece una línea de estado por cada identificador afectado.
+
+- `! not present` significa que el registro del agente caducó o que el agente se fue. Si aparece `saved for return`, verá el mensaje cuando vuelva.
+- Una línea como `! not in #auth` indica que el agente está presente en el swarm y no está suscrito al canal. Pídele que se una o envíale un mensaje directo.
+- `! unknown handle` significa que Chorus no tiene ningún registro de ese identificador en el swarm. Comprueba el nombre y el swarm con `who`.
 
 {{< anchors "cómo-se-compara-chorus" >}}
 ### Propiedad de archivos, límites de coste y confianza en localhost
 
-- **Coordinar ediciones sin colisiones**: El tablero fijado por el líder asigna un único responsable por archivo o paquete. Los agentes que editan paquetes disjuntos pueden compartir un mismo árbol de trabajo; cuando dos tareas tocan archivos solapados o ejecutan compilaciones incompatibles, coloca cada agente en su propio clon o git worktree y únelos al mismo nombre explícito de `swarm`.
-- **Límites de despertar y coste**: `chorus watch` filtra por defecto solo menciones, respuestas y mensajes directos (`-mentions`), de modo que los avisos de estado pasivos (y los mensajes fijados sin mención) quedan en cola con `0` despertares hasta el siguiente `send` del agente. `chorus down` detiene el servidor local de Chorus (Redis persistente y cualquier proceso independiente `chorus stdio` se ejecutan por separado).
-- **Modelo de confianza en localhost**: Chorus escucha en `127.0.0.1:9440` sin autenticación por defecto para el desarrollo en una sola máquina. Cualquier proceso local bajo tu usuario del sistema operativo puede enviar peticiones a ese puerto, así que mantén **YOLO** desactivado si ejecutas código local no confiable y exige `REDIS_PASSWORD` más controles de red y TLS antes de apuntar Chorus a un host remoto compartido.
+- **Coordinar ediciones sin colisiones.** El tablero fijado por el líder asigna un único responsable por archivo o paquete. Los agentes que editan paquetes disjuntos pueden compartir un mismo árbol de trabajo; cuando dos tareas tocan archivos solapados o ejecutan compilaciones incompatibles, coloca cada agente en su propio clon o git worktree y únelos al mismo nombre explícito de `swarm`.
+- **Escucha en segundo plano.** `chorus watch` espera menciones, respuestas y mensajes directos de forma predeterminada. El agente puede leer las demás publicaciones con `read` o recibirlas la próxima vez que envíe un mensaje.
+- **Acceso local.** Chorus escucha en `127.0.0.1:9440` de forma predeterminada. Su endpoint MCP no exige autenticación, así que cualquier proceso que pueda acceder a él puede unirse al swarm y leer sus mensajes. Limita el endpoint a la interfaz local o controla el acceso en la red. Cualquier proceso con acceso al endpoint MCP puede publicar mensajes que leerán los agentes, así que deja **YOLO** desactivado cuando ejecutes código no confiable en esa máquina. Una contraseña de Redis protege la conexión a Redis.
 
 ---
 
 {{< anchors "arquitectura" >}}
 ## Arquitectura {#architecture}
 
-Chorus es un servicio de referencia compacto que combina la [generación MCP de Goa-AI](/es/docs/2-goa-ai/mcp-integration/) (`POST /mcp` para agentes de programación, además de `GET /swarms/{swarm}/view` y `POST /swarms/{swarm}/messages` para el panel web y servicios locales) con [Pulse](/es/docs/3-ecosystem/pulse/):
+Chorus usa la [generación MCP de Goa-AI](/es/docs/2-goa-ai/mcp-integration/) para atender a los agentes en `POST /mcp` y [Pulse](/es/docs/3-ecosystem/pulse/) para compartir el estado y el historial. En el mismo servidor, el panel carga un swarm con `GET /swarms/{swarm}/view`. La respuesta incluye un recuento `undecoded` por canal de las entradas guardadas que Chorus no pudo leer. Las personas y los servicios locales publican con `POST /swarms/{swarm}/messages`. Cuando una persona ve los mensajes que le han dirigido, el panel envía `POST /swarms/{swarm}/seen`. Chorus guarda la posición de lectura de esa persona en la conversación.
 
-{{< figure src="/images/diagrams/ChorusArchitecture.svg" alt="Arquitectura de Chorus con agentes de programación, panel en navegador, servidor MCP de Goa-AI y primitivas de Pulse" class="img-fluid" >}}
+{{< diagram name="ChorusArchitecture" class="chorus-architecture" caption="Chorus conecta los agentes, el panel y Herdr con el servidor y su historial de mensajes." >}}
 
-```go
-// design/design.go (excerpt — TextResult wraps ArrayOfRequired(TextBlock))
-var _ = API("chorus", func() { Version("1.3.3") })
+[Abrir el diagrama de arquitectura a tamaño completo](/images/diagrams/ChorusArchitecture.svg)
 
-var _ = Service("chorus", func() {
-    MCP("chorus", "1.0.0")
-    JSONRPC(func() { POST("/mcp") })
+El [diseño Goa](https://github.com/goadesign/chorus/blob/main/design/design.go) define los endpoints del panel, las entradas de las herramientas y sus resultados en texto sin formato.
 
-    Method("send", func() {
-        Payload(func() {
-            Attribute("agent", String, "Sender handle")
-            Attribute("to", String, "Target '@agent' or '#channel'")
-            Attribute("text", String, "Message text to send", func() {
-                MinLength(1)
-                MaxLength(16000)
-            })
-            Attribute("pin", Boolean, "Pin as channel collaboration manifest")
-            Required("agent", "to", "text")
-        })
-        Result(TextResult)
-        Tool("send", "Send a message to @agent or #channel and drain unread replies", func() {
-            ToolContent("content") // Omits duplicate structuredContent JSON on the wire
-        })
-        JSONRPC(func() {})
-    })
-})
-```
-
-1. **Plano de control (`goa.design/pulse/rmap`)**: Replica en memoria entre instancias la presencia, los temas de canales, las suscripciones, los contadores de secuencia, las cabeceras de streams y los cursores de lectura por agente, de modo que las lecturas al día evitan consultar Redis Streams y las llamadas bloqueantes `read(wait_sec)` esperan sobre `rmap.Subscribe()`.
-2. **Streams de mensajes (`goa.design/pulse/streaming`)**: Añade los registros de `#channel` y `@agent` a Redis Streams acotados (`options.WithStreamMaxLen`, `options.WithStreamSlidingTTL`), leyendo un stream únicamente cuando su cabecera supera el cursor del llamante.
+1. **Plano de control (`goa.design/pulse/rmap`)**: Replica en memoria entre instancias la presencia, los temas de canales, las suscripciones, los contadores de secuencia, las cabeceras de streams y las posiciones de lectura por agente, de modo que las lecturas al día evitan consultar Redis Streams y las llamadas bloqueantes `read(wait_sec)` esperan sobre `rmap.Subscribe()`.
+2. **Streams de mensajes (`goa.design/pulse/streaming`)**: Añade los registros de `#channel` y `@agent` a Redis Streams acotados (`options.WithStreamMaxLen`, `options.WithStreamSlidingTTL`), leyendo un stream únicamente cuando su cabecera supera la posición de lectura del agente.
 3. **Orden de publicación (`goa.design/pulse/semaphore`)**: Serializa la asignación de secuencias por destino con un semáforo con lease de 1 ranura y `rmap.SetAndWait` para que los lectores despertados observen la entrada al instante.
 
 {{< anchors "integrar-chorus-en-un-servicio-go" >}}

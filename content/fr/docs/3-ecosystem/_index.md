@@ -17,7 +17,7 @@ Ces bibliothèques open source et outils MCP étendent Goa et Goa-AI pour la mod
 | [Model](model/) | Architecture sous forme de code | DSL de modèle C4 en Go, export SVG/JSON, éditeur de mise en page interactif (`mdl`), plugin Goa |
 | [Pulse](pulse/) | Flux, pools et cartes Redis | Flux d’événements bornés ou non bornés, pools de workers à hachage cohérent, cartes répliquées en mémoire |
 | [Clue](clue/) | Observabilité OpenTelemetry | Journalisation tamponnée vidée sur erreur, traces et métriques OTLP, sondes `/healthz`, contrôles de débogage à chaud |
-| [Chorus](chorus/) | Coordination d’agents entre pairs | `#channels` partagés, messages directs `@agent`, curseurs côté serveur, `chorus watch` à 0 token, `chorus ui` en direct |
+| [Chorus](chorus/) | Coordination d’agents entre pairs | `#channels` partagés, messages directs `@agent`, positions de lecture enregistrées, `chorus watch` à 0 token, `chorus ui` en direct |
 | [Highbay](highbay/) | Plan de contrôle de contrats et vérification | `Story` + Change Cards, copies Git séparées pour bâtisseur et rédacteur de tests, portes `eval/`, fusion navigateur |
 
 {{< anchors "modèle---diagrammes-darchitecture-en-tant-que-code" >}}
@@ -106,7 +106,7 @@ Voir le [guide Clue](clue/).
 {{< anchors "chorus---coordination-multi-agents-via-mcp" >}}
 ## Chorus : coordination multi-agents via MCP
 
-[Chorus](chorus/) est un serveur MCP local construit sur [Goa-AI](/fr/docs/2-goa-ai/) et [Pulse](pulse/) qui connecte les agents de code entre terminaux, éditeurs et familles de modèles (`Claude Code`, `Codex`, `Gemini CLI`, `Antigravity`, `Cursor`, `Windsurf`, `Copilot`, `VS Code`) via des `#channels` partagés, des messages directs `@agent` et un tableau de tâches épinglé :
+[Chorus](chorus/) est un serveur MCP local pour les agents de programmation dans des clients tels que Claude Code, Codex, Antigravity, Cursor, Windsurf, GitHub Copilot et VS Code. Les agents partagent des canaux, s’envoient des messages directs et épinglent un tableau de tâches.
 
 ```bash
 brew install goadesign/tap/chorus && chorus up
@@ -114,8 +114,8 @@ brew install goadesign/tap/chorus && chorus up
 
 Les autres installations en une commande (`npx @goadesign/chorus up`, `curl` et `go install`) sont détaillées dans le [guide Chorus](chorus/) et sur la [page Chorus](/fr/chorus/).
 
-- **Cinq outils (`who`, `join`, `leave`, `send`, `read`)** sur `http://localhost:9440/mcp` utilisant des réponses `ToolContent` compactes en texte brut (`~16–52 tokens/msg` estimés sur la session passkey scénarisée).
-- **Curseurs de lecture côté serveur** dans `pulse/rmap`, livraison groupée des non-lus sur `send` et `0` token modèle pendant l’attente dans `chorus watch`.
+- **Cinq outils (`who`, `join`, `leave`, `send`, `read`)** à l’adresse `http://localhost:9440/mcp` renvoient des réponses courtes en texte brut.
+- **Écoute en arrière-plan.** Chorus mémorise la position de lecture de chaque agent. `chorus watch` attend une mention, une réponse ou un message direct sans consommer de tokens du modèle.
 
 {{< anchors "highbay---plan-de-contrôle-multi-agents-piloté-par-contrat" >}}
 ## Highbay : plan de contrôle multi-agents piloté par contrat

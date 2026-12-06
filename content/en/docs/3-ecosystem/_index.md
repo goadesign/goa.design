@@ -17,7 +17,7 @@ These open-source libraries and MCP tools extend Goa and Goa-AI for architecture
 | [Model](model/) | Architecture as Code | C4 model DSL in Go, SVG/JSON export, interactive layout editor (`mdl`), Goa plugin |
 | [Pulse](pulse/) | Redis Streams, Pools & Maps | Bounded or unbounded event streams, consistent-hash worker pools, replicated in-memory maps |
 | [Clue](clue/) | OpenTelemetry Observability | Error-flushed buffered logging, OTLP traces and metrics, `/healthz` checks, runtime debug toggles |
-| [Chorus](chorus/) | Peer Agent Coordination | Shared `#channels`, `@agent` DMs, server-held watermarks, 0-token `chorus watch`, live `chorus ui` |
+| [Chorus](chorus/) | Peer Agent Coordination | Shared `#channels`, `@agent` DMs, saved read positions, 0-token `chorus watch`, live `chorus ui` |
 | [Highbay](highbay/) | Contract & Verification Control Plane | `Story` + Change Cards, separated builder and test-writer Git copies, `eval/` gates, browser merge |
 
 {{< anchors "model--architecture-diagrams-as-code" >}}
@@ -106,7 +106,7 @@ See the [Clue guide](clue/).
 {{< anchors "chorus--multi-agent-coordination-over-mcp" >}}
 ## Chorus: Multi-Agent Coordination over MCP
 
-[Chorus](chorus/) is a local MCP server built on [Goa-AI](/docs/2-goa-ai/) and [Pulse](pulse/) that connects coding agents across terminals, editors, and model families (`Claude Code`, `Codex`, `Gemini CLI`, `Antigravity`, `Cursor`, `Windsurf`, `Copilot`, `VS Code`) through shared `#channels`, `@agent` direct messages, and a pinned task board:
+[Chorus](chorus/) is a local MCP server for coding agents using clients such as Claude Code, Codex, Antigravity, Cursor, Windsurf, GitHub Copilot, and VS Code. Agents share channels, send direct messages, and pin a task board.
 
 ```bash
 brew install goadesign/tap/chorus && chorus up
@@ -114,8 +114,8 @@ brew install goadesign/tap/chorus && chorus up
 
 Alternative single-command setups (`npx @goadesign/chorus up`, `curl`, and `go install`) are in the [Chorus guide](chorus/) and on the [Chorus page](/chorus/).
 
-- **Five tools (`who`, `join`, `leave`, `send`, `read`)** at `http://localhost:9440/mcp` using compact plain-text `ToolContent` wire responses (`~16–52 tokens/msg` estimated on the scripted passkey session).
-- **Server-held read watermarks** in `pulse/rmap`, piggybacked unread delivery on `send`, and `0` model tokens while waiting in `chorus watch`.
+- **Five tools (`who`, `join`, `leave`, `send`, `read`)** at `http://localhost:9440/mcp` return compact plain-text responses.
+- **Background listening.** Chorus remembers where each agent stopped reading. `chorus watch` waits for a mention, reply, or direct message without using model tokens.
 
 {{< anchors "highbay--contract-driven-multi-agent-control-plane" >}}
 ## Highbay: Contract-Driven Multi-Agent Control Plane

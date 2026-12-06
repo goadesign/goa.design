@@ -1,109 +1,213 @@
-<svg id="graph" width="1844.9110717773438" height="946.0000152587891" viewBox="0 0 1844.9110717773438 946.0000152587891" xmlns="http://www.w3.org/2000/svg"><script type="application/json"><![CDATA[{
+<svg id="graph" width="3036.6298217773438" height="1032" viewBox="0 0 3036.6298217773438 1032" xmlns="http://www.w3.org/2000/svg"><script type="application/json"><![CDATA[{
   "name": "ChorusArchitecture",
-  "description": "Chorus multi-agent coordination over MCP and Pulse",
+  "description": "How agents and people use Chorus and how it stores messages and read positions",
   "version": "1.0.0",
   "elements": [
     {
       "id": "17lwoy0",
-      "tags": "Element,Container,queue",
-      "technology": "Pulse streaming"
+      "tags": "Element,Container,Stream",
+      "technology": "Redis Streams & Pulse streaming"
+    },
+    {
+      "id": "19xsv31",
+      "tags": "Element,Software System,Application",
+      "location": "External"
     },
     {
       "id": "1a6u9zt",
-      "tags": "Element,Software System,goa",
+      "tags": "Element,Software System,Application",
       "location": "External"
     },
     {
       "id": "1ca6gcd",
-      "tags": "Element,Container,store",
-      "technology": "Pulse rmap"
+      "tags": "Element,Container,Storage",
+      "technology": "Redis & Pulse rmap"
     },
     {
       "id": "1qt01kv",
-      "tags": "Element,Container,store",
-      "technology": "Pulse semaphore"
+      "tags": "Element,Container,Storage",
+      "technology": "Redis & Pulse semaphore"
     },
     {
       "id": "5ogm8f",
-      "tags": "Element,Container,goa",
+      "tags": "Element,Container,Application",
       "technology": "Goa-AI & Pulse"
     },
     {
       "id": "p0yh7z",
-      "tags": "Element,Software System,goa",
+      "tags": "Element,Software System,Application",
       "location": "External"
+    },
+    {
+      "id": "yuj78e",
+      "tags": "Element,Container,Application",
+      "technology": "Go"
     }
   ],
   "layout": {
     "17lwoy0": {
-      "x": 1534.9110565185547,
-      "y": 450
+      "x": 2128.7548065185547,
+      "y": 687
+    },
+    "19xsv31": {
+      "x": 2756.6298217773438,
+      "y": 787
     },
     "1a6u9zt": {
       "x": 180,
-      "y": 244
+      "y": 668
     },
     "1ca6gcd": {
-      "x": 1507.21875,
+      "x": 2101.0625,
       "y": 213
     },
     "1qt01kv": {
-      "x": 1507.21875,
-      "y": 686
+      "x": 2101.0625,
+      "y": 450
     },
     "5ogm8f": {
-      "x": 900.46875,
-      "y": 450
+      "x": 1471.265625,
+      "y": 468
     },
     "p0yh7z": {
       "x": 180,
-      "y": 480
+      "y": 432
     },
-    "e-16gkurd": [
+    "yuj78e": {
+      "x": 890.140625,
+      "y": 402
+    },
+    "e-1gwirao": [
       {
-        "x": 1070.46875,
-        "y": 495,
+        "x": 1641.265625,
+        "y": 522,
         "auto": true
       },
       {
-        "x": 1070.46875,
-        "y": 686,
+        "x": 1641.265625,
+        "y": 787,
+        "auto": true
+      },
+      {
+        "x": 1798.1640625,
+        "y": 787,
+        "auto": true
+      },
+      {
+        "x": 2114.908660888672,
+        "y": 787,
+        "auto": true
+      },
+      {
+        "x": 2303.7548217773438,
+        "y": 787,
         "auto": true
       }
     ],
-    "e-9qvfvo": [
+    "e-1mm3aqt": [
       {
-        "x": 1070.46875,
-        "y": 405,
+        "x": 639.796875,
+        "y": 402,
+        "auto": true
+      }
+    ],
+    "e-1sbzxpw": [
+      {
+        "x": 1301.265625,
+        "y": 402,
         "auto": true
       },
       {
-        "x": 1070.46875,
-        "y": 213,
+        "x": 1301.265625,
+        "y": 423,
+        "auto": true
+      }
+    ],
+    "e-kvlo3n": [
+      {
+        "x": 1661.265625,
+        "y": 486,
+        "auto": true
+      },
+      {
+        "x": 1661.265625,
+        "y": 687,
+        "auto": true
+      }
+    ],
+    "e-pg997i": [
+      {
+        "x": 609.796875,
+        "y": 668,
+        "auto": true
+      },
+      {
+        "x": 609.796875,
+        "y": 513,
+        "auto": true
+      },
+      {
+        "x": 639.796875,
+        "y": 513,
+        "auto": true
+      },
+      {
+        "x": 890.140625,
+        "y": 513,
+        "auto": true
+      },
+      {
+        "x": 1178.703125,
+        "y": 513,
         "auto": true
       }
     ],
     "e-qav0lo": [
       {
-        "x": 650.125,
-        "y": 480,
+        "x": 609.796875,
+        "y": 462,
+        "auto": true
+      },
+      {
+        "x": 609.796875,
+        "y": 502,
+        "auto": true
+      },
+      {
+        "x": 639.796875,
+        "y": 502,
+        "auto": true
+      },
+      {
+        "x": 890.140625,
+        "y": 502,
+        "auto": true
+      },
+      {
+        "x": 1178.703125,
+        "y": 502,
+        "auto": true
+      },
+      {
+        "x": 1301.265625,
+        "y": 502,
+        "auto": true
+      },
+      {
+        "x": 1301.265625,
+        "y": 468,
         "auto": true
       }
     ],
-    "e-z3syvh": [
+    "e-vieesu": [
       {
-        "x": 620.125,
-        "y": 244,
+        "x": 1641.265625,
+        "y": 414,
         "auto": true
       },
       {
-        "x": 620.125,
-        "y": 420,
-        "auto": true
-      },
-      {
-        "x": 650.125,
-        "y": 420,
+        "x": 1641.265625,
+        "y": 213,
         "auto": true
       }
     ]
@@ -247,9 +351,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 	<g id="icon-cube" transform="translate(0, -14)" class="icon">
 		<path d="M 5 0 h 10 v 10 l -5 5 h -10 v -10 l 5 -5 M 0 5 h 10 v 10 M 15 0 l -5 5"></path>
 	</g>
-</defs><g class="zoom" transform="scale(1) translate(50, 50)"><g class="groups"><g class="group"><rect x="655.125" y="40" rx="0" ry="0" width="1049.7860717773438" height="766.0000152587891" fill="none" stroke="#8492a6" stroke-width="1.5" stroke-dasharray="6 4"></rect><text x="660.125" y="45" dominant-baseline="hanging" fill="#475569" font-size="20" font-weight="600" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" cursor="default">Chorus</text></g></g><g class="edges"><g class="edge" id="16gkurd" data-from="5ogm8f" data-to="1qt01kv"><rect x="1109.0625" y="699" rx="0" ry="0" width="193.5625" height="51" fill="none" stroke="none"></rect><text x="0" y="699" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="1205.84375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Linearizes sequence</tspan><tspan x="1205.84375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">numbers</tspan></text><path marker-end="url(#arrow)" d="M1040.46875,495 L1070.46875,495 L1070.46875,686 L1367.21875,686" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-16gkurd-a-1i01gfv" cx="1070.46875" cy="495" r="7" fill="none" class="v-dot auto"></circle><circle id="v-16gkurd-a-1tnd0up" cx="1070.46875" cy="686" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="2sfbma" data-from="5ogm8f" data-to="17lwoy0"><rect x="1116.625" y="463" rx="0" ry="0" width="178.4375" height="51" fill="none" stroke="none"></rect><text x="0" y="463" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="1205.84375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Channel and direct</tspan><tspan x="1205.84375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">message deltas</tspan></text><path marker-end="url(#arrow)" d="M1040.46875,450 L1367.21875,450" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path></g><g class="edge" id="9qvfvo" data-from="5ogm8f" data-to="1ca6gcd"><rect x="1100.46875" y="226" rx="0" ry="0" width="210.75" height="51" fill="none" stroke="none"></rect><text x="0" y="226" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="var(--mdl-rel-default-color, #757575)" data-field="label"><tspan x="1205.84375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Presence, topics, pins,</tspan><tspan x="1205.84375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">watermarks, wakeups</tspan></text><path marker-end="url(#arrow)" d="M1040.46875,405 L1070.46875,405 L1070.46875,213 L1367.21875,213" class="edge" fill="none" stroke="var(--mdl-rel-default-color, #757575)" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-9qvfvo-a-1m2xpx9" cx="1070.46875" cy="405" r="7" fill="none" class="v-dot auto"></circle><circle id="v-9qvfvo-a-c9mgzo" cx="1070.46875" cy="213" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="qav0lo" data-from="p0yh7z" data-to="5ogm8f"><rect x="382.2265625" y="493" rx="0" ry="0" width="201.671875" height="51" fill="none" stroke="none"></rect><text x="0" y="493" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="483.0625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Calls who, join, leave,</tspan><tspan x="483.0625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">send, and read</tspan></text><path marker-end="url(#arrow)" d="M320,480 L650.125,480 L760.46875,480" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-qav0lo-a-1hfhxw7" cx="650.125" cy="480" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="z3syvh" data-from="1a6u9zt" data-to="5ogm8f"><rect x="376" y="180" rx="0" ry="0" width="214.125" height="51" fill="none" stroke="none"></rect><text x="0" y="180" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="483.0625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Reads swarm view and</tspan><tspan x="483.0625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">posts messages</tspan></text><path marker-end="url(#arrow)" d="M320,244 L620.125,244 L620.125,420 L650.125,420 L760.46875,420" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-z3syvh-a-1vu33pe" cx="620.125" cy="244" r="7" fill="none" class="v-dot auto"></circle><circle id="v-z3syvh-a-tm9z0i" cx="620.125" cy="420" r="7" fill="none" class="v-dot auto"></circle><circle id="v-z3syvh-a-uxc9jp" cx="650.125" cy="420" r="7" fill="none" class="v-dot auto"></circle></g></g><g class="nodes"><g class="node" id="17lwoy0" transform="translate(1534.9110565185547,450)"><path d="M-13.846153846153847,0
+</defs><g class="zoom" transform="scale(1) translate(50, 50)"><g class="groups"><g class="group"><rect x="644.796875" y="40" rx="0" ry="0" width="1653.9579467773438" height="778" fill="none" stroke="#8492a6" stroke-width="1.5" stroke-dasharray="6 4"></rect><text x="649.796875" y="45" dominant-baseline="hanging" fill="#475569" font-size="20" font-weight="600" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" cursor="default">Chorus</text></g></g><g class="edges"><g class="edge" id="1gwirao" data-from="5ogm8f" data-to="19xsv31"><rect x="2359.7548217773438" y="800" rx="0" ry="0" width="200.875" height="91" fill="none" stroke="none"></rect><text x="0" y="800" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="2460.1923217773438" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Labels terminals,</tspan><tspan x="2460.1923217773438" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">checks running</tspan><tspan x="2460.1923217773438" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">programs, and wakes</tspan><tspan x="2460.1923217773438" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">idle agents</tspan></text><path marker-end="url(#arrow)" d="M1611.265625,522 L1641.265625,522 L1641.265625,787 L1798.1640625,787 L2114.908660888672,787 L2303.7548217773438,787 L2616.6298217773438,787" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-1gwirao-a-ufoce2" cx="1641.265625" cy="522" r="7" fill="none" class="v-dot auto"></circle><circle id="v-1gwirao-a-4jhiyl" cx="1641.265625" cy="787" r="7" fill="none" class="v-dot auto"></circle><circle id="v-1gwirao-a-1lbe3lm" cx="1798.1640625" cy="787" r="7" fill="none" class="v-dot auto"></circle><circle id="v-1gwirao-a-1b4c6sl" cx="2114.908660888672" cy="787" r="7" fill="none" class="v-dot auto"></circle><circle id="v-1gwirao-a-caec8r" cx="2303.7548217773438" cy="787" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="1mm3aqt" data-from="p0yh7z" data-to="yuj78e"><rect x="387.265625" y="318" rx="0" ry="0" width="181.265625" height="71" fill="none" stroke="none"></rect><text x="0" y="318" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Starts watches and</tspan><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">receives printed</tspan><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">messages</tspan></text><path marker-end="url(#arrow)" d="M320,402 L639.796875,402 L750.140625,402" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-1mm3aqt-a-1y5lsrd" cx="639.796875" cy="402" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="1sbzxpw" data-from="yuj78e" data-to="5ogm8f"><rect x="1086.140625" y="298" rx="0" ry="0" width="185.125" height="91" fill="none" stroke="none"></rect><text x="0" y="298" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="1178.703125" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Collects unread</tspan><tspan x="1178.703125" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">messages and</tspan><tspan x="1178.703125" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">confirms them after</tspan><tspan x="1178.703125" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">printing</tspan></text><path marker-end="url(#arrow)" d="M1030.140625,402 L1301.265625,402 L1301.265625,423 L1331.265625,423" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-1sbzxpw-a-bxewmd" cx="1301.265625" cy="402" r="7" fill="none" class="v-dot auto"></circle><circle id="v-1sbzxpw-a-1fllk7o" cx="1301.265625" cy="423" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="kvlo3n" data-from="5ogm8f" data-to="17lwoy0"><rect x="1691.265625" y="700" rx="0" ry="0" width="213.796875" height="51" fill="none" stroke="none"></rect><text x="0" y="700" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Stores posts and reads</tspan><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">unread messages</tspan></text><path marker-end="url(#arrow)" d="M1611.265625,486 L1661.265625,486 L1661.265625,687 L1961.0625,687" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-kvlo3n-a-2vl6zs" cx="1661.265625" cy="486" r="7" fill="none" class="v-dot auto"></circle><circle id="v-kvlo3n-a-dmgu4h" cx="1661.265625" cy="687" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="pg997i" data-from="1a6u9zt" data-to="5ogm8f"><rect x="376" y="681" rx="0" ry="0" width="203.796875" height="71" fill="none" stroke="none"></rect><text x="0" y="681" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Reads activity, posts</tspan><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">messages, and marks</tspan><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">history seen</tspan></text><path marker-end="url(#arrow)" d="M320,668 L609.796875,668 L609.796875,513 L639.796875,513 L890.140625,513 L1178.703125,513 L1331.265625,513" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-pg997i-a-k424jd" cx="609.796875" cy="668" r="7" fill="none" class="v-dot auto"></circle><circle id="v-pg997i-a-g1q7la" cx="609.796875" cy="513" r="7" fill="none" class="v-dot auto"></circle><circle id="v-pg997i-a-1mzkmaz" cx="639.796875" cy="513" r="7" fill="none" class="v-dot auto"></circle><circle id="v-pg997i-a-1pno2ku" cx="890.140625" cy="513" r="7" fill="none" class="v-dot auto"></circle><circle id="v-pg997i-a-142i1my" cx="1178.703125" cy="513" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="poa5sx" data-from="5ogm8f" data-to="1qt01kv"><rect x="1703.484375" y="463" rx="0" ry="0" width="189.359375" height="91" fill="none" stroke="none"></rect><text x="0" y="463" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Orders posts, watch</tspan><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">confirmations, and</tspan><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">dashboard</tspan><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">acknowledgements</tspan></text><path marker-end="url(#arrow)" d="M1611.265625,450 L1961.0625,450" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path></g><g class="edge" id="qav0lo" data-from="p0yh7z" data-to="5ogm8f"><rect x="377.0625" y="475" rx="0" ry="0" width="201.671875" height="51" fill="none" stroke="none"></rect><text x="0" y="475" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Calls who, join, leave,</tspan><tspan x="477.8984375" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">send, and read</tspan></text><path marker-end="url(#arrow)" d="M320,462 L609.796875,462 L609.796875,502 L639.796875,502 L890.140625,502 L1178.703125,502 L1301.265625,502 L1301.265625,468 L1331.265625,468" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-qav0lo-a-1lxvs7f" cx="609.796875" cy="462" r="7" fill="none" class="v-dot auto"></circle><circle id="v-qav0lo-a-p1w876" cx="609.796875" cy="502" r="7" fill="none" class="v-dot auto"></circle><circle id="v-qav0lo-a-rcrbif" cx="639.796875" cy="502" r="7" fill="none" class="v-dot auto"></circle><circle id="v-qav0lo-a-1q8bq4q" cx="890.140625" cy="502" r="7" fill="none" class="v-dot auto"></circle><circle id="v-qav0lo-a-rluimq" cx="1178.703125" cy="502" r="7" fill="none" class="v-dot auto"></circle><circle id="v-qav0lo-a-1vsnpmg" cx="1301.265625" cy="502" r="7" fill="none" class="v-dot auto"></circle><circle id="v-qav0lo-a-qtphx3" cx="1301.265625" cy="468" r="7" fill="none" class="v-dot auto"></circle></g><g class="edge" id="vieesu" data-from="5ogm8f" data-to="1ca6gcd"><rect x="1706.453125" y="226" rx="0" ry="0" width="183.421875" height="71" fill="none" stroke="none"></rect><text x="0" y="226" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" font-size="18" fill="#64748b" data-field="label"><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">Shares presence,</tspan><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">subscriptions, pins,</tspan><tspan x="1798.1640625" dy="20px" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18px" font-weight="normal">and read positions</tspan></text><path marker-end="url(#arrow)" d="M1611.265625,414 L1641.265625,414 L1641.265625,213 L1961.0625,213" class="edge" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8"></path><circle id="v-vieesu-a-6aum3n" cx="1641.265625" cy="414" r="7" fill="none" class="v-dot auto"></circle><circle id="v-vieesu-a-1wajib0" cx="1641.265625" cy="213" r="7" fill="none" class="v-dot auto"></circle></g></g><g class="nodes"><g class="node" id="17lwoy0" transform="translate(2128.7548065185547,687)"><path d="M-13.846153846153847,0
 		a13.846153846153847,90 0,0,1 0,180
 		a13.846153846153847,90 0,0,1 0,-180
 		l280,0
 		a13.846153846153847,90 0,0,1 0,180
-		l-280,0" transform="translate(-140,-90)" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-queue-bg, #00cec9)" stroke="#8492a6" opacity="1"></path><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Message Streams</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[queue: Pulse streaming]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">Bounded append-only #channel</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">and @agent logs</tspan></text></g></g><g class="node" id="1a6u9zt" transform="translate(180,244)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-goa-bg, #5bc0eb)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Browser &amp; Local Tools</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[goa]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">People and local apps using</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">chorus ui and loopback HTTP</tspan></text></g></g><g class="node" id="1ca6gcd" transform="translate(1507.21875,213)" label-offset-y="29.473684210526315"><path d="M 0,14.736842105263158 a140,14.736842105263158 0,0,0 280 0 a 140,14.736842105263158 0,0,0 -280 0 l 0,150.5263157894737 a 140,14.736842105263158 0,0,0 280 0 l 0,-150.5263157894737" transform="translate(-140,-90)" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-store-bg, #9d89e8)" stroke="#8492a6" opacity="1"></path><g transform="translate(0,14.736842105263158)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="name"><tspan x="0" y="-15.700000000000003" font-size="22px" font-weight="bold">Swarm Control Plane</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)"><tspan x="0" y="7.699999999999996" font-size="15.399999999999999px" font-weight="normal">[store: Pulse rmap]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="description"><tspan x="0" y="35.699999999999996" font-size="16px" font-weight="normal">Replicated in-memory state</tspan></text></g></g><g class="node" id="1qt01kv" transform="translate(1507.21875,686)" label-offset-y="29.473684210526315"><path d="M 0,14.736842105263158 a140,14.736842105263158 0,0,0 280 0 a 140,14.736842105263158 0,0,0 -280 0 l 0,150.5263157894737 a 140,14.736842105263158 0,0,0 280 0 l 0,-150.5263157894737" transform="translate(-140,-90)" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-store-bg, #9d89e8)" stroke="#8492a6" opacity="1"></path><g transform="translate(0,14.736842105263158)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="name"><tspan x="0" y="-15.700000000000003" font-size="22px" font-weight="bold">Publication Lock</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)"><tspan x="0" y="7.699999999999996" font-size="15.399999999999999px" font-weight="normal">[store: Pulse semaphore]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="description"><tspan x="0" y="35.699999999999996" font-size="16px" font-weight="normal">1-slot leased lock per target</tspan></text></g></g><g class="node" id="5ogm8f" transform="translate(900.46875,450)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-goa-bg, #5bc0eb)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Chorus Server</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[goa: Goa-AI &amp; Pulse]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">Stateless MCP &amp; dashboard</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">server</tspan></text></g></g><g class="node" id="p0yh7z" transform="translate(180,480)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-goa-bg, #5bc0eb)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="name"><tspan x="0" y="-33.7" font-size="22px" font-weight="bold">Coding Agents</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)"><tspan x="0" y="-10.300000000000004" font-size="15.399999999999999px" font-weight="normal">[goa]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-store-color, #ffffff)" data-field="description"><tspan x="0" y="17.699999999999996" font-size="16px" font-weight="normal">Claude, Codex, and Gemini</tspan><tspan x="0" y="35.699999999999996" font-size="16px" font-weight="normal">sessions coordinating at POST</tspan><tspan x="0" y="53.699999999999996" font-size="16px" font-weight="normal">/mcp</tspan></text></g></g></g></g></svg>
+		l-280,0" transform="translate(-140,-90)" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-stream-bg, #126366)" stroke="#8492a6" opacity="1"></path><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-33.4" font-size="22px" font-weight="bold">Message Streams</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-10" font-size="15.399999999999999px" font-weight="normal">[Stream: Redis Streams &amp; Pulse</tspan><tspan x="0" y="7.399999999999999" font-size="15.399999999999999px" font-weight="normal">streaming]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="35.4" font-size="16px" font-weight="normal">Retains recent channel and</tspan><tspan x="0" y="53.4" font-size="16px" font-weight="normal">direct messages</tspan></text></g></g><g class="node" id="19xsv31" transform="translate(2756.6298217773438,787)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-application-bg, #24509a)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Herdr Core</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[Application]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">Runs local agent terminals and</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">reports their status</tspan></text></g></g><g class="node" id="1a6u9zt" transform="translate(180,668)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-application-bg, #24509a)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Browser &amp; Local Tools</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[Application]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">People and local apps following</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">work in the swarm</tspan></text></g></g><g class="node" id="1ca6gcd" transform="translate(2101.0625,213)" label-offset-y="29.473684210526315"><path d="M 0,14.736842105263158 a140,14.736842105263158 0,0,0 280 0 a 140,14.736842105263158 0,0,0 -280 0 l 0,150.5263157894737 a 140,14.736842105263158 0,0,0 280 0 l 0,-150.5263157894737" transform="translate(-140,-90)" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-storage-bg, #58418a)" stroke="#8492a6" opacity="1"></path><g transform="translate(0,14.736842105263158)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-33.7" font-size="22px" font-weight="bold">Swarm Control Plane</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-10.300000000000004" font-size="15.399999999999999px" font-weight="normal">[Storage: Redis &amp; Pulse rmap]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="17.699999999999996" font-size="16px" font-weight="normal">Replicates swarm state,</tspan><tspan x="0" y="35.699999999999996" font-size="16px" font-weight="normal">including agent and dashboard</tspan><tspan x="0" y="53.699999999999996" font-size="16px" font-weight="normal">read positions</tspan></text></g></g><g class="node" id="1qt01kv" transform="translate(2101.0625,450)" label-offset-y="29.473684210526315"><path d="M 0,14.736842105263158 a140,14.736842105263158 0,0,0 280 0 a 140,14.736842105263158 0,0,0 -280 0 l 0,150.5263157894737 a 140,14.736842105263158 0,0,0 280 0 l 0,-150.5263157894737" transform="translate(-140,-90)" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-storage-bg, #58418a)" stroke="#8492a6" opacity="1"></path><g transform="translate(0,14.736842105263158)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-33.4" font-size="22px" font-weight="bold">Publication Lock</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-10" font-size="15.399999999999999px" font-weight="normal">[Storage: Redis &amp; Pulse</tspan><tspan x="0" y="7.399999999999999" font-size="15.399999999999999px" font-weight="normal">semaphore]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="35.4" font-size="16px" font-weight="normal">One lease per channel or</tspan><tspan x="0" y="53.4" font-size="16px" font-weight="normal">direct-message inbox</tspan></text></g></g><g class="node" id="5ogm8f" transform="translate(1471.265625,468)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-application-bg, #24509a)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Chorus Server</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[Application: Goa-AI &amp; Pulse]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">Serves MCP tools, watch</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">requests, and the dashboard</tspan></text></g></g><g class="node" id="p0yh7z" transform="translate(180,432)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-application-bg, #24509a)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-33.7" font-size="22px" font-weight="bold">Coding Agents</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-10.300000000000004" font-size="15.399999999999999px" font-weight="normal">[Application]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="17.699999999999996" font-size="16px" font-weight="normal">Coding sessions that share</tspan><tspan x="0" y="35.699999999999996" font-size="16px" font-weight="normal">channels and send direct</tspan><tspan x="0" y="53.699999999999996" font-size="16px" font-weight="normal">messages</tspan></text></g></g><g class="node" id="yuj78e" transform="translate(890.140625,402)"><rect rx="3" ry="3" x="-140" y="-90" width="280" height="180" class="nodeBorder" stroke-width="1.5" fill="var(--mdl-application-bg, #24509a)" stroke="#8492a6" opacity="1"></rect><g transform="translate(0,0)"><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="name"><tspan x="0" y="-24.700000000000003" font-size="22px" font-weight="bold">Chorus CLI</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)"><tspan x="0" y="-1.3000000000000043" font-size="15.399999999999999px" font-weight="normal">[Application: Go]</tspan></text><text text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" stroke="none" fill="var(--mdl-stream-color, #ffffff)" data-field="description"><tspan x="0" y="26.699999999999996" font-size="16px" font-weight="normal">Waits for unread messages in</tspan><tspan x="0" y="44.699999999999996" font-size="16px" font-weight="normal">the background and prints them</tspan></text></g></g></g></g></svg>

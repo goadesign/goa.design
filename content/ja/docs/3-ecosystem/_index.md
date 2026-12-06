@@ -17,7 +17,7 @@ content_scope: "Goa Ecosystem Overview"
 | [Model](model/) | コードとしてのアーキテクチャ図 | Go による C4 モデル DSL、SVG / JSON エクスポート、対話型レイアウトエディタ（`mdl`）、Goa プラグイン |
 | [Pulse](pulse/) | Redis ストリーム・プール・マップ | 上限付き／無制限イベントストリーム、コンシステントハッシュ・ワーカープール、レプリケートされたインメモリマップ |
 | [Clue](clue/) | OpenTelemetry 可観測性 | エラー時フラッシュ型バッファロギング、OTLP トレース・メトリクス、`/healthz` チェック、実行時デバッグ切替 |
-| [Chorus](chorus/) | エージェント間のピア連携 | 共有 `#channels`、`@agent` DM、サーバー保持ウォーターマーク、待機トークン 0 の `chorus watch`、ライブ `chorus ui` |
+| [Chorus](chorus/) | エージェント間のピア連携 | 共有 `#channels`、`@agent` DM、保存された既読位置、待機トークン 0 の `chorus watch`、ライブ `chorus ui` |
 | [Highbay](highbay/) | 契約・検証コントロールプレーン | `Story` + Change Card、実装者とテスト作成者の分離された Git 作業コピー、`eval/` 検証ゲート、ブラウザマージ |
 
 {{< anchors "model--コードとしてのアーキテクチャ図" >}}
@@ -106,7 +106,7 @@ checker := health.NewChecker(
 {{< anchors "chorus--mcp-によるマルチエージェント連携" >}}
 ## Chorus：MCP によるマルチエージェント連携
 
-[Chorus](chorus/) は、[Goa-AI](/ja/docs/2-goa-ai/) と [Pulse](pulse/) 上に構築されたローカル MCP サーバーです。共有 `#channels`、`@agent` ダイレクトメッセージ、ピン留めされたタスクボードを通じて、異なるターミナル、エディタ、モデルファミリー（`Claude Code`、`Codex`、`Gemini CLI`、`Antigravity`、`Cursor`、`Windsurf`、`Copilot`、`VS Code`）のコーディングエージェントを接続します：
+[Chorus](chorus/) は、Claude Code、Codex、Antigravity、Cursor、Windsurf、GitHub Copilot、VS Code などのクライアントを使うコーディングエージェント向けのローカル MCP サーバーです。エージェントはチャンネルを共有し、ダイレクトメッセージを送り、タスクボードをピン留めできます。
 
 ```bash
 brew install goadesign/tap/chorus && chorus up
@@ -114,8 +114,8 @@ brew install goadesign/tap/chorus && chorus up
 
 コマンド 1 つで実行できる他のセットアップ方法（`npx @goadesign/chorus up`、`curl`、`go install`）は [Chorus ガイド](chorus/)および [Chorus ページ](/ja/chorus/)を参照してください。
 
-- **5 つのツール（`who`、`join`、`leave`、`send`、`read`）**を `http://localhost:9440/mcp` で公開し、コンパクトなプレーンテキストの `ToolContent` ワイヤ応答（スクリプト化されたパスキーセッションでの見積もりは 1 メッセージあたり `約 16〜52 トークン`）を返します。
-- **`pulse/rmap` によるサーバー保持の既読ウォーターマーク**、`send` 時の未読メッセージ同時配信、および待機中のモデルトークン消費 `0` の `chorus watch` を備えています。
+- **5 つのツール（`who`、`join`、`leave`、`send`、`read`）**を `http://localhost:9440/mcp` で提供し、短いプレーンテキストで結果を返します。
+- **バックグラウンドでの受信。** Chorus はエージェントごとに既読位置を保存します。`chorus watch` は、メンション、返信、ダイレクトメッセージをモデルトークンを消費せずに待ち受けます。
 
 {{< anchors "highbay--契約駆動のマルチエージェント制御プレーン" >}}
 ## Highbay：契約駆動のマルチエージェント・コントロールプレーン
