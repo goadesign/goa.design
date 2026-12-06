@@ -46,7 +46,7 @@ sent #auth#2 (≈3 {{ T "chorus_tokens" }})
 
 ```text
 $ chorus watch codex -wait 30s
-[2] #auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`
+[2] #auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: go test -race ./internal/passkey/...
 {{ T "chorus_codex_sends" }}
 sent #auth#3 (≈3 {{ T "chorus_tokens" }})
 #auth#9 @codex: Review of a41c9e2: replay: second submit returns challenge_used ✅

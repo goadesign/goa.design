@@ -36,6 +36,10 @@
   // the reader actually scrolls upward, never when layout grows or the viewport
   // shrinks beneath an unchanged scrollTop (Timeline expand, Plan slide, rewrap).
   let lastStreamScrollTop = 0;
+  // composerEdits counts the person's typed edits of the message box. A send
+  // that is answered late compares it with the count at send time, so it
+  // never clears text typed since, even text equal to what was sent.
+  let composerEdits = 0;
 
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
@@ -508,9 +512,8 @@
     return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
   }
 
-  // computeAttention summarizes unanswered questions and direct messages
-  // addressed to the person across channels and inboxes, excluding the person's
-  // own posts and active channel plan manifests.
+  // computeAttention finds the newest unanswered message per conversation to
+  // choose an initial view. It also supplies the tab count and inline reply cues.
   function computeAttention(view, me) {
     const byChannel = new Map();
     const byDMPair = new Map();
@@ -519,6 +522,7 @@
     if (!view || !me) {
       return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
     }
+    let unansweredTotal = 0;
     const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
 
     for (const ch of view.channels || []) {
@@ -530,10 +534,10 @@
           ownSeqs.add(m.seq);
         }
       }
-      let chUnanswered = 0;
-      let newestUnansweredMs = 0;
+      let newestUnansweredMs;
       for (const m of ch.messages || []) {
-        if (isMine(m)) continue;
+        // A departure line (m.gone) is addressed to nobody.
+        if (isMine(m) || m.gone) continue;
         if (ch.pin && ch.pin.seq === m.seq) continue;
         const addressed = ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
           || mentionsHandle(m, me);
@@ -542,12 +546,12 @@
         incoming.push({ target: ch.name, message: m });
         if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
           unansweredKeys.add(key);
-          chUnanswered += 1;
-          newestUnansweredMs = Math.max(newestUnansweredMs, m.sent_at_ms);
+          unansweredTotal++;
+          newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
         }
       }
-      if (chUnanswered > 0) {
-        byChannel.set(ch.name, { count: chUnanswered, newestMs: newestUnansweredMs });
+      if (newestUnansweredMs !== undefined) {
+        byChannel.set(ch.name, newestUnansweredMs);
       }
     }
 
@@ -569,22 +573,16 @@
         const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
         if (m.sent_at_ms > repliedAt) {
           unansweredKeys.add(key);
+          unansweredTotal++;
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
           const pairKey = `${a}↔${b}`;
-          const prev = byDMPair.get(pairKey) || { count: 0, newestMs: 0, a, b };
-          byDMPair.set(pairKey, {
-            count: prev.count + 1,
-            newestMs: Math.max(prev.newestMs, m.sent_at_ms),
-            a,
-            b,
-          });
+          const entry = byDMPair.get(pairKey) || { newestMs: 0, a, b };
+          entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
+          byDMPair.set(pairKey, entry);
         }
       }
     }
 
-    let unansweredTotal = 0;
-    for (const v of byChannel.values()) unansweredTotal += v.count;
-    for (const v of byDMPair.values()) unansweredTotal += v.count;
     incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
     return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
@@ -618,13 +616,21 @@
     return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
   }
 
+  // dmPeer returns the other participant's actual address. Check exact
+  // spelling first because two participants can differ only by case.
+  function dmPeer({ a, b }, handle) {
+    if (a === handle) return b;
+    if (b === handle) return a;
+    const lower = handle.toLowerCase();
+    if (a.toLowerCase() === lower) return b;
+    if (b.toLowerCase() === lower) return a;
+    return "";
+  }
+
   // isPeerOnlyDM reports whether target is an agent-to-agent DM pair that does
   // not include the active human handle.
   function isPeerOnlyDM(target) {
-    if (target?.kind !== "dm") return false;
-    const me = currentUserHandle().toLowerCase();
-    if (!me) return true;
-    return target.a.toLowerCase() !== me && target.b.toLowerCase() !== me;
+    return target?.kind === "dm" && !dmPeer(target, currentUserHandle());
   }
 
   // resolveTarget chooses the requested hash target or, when none was given,
@@ -653,9 +659,9 @@
     if (attention && attention.byChannel.size > 0) {
       let bestName = "";
       let bestMs = -1;
-      for (const [name, info] of attention.byChannel) {
-        if (info.newestMs > bestMs) {
-          bestMs = info.newestMs;
+      for (const [name, newestMs] of attention.byChannel) {
+        if (newestMs > bestMs) {
+          bestMs = newestMs;
           bestName = name;
         }
       }
@@ -745,9 +751,8 @@
       return sel.name;
     }
     if (sel?.kind === "dm") {
-      if (isPeerOnlyDM(sel)) return "";
-      const me = currentUserHandle().toLowerCase();
-      return sel.a.toLowerCase() === me ? `@${sel.b}` : `@${sel.a}`;
+      const peer = dmPeer(sel, currentUserHandle());
+      return peer ? `@${peer}` : "";
     }
     const channels = state.view?.channels || [];
     if (channels.length > 0) {
@@ -869,24 +874,114 @@
     return true;
   }
 
+  // openTarget makes targetObj the open conversation without drawing it. It
+  // closes the mobile navigation, closes the plan when targetObj is not a
+  // channel, updates location.hash and, when the conversation changes, drops
+  // the highlighted message and the reply being written. It reports whether
+  // the conversation changed.
+  function openTarget(targetObj) {
+    const changed = !isSameTarget(state.selectedTarget, targetObj);
+    state.selectedTarget = targetObj;
+    state.mobileNavOpen = false;
+    if (targetObj.kind !== "channel") {
+      state.planOpen = false;
+    }
+    if (changed) {
+      state.selectedMessage = null;
+      state.replyTo = null;
+    }
+    writeHashState();
+    return changed;
+  }
+
+  // focusConversation moves the keyboard focus to the title of the open
+  // conversation. A row of the mobile navigation calls it after it opened a
+  // conversation: the navigation closes then and can no longer hold the focus.
+  function focusConversation() {
+    document.getElementById("active-title")?.focus?.({ preventScroll: true });
+  }
+
+  // replaceNavKeepingFocus swaps the rows of a sidebar list. When one of the
+  // old rows had the keyboard focus, the new row for the same conversation
+  // (data-nav-key) gets it, so a row stays focused through the redraw that
+  // its own activation causes and can be activated again.
+  function replaceNavKeepingFocus(nav, rows) {
+    const active = document.activeElement;
+    const navKey = active && nav.contains(active) ? active.dataset?.navKey : null;
+    nav.replaceChildren(...rows);
+    if (navKey) {
+      [...nav.querySelectorAll("[data-nav-key]")]
+        .find((row) => row.dataset.navKey === navKey)?.focus({ preventScroll: true });
+    }
+  }
+
+  // unseenLabel names the sidebar count for both the row and its tooltip.
+  function unseenLabel(count) {
+    return `${count} unseen ${count === 1 ? "message" : "messages"} addressed to you`;
+  }
+
+  // viewerAttention uses only the private projection for the selected person.
+  function viewerAttention(handle) {
+    const view = state.view;
+    if (view?.swarm !== state.activeSwarm || view?.attention?.viewer !== handle) {
+      return null;
+    }
+    return view.attention;
+  }
+
+  // sidebarTargetKey names the exact channel or DM pair represented by a row.
+  function sidebarTargetKey(target) {
+    if (target?.kind === "channel") return `channel:${target.name}`;
+    if (target?.kind === "dm") return `dm:${target.pairKey}`;
+    return "";
+  }
+
+  // seenTargetKey matches a returned incoming-stream position to its row.
+  function seenTargetKey(position) {
+    if (position.source.startsWith("#")) return `channel:${position.source}`;
+    return sidebarTargetKey(pairForHandles(position.source.slice(1), position.peer));
+  }
+
+  // acknowledgeSeen saves the position from the view the person opened. The
+  // existing view subscription delivers the count after it changes.
+  async function acknowledgeSeen(swarm, viewer, position) {
+    try {
+      await fetch(`/swarms/${encodeURIComponent(swarm)}/seen`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Chorus-Viewer": viewer },
+        body: JSON.stringify({ position }),
+      });
+    } catch {
+      // The count stays visible if the request fails, so the person can
+      // retry through the same conversation row.
+    }
+  }
+
   // actions exposes UI state transitions shared across sidebar, stream, and popovers.
   const actions = {
     // selectTarget switches the active conversation view and updates location.hash.
     selectTarget(targetObj) {
       if (!targetObj) return false;
-      const same = isSameTarget(state.selectedTarget, targetObj);
-      state.selectedTarget = targetObj;
-      state.mobileNavOpen = false;
-      if (targetObj.kind !== "channel") {
-        state.planOpen = false;
+      const fromMobileNav = state.mobileNavOpen;
+      const changed = openTarget(targetObj);
+      renderAll({ forceBottom: changed });
+      if (fromMobileNav) focusConversation();
+      return changed;
+    },
+
+    // openUnseenConversation reveals and acknowledges the displayed history
+    // if the selected handle still matches the one that received the count.
+    openUnseenConversation(targetObj, counter, viewer) {
+      if (viewer !== effectivePersonHandle()) {
+        actions.selectTarget(targetObj);
+        return;
       }
-      if (!same) {
-        state.selectedMessage = null;
-        state.replyTo = null;
-      }
-      writeHashState();
-      renderAll({ forceBottom: !same });
-      return !same;
+      const swarm = state.activeSwarm;
+      const fromMobileNav = state.mobileNavOpen;
+      openTarget(targetObj);
+      actions.revealMessage(counter.position.source, counter.oldest_seq);
+      if (fromMobileNav) focusConversation();
+      void acknowledgeSeen(swarm, viewer, counter.position);
     },
 
     // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet)
@@ -1077,8 +1172,7 @@
   }
 
   // updateUnseenAndTitle tracks unseen incoming messages and updates document.title.
-  function updateUnseenAndTitle(attention) {
-    const me = effectivePersonHandle();
+  function updateUnseenAndTitle(attention, me) {
     if (!state.activeSwarm || !state.view || !me) {
       document.title = state.activeSwarm ? `${state.activeSwarm} · Chorus` : "Chorus";
       return 0;
@@ -1088,8 +1182,8 @@
     const newestIncoming = attention.incoming.at(-1);
     const newestMs = newestIncoming?.message.sent_at_ms || 0;
 
-    // Seed seenMs on first visit so older retained history does not inflate tab badges,
-    // while unanswered questions still appear in channel and DM pills.
+    // Seed seenMs on first visit so older retained history does not inflate
+    // the tab count. Unanswered questions can still appear in the tab title.
     if (seenMs === 0 && newestMs > 0 && attention.unansweredTotal === 0) {
       seenMs = newestMs;
       localStorage.setItem(seenKey, String(seenMs));
@@ -1118,7 +1212,7 @@
 
   // renderSidebar updates the workspace header/picker, search toggle,
   // channel navigation, Direct Messages, and live Team roster.
-  function renderSidebar(attention) {
+  function renderSidebar(handle) {
     const workspaceBar = document.getElementById("sidebar-workspace-bar");
     const singleLabel = document.getElementById("swarm-single");
     const picker = document.getElementById("swarm-picker");
@@ -1129,6 +1223,10 @@
     if (state.activeSwarm) allSwarms.add(state.activeSwarm);
     const sortedSwarms = Array.from(allSwarms).sort();
     const swarmListKey = sortedSwarms.length > 0 ? sortedSwarms.join(",") : "__empty__";
+    const attention = viewerAttention(handle);
+    const unseen = new Map(
+      (attention?.conversations || []).map((counter) => [seenTargetKey(counter.position), counter])
+    );
 
     if (workspaceBar) workspaceBar.hidden = sortedSwarms.length === 0;
     if (singleLabel) {
@@ -1155,7 +1253,6 @@
     }
     renderLiveStatus();
 
-    const handle = currentUserHandle();
     const channels = state.view?.channels || [];
     const agents = state.view?.agents || [];
     const pairedDMs = state.pairedDMs || [];
@@ -1188,19 +1285,25 @@
       if (!showChannels) {
         primaryNav.replaceChildren();
       } else {
-        primaryNav.replaceChildren(...channels.map((ch) => {
+        replaceNavKeepingFocus(primaryNav, channels.map((ch) => {
           const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
-          const chAttn = attention.byChannel.get(ch.name)?.count || 0;
+          const target = { kind: "channel", name: ch.name };
+          const navKey = sidebarTargetKey(target);
+          const counter = unseen.get(navKey);
+          const chAttn = counter?.count || 0;
           return el("button", {
             type: "button",
             className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
-            dataset: { navKey: `channel:${ch.name}` },
-            onClick: () => actions.selectTarget({ kind: "channel", name: ch.name }),
+            dataset: { navKey },
+            "aria-label": chAttn > 0 ? `${ch.name}, ${unseenLabel(chAttn)}` : null,
+            onClick: () => (counter
+              ? actions.openUnseenConversation(target, counter, attention.viewer)
+              : actions.selectTarget(target)),
           },
           svgIcon("hash", "icon icon-sm nav-icon"),
           el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
           chAttn > 0
-            ? el("span", { className: "attention-pill", "aria-label": `${chAttn} needs reply` }, String(chAttn))
+            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(chAttn) }, String(chAttn))
             : null);
         }));
       }
@@ -1209,58 +1312,25 @@
     // Mobile hamburger attention dot
     const mobileDot = document.getElementById("mobile-attention-dot");
     if (mobileDot) {
-      mobileDot.hidden = attention.unansweredTotal === 0;
+      mobileDot.hidden = unseen.size === 0;
     }
 
-    // 2. Team Roster (quiet status dot + 1-line role without redundant online count or badge text)
+    // 2. Team roster: a quiet status dot and one line per participant, with
+    // no online count or badge. Present participants come first, then the
+    // agents that expired or left, most recently seen first.
     const teamList = document.getElementById("team-list");
     const meLower = handle.toLowerCase();
     const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle.toLowerCase() === meLower));
+    const departed = [...(state.view?.departed || [])].sort((a, b) => b.last_seen_unix - a.last_seen_unix);
     if (teamList) {
-      if (rosterAgents.length === 0) {
+      if (rosterAgents.length === 0 && departed.length === 0) {
         teamList.replaceChildren(
           el("li", { className: "team-empty" }, "No agents connected yet")
         );
       } else {
-        teamList.replaceChildren(...rosterAgents.map((ag) => {
-          const isHuman = ag.model === "human";
-          const identity = resolveIdentity(ag.handle, ag.model || "", isHuman);
-          const listening = Boolean(ag.watching_on_this_server);
-          const statusTitle = isHuman
-            ? "Human participant"
-            : listening
-              ? "Listening for messages"
-              : "Connected";
-          const statusClass = isHuman ? "is-human" : (listening ? "is-online" : "is-idle");
-          const subtitle = ag.role || (ag.model && ag.model !== "human" ? ag.model : "");
-
-          const avatar = el("span", { className: `team-avatar ${agentColorClass(ag.handle, ag.model)}`, "aria-hidden": "true" });
-          if (identity.iconUrl && !isHuman) {
-            const img = document.createElement("img");
-            img.className = `agent-brand-logo provider-${identity.provider}`.trim();
-            img.src = identity.iconUrl;
-            img.alt = "";
-            img.addEventListener("error", () => { avatar.textContent = ag.handle.slice(0, 2); });
-            avatar.appendChild(img);
-          } else {
-            avatar.textContent = ag.handle.slice(0, 2);
-          }
-
-          return el("li", { className: "team-item" },
-            el("button", {
-              type: "button",
-              className: "team-row-btn",
-              dataset: { focusKey: `team:${ag.handle}` },
-              onClick: (ev) => actions.inspectAgent(ag.handle, ev.currentTarget),
-            },
-            avatar,
-            el("span", { className: "team-row-main" },
-              el("span", { className: "team-row-top" },
-                el("span", { className: "team-handle" }, `@${ag.handle}`),
-                el("span", { className: `team-status ${statusClass}`, title: statusTitle },
-                  el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
-              subtitle ? el("span", { className: "team-role", title: subtitle }, subtitle) : null)));
-        }));
+        teamList.replaceChildren(
+          ...rosterAgents.map((member) => teamRow(member, false)),
+          ...departed.map((member) => teamRow(member, true)));
       }
     }
 
@@ -1279,25 +1349,85 @@
     if (dmSection && dmNav) {
       dmSection.hidden = displayPairs.length === 0;
       if (displayPairs.length > 0) {
-        dmNav.replaceChildren(...displayPairs.map((pair) => {
+        replaceNavKeepingFocus(dmNav, displayPairs.map((pair) => {
           const isActive = state.selectedTarget?.kind === "dm" && state.selectedTarget.pairKey === pair.pairKey;
-          const dmAttn = attention.byDMPair.get(pair.pairKey)?.count || 0;
-          const label = pair.a.toLowerCase() === meLower
-            ? `@${pair.b}`
-            : pair.b.toLowerCase() === meLower
-              ? `@${pair.a}`
-              : `@${pair.a} ↔ @${pair.b}`;
+          const target = { kind: "dm", pairKey: pair.pairKey, a: pair.a, b: pair.b };
+          const navKey = sidebarTargetKey(target);
+          const counter = unseen.get(navKey);
+          const dmAttn = counter?.count || 0;
+          const peer = dmPeer(pair, handle);
+          const label = peer ? `@${peer}` : `@${pair.a} ↔ @${pair.b}`;
           return el("button", {
             type: "button",
             className: `nav-item dm-nav-item${isActive ? " active" : ""}${dmAttn > 0 ? " has-attention" : ""}`,
-            dataset: { navKey: `dm:${pair.pairKey}` },
-            onClick: () => actions.selectTarget({ kind: "dm", pairKey: pair.pairKey, a: pair.a, b: pair.b }),
+            dataset: { navKey },
+            "aria-label": dmAttn > 0 ? `${label}, ${unseenLabel(dmAttn)}` : null,
+            onClick: () => (counter
+              ? actions.openUnseenConversation(target, counter, attention.viewer)
+              : actions.selectTarget(target)),
           },
           el("span", { className: "nav-label", title: label }, label),
-          dmAttn > 0 ? el("span", { className: "attention-pill" }, String(dmAttn)) : null);
+          dmAttn > 0
+            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(dmAttn) }, String(dmAttn))
+            : null);
         }));
       }
     }
+  }
+
+  // teamRow builds one roster row. A present member shows its role, or its
+  // model when it gave none. A member that has not read messages addressed to
+  // it shows how many and how old the oldest is instead, so a mention nobody
+  // is reading stands out without a badge. A departed agent is dimmed and
+  // says how it went and when Chorus last heard from it. Present means
+  // registered and reachable, which the dot's title says; the roster never
+  // claims that a member is working.
+  function teamRow(member, departed) {
+    const isHuman = member.model === "human";
+    const identity = resolveIdentity(member.handle, member.model || "", isHuman);
+    const listening = Boolean(member.watching_on_this_server);
+    const unread = window.ChorusStream?.unreadMentionsSummary?.(member, true) || "";
+    const unreadTitle = window.ChorusStream?.unreadMentionsSummary?.(member) || "";
+    const about = member.role || (member.model && !isHuman ? member.model : "");
+    const gone = departed ? window.ChorusStream?.goneSummary?.(member) || member.gone : "";
+    const statusTitle = departed
+      ? `Not present (${member.gone})`
+      : isHuman
+        ? "Human participant"
+        : listening
+          ? "Present · listening for messages"
+          : "Present · registered and reachable";
+    const statusClass = departed ? "is-gone" : isHuman ? "is-human" : (listening ? "is-online" : "is-idle");
+
+    const avatar = el("span", { className: `team-avatar ${agentColorClass(member.handle, member.model)}`, "aria-hidden": "true" });
+    if (identity.iconUrl && !isHuman) {
+      const img = document.createElement("img");
+      img.className = `agent-brand-logo provider-${identity.provider}`.trim();
+      img.src = identity.iconUrl;
+      img.alt = "";
+      img.addEventListener("error", () => { avatar.textContent = member.handle.slice(0, 2); });
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = member.handle.slice(0, 2);
+    }
+
+    return el("li", { className: `team-item${departed ? " is-departed" : ""}` },
+      el("button", {
+        type: "button",
+        className: "team-row-btn",
+        dataset: { focusKey: `team:${member.handle}` },
+        onClick: (ev) => actions.inspectAgent(member.handle, ev.currentTarget),
+      },
+      avatar,
+      el("span", { className: "team-row-main" },
+        el("span", { className: "team-row-top" },
+          el("span", { className: "team-handle" }, `@${member.handle}`),
+          el("span", { className: `team-status ${statusClass}`, title: statusTitle },
+            el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
+        gone ? el("span", { className: "team-role", title: gone }, gone) : null,
+        unread
+          ? el("span", { className: "team-role is-unread", title: unreadTitle }, unread)
+          : about && !departed ? el("span", { className: "team-role", title: about }, about) : null)));
   }
 
   // activeConversationTailKey returns the canonical coordinate ("#channel:seq"
@@ -1517,7 +1647,9 @@
     const meLower = state.awaiting.handle.toLowerCase();
     if (target.startsWith("#")) {
       const ch = (state.view.channels || []).find((c) => c.name === target);
-      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && m.sender.toLowerCase() !== meLower)) {
+      // A departure line (m.gone) is Chorus reporting that a member is gone,
+      // not an answer, so it does not end the wait.
+      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && !m.gone && m.sender.toLowerCase() !== meLower)) {
         state.awaiting = null;
       }
     } else if (target.startsWith("@")) {
@@ -1558,11 +1690,12 @@
   // renderAll reconciles state and updates sidebar, composer, stream, and modal overlays.
   function renderAll(opts = {}) {
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
-    const attention = computeAttention(state.view, effectivePersonHandle());
+    const handle = effectivePersonHandle();
+    const attention = computeAttention(state.view, handle);
     reconcileSelectedTarget(state.view, state.pairedDMs, attention);
     reconcileAwaiting();
-    updateUnseenAndTitle(attention);
-    renderSidebar(attention);
+    updateUnseenAndTitle(attention, handle);
+    renderSidebar(handle);
     syncComposerUI();
     window.ChorusMention?.refresh();
 
@@ -1722,6 +1855,7 @@
     }
 
     let retryDelaySec = 1;
+    let etagViewer = "";
     while (!abortCtrl.signal.aborted) {
       try {
         if (!nextSwarm) {
@@ -1750,20 +1884,25 @@
           !state.swarms.includes(nextSwarm) &&
           !(state.view.agents?.length || state.view.channels?.length || state.view.inboxes?.length)
         );
-        const waitSec = !state.etag ? 0 : (isUnbound ? 2 : 25);
+        const viewer = effectivePersonHandle();
+        const etag = viewer === etagViewer ? state.etag : "";
+        const waitSec = !etag ? 0 : (isUnbound ? 2 : 25);
         const headers = { Accept: "application/json" };
-        if (state.etag) {
-          headers["If-None-Match"] = state.etag;
-        }
+        if (viewer) headers["Chorus-Viewer"] = viewer;
+        if (etag) headers["If-None-Match"] = etag;
         const url = `/swarms/${encodeURIComponent(nextSwarm)}/view?wait=${waitSec}`;
         const res = await fetch(url, { headers, signal: abortCtrl.signal });
+        if (abortCtrl.signal.aborted) return;
         window.ChorusUpdate?.checkUIBuild(res);
 
         if (res.status === 304) {
           state.connectionState = "live";
           state.retryCountdownSec = 0;
           retryDelaySec = 1;
-          renderLiveStatus();
+          // Nothing changed on the server, but time passed. Redraw, so that
+          // every "last seen" and "ago" on the page stays true in a quiet
+          // swarm, which is where a member that stopped answering shows.
+          renderAll();
           const prevSwarms = state.swarms.join(",");
           try {
             const next = await fetchSwarms(abortCtrl.signal);
@@ -1781,11 +1920,13 @@
 
         const newEtag = (res.headers.get("ETag") || "").trim();
         const viewData = await res.json();
+        if (abortCtrl.signal.aborted) return;
         if (!newEtag) {
           throw new Error("Missing ETag header");
         }
         const firstLoadForSwarm = !state.view;
         state.etag = newEtag;
+        etagViewer = viewer;
         state.view = viewData;
         state.connectionState = "live";
         state.retryCountdownSec = 0;
@@ -1900,7 +2041,12 @@
     counter.classList.toggle("is-near-limit", len > MAX_MESSAGE_CHARS - 500);
   }
 
-  // sendMessage publishes the composer draft and arms the inline waiting indicator.
+  // sendMessage publishes the composer draft and arms the inline waiting
+  // indicator. The person can open another conversation, pick another message
+  // or type again while the request is under way, so what the answer changes
+  // afterwards is limited to what was on screen when they sent: the same
+  // conversation, the same highlighted message, the same reply and the same
+  // text.
   async function sendMessage() {
     const textInput = document.getElementById("send-text");
     const sendBtn = document.getElementById("btn-send");
@@ -1908,6 +2054,16 @@
     const to = composerTarget();
     const text = (textInput.value || "").trim();
     const swarm = state.activeSwarm;
+    const sentFrom = state.selectedTarget;
+    const shownAtSend = state.selectedMessage;
+    const replyAtSend = state.replyTo;
+    const editsAtSend = composerEdits;
+    const boxAtSend = textInput.value;
+    const attentionAtSend = viewerAttention(agent);
+    const seenAtSend = attentionAtSend?.conversations?.find(({ position }) =>
+      seenTargetKey(position) === sidebarTargetKey(sentFrom)
+      && (position.peer ? `@${position.peer}` : position.source) === to
+    );
     if (!text) return;
 
     sendBtn.disabled = true;
@@ -1920,21 +2076,40 @@
       const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
 
       if (state.activeSwarm === swarm) {
-        textInput.value = "";
-        updateTextareaHeight(textInput);
-        updateCharCounter(textInput);
-        window.ChorusMention?.refresh();
-        state.replyTo = null;
-        state.pinnedToBottom = true;
-        state.hasNewBelow = false;
-        if (to.startsWith("@") && state.selectedTarget?.kind === "dm") {
-          const peer = to.slice(1);
-          state.selectedTarget = pairForHandles(usedHandle, peer);
-          writeHashState();
+        // Text typed after sending is a new draft and stays, even when it
+        // equals what was sent. So does text the mention picker put in the
+        // box since: the picker changes the box without an edit event.
+        if (composerEdits === editsAtSend && textInput.value === boxAtSend) {
+          textInput.value = "";
+          updateTextareaHeight(textInput);
+          updateCharCounter(textInput);
+          window.ChorusMention?.refresh();
+        }
+        if (state.replyTo === replyAtSend) {
+          state.replyTo = null;
+        }
+        // The person has answered; the message they were shown is no longer
+        // the place to look. A message they picked since then still is.
+        if (state.selectedMessage === shownAtSend) {
+          state.selectedMessage = null;
+        }
+        if (isSameTarget(state.selectedTarget, sentFrom)) {
+          if (!state.selectedMessage) {
+            state.pinnedToBottom = true;
+            state.hasNewBelow = false;
+          }
+          if (to.startsWith("@") && sentFrom.kind === "dm") {
+            const peer = to.slice(1);
+            state.selectedTarget = pairForHandles(usedHandle, peer);
+            writeHashState();
+          }
         }
         state.awaiting = { swarm, handle: usedHandle, sentKey, sentAtMs };
         syncComposerUI();
         startSwarmLoop(swarm);
+      }
+      if (seenAtSend && usedHandle === attentionAtSend.viewer) {
+        void acknowledgeSeen(swarm, usedHandle, seenAtSend.position);
       }
     } catch (err) {
       if (state.activeSwarm === swarm) {
@@ -2099,6 +2274,7 @@
       void sendMessage();
     });
     sendText?.addEventListener("input", () => {
+      composerEdits += 1;
       setComposerFeedback("");
       updateTextareaHeight(sendText);
       updateCharCounter(sendText);
@@ -2255,8 +2431,8 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && state.view) {
-        const attention = computeAttention(state.view, effectivePersonHandle());
-        updateUnseenAndTitle(attention);
+        const handle = effectivePersonHandle();
+        updateUnseenAndTitle(computeAttention(state.view, handle), handle);
       }
     });
 

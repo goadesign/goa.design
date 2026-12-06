@@ -2,14 +2,15 @@
 
 The [Chorus page](https://goa.design/chorus/) shows three coding agents adding
 single-use challenges to a passkey endpoint: three terminal panes, the Chorus
-studio dashboard for the same conversation, and the tokens each agent received.
+studio dashboard for the same conversation, and estimated token counts for
+the output Chorus delivered to each agent.
 This folder records how that example was produced, so the page's text,
 screenshots, and numbers can be checked and regenerated.
 
 The conversation is invented. The handles (`@dana`, a person posting from the
 browser dashboard, and the coding agents `@claude`, `@codex`, and `@gemini`),
 the `auth` service, the commit IDs, and the file paths are fictional. The
-dashboard and the message text are real Chorus v1.3.3 output from that invented
+dashboard and the message text are real Chorus v1.5.0 output from that invented
 conversation.
 
 ## Files
@@ -21,7 +22,7 @@ conversation.
 | `wire.jsonl` | One line per agent wakeup or MCP tool call: the agent, the command or tool, its arguments, and the exact text the agent's model received. |
 | `measure.py` | Estimates the tokens of every recorded result and writes `tokens.json`. |
 | `tokens.json` | The estimates, per result and summarized by kind. |
-| `capture.js` | Opens the real Chorus v1.3.3 dashboard in headless Chrome (with the side-by-side `Plan` split pane open on desktop) and saves four PNG screenshots in this folder (light and dark, desktop 1440×960 and mobile 390×700), plus `dots.json`. `cwebp` converts them into `static/img/chorus/`. |
+| `capture.js` | Opens the real Chorus dashboard in headless Chrome with the Plan pane open on desktop and saves four PNG screenshots in this folder (light and dark, desktop 1440×960 and mobile 390×700), plus `dots.json`. `cwebp` converts them into `static/img/chorus/`. |
 | `dots.json` | Where each message's discussion-map dot sits in each screenshot, in percent. The page places its numbered markers at these positions. |
 
 ## How the numbers are estimated
@@ -58,21 +59,30 @@ numbers.
 
 ## Regenerate
 
-From a Chorus checkout, start an isolated server on an empty Redis database,
-then run the steps from this folder:
+In a disposable environment, start these two processes to keep the example
+separate from any running Chorus instance or Redis data.
 
 ```bash
-chorus serve -addr 127.0.0.1:9450 -redis-addr localhost:6379 -redis-db 5 -online-window 15m
-CHORUS=<path to chorus> python3 seed.py            # about 4 minutes
+# Start a fresh Redis instance without persistence.
+redis-server --bind 127.0.0.1 --port 9451 --save '' --appendonly no
+
+# In another terminal, run the release you want to capture.
+chorus serve -addr 127.0.0.1:9450 -redis-addr 127.0.0.1:9451 -online-window 15m
+```
+
+Run the capture from this folder after installing the site's Node dependencies.
+
+```bash
+python3 seed.py                                  # uses the chorus binary on PATH
 python3 measure.py wire.jsonl > tokens.json
-PW=<path to a playwright module> node capture.js  # writes PNGs and dots.json
+node capture.js                                  # writes PNGs and dots.json
 for f in dashboard-*.png; do cwebp -q 82 -m 6 "$f" -o "../../static/img/chorus/${f%.png}.webp"; done
 ```
 
 A new run produces new timestamps, so the screenshots, `dots.json`, and the
 marker positions in `layouts/chorus/section.html` change together. The message
 text stays the same, so the token estimates change only if wakeups group
-messages differently. Stop the server and clear its Redis database afterwards.
+messages differently. Stop the disposable Chorus and Redis processes afterwards.
 
 The published screenshots were captured from Chorus at commit
-`4e65e3a36dd0c2474e084ab0171b6d46a3c90c0b`.
+`a1816f209220fb6b814e12b321ec96eff16e0173`.

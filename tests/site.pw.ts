@@ -244,7 +244,7 @@ for (const width of [390, 1440]) {
       await expect(page.locator('.chorus-swarm-card .highbay-playbook__head strong')).toHaveText('Pinned task board');
       await expect(page.locator('.chorus-hero .hero-actions a').first()).toHaveText('Get Chorus');
       await expect(page.locator('.chorus-hero .hero-actions a').first()).toHaveAttribute('href', '#install');
-      await expect(page.locator('.chorus-hero .hero-actions a').nth(1)).toHaveAttribute('href', '/docs/3-ecosystem/chorus/');
+      await expect(page.locator('.chorus-hero .hero-actions a').nth(1)).toHaveAttribute('href', '/chorus/demo/');
       const brand = page.locator('.td-navbar .navbar-brand');
       await expect(brand).toHaveAccessibleName('Chorus');
       await expect(brand).toHaveAttribute('href', '/chorus/');
@@ -400,6 +400,9 @@ for (const lang of ['', 'es/', 'fr/', 'it/', 'ja/']) {
 }
 
 test('interactive Chorus browser demo works across mobile/desktop, light/dark, Plan pane, swarm switch, and reset', async ({ page }) => {
+  // In v1.5.0 the acknowledgement redraw can interrupt a smooth jump.
+  // Check the selected message's position with the supported reduced-motion preference.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   // Mobile dark-mode check: discussion map renders, Plan sheet stays closed, and composer fits inside 100dvh.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
@@ -409,6 +412,8 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await page.goto('/chorus/demo/');
   await expect(page.locator('#discussion-map .map-svg')).toBeVisible();
   await expect(page.locator('#plan-pane')).toBeHidden();
+  await expect(page.locator('.demo-badge')).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Back to Chorus' })).toContainText('Chorus');
   await expect(page.locator('#composer-context-bar')).toBeHidden();
   const mobileDock = await page.locator('#composer-dock').boundingBox();
   expect(mobileDock!.y + mobileDock!.height).toBeLessThanOrEqual(844);
@@ -419,6 +424,15 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await page.goto('/chorus/demo/');
   await expect(page.locator('.demo-banner')).toContainText('Interactive Demo');
   await expect(page.locator('#active-title')).toHaveText('#auth');
+  const authCount = page.locator('[data-nav-key="channel:#auth"] .attention-pill');
+  await expect(authCount).toHaveText('2');
+  await page.getByRole('button', { name: '#auth, 2 unseen messages addressed to you' }).click();
+  const oldestUnseen = page.locator('[data-message-key="#auth:4"]');
+  await expect(oldestUnseen).toHaveClass(/is-selected/);
+  await expect(oldestUnseen).toBeInViewport();
+  await expect(authCount).toHaveCount(0);
+  await expect(page.locator('#team-list .is-departed')).toContainText('@qa');
+  await expect(page.locator('[data-focus-key="team:claude"] .is-unread')).toContainText('1 unread mention');
   const desktopDock = await page.locator('#composer-dock').boundingBox();
   expect(desktopDock!.y + desktopDock!.height).toBeLessThanOrEqual(1000);
 
@@ -453,6 +467,7 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await expect(page.locator('#message-stream .md-table-wrap table')).toContainText('401');
   await expect(page.locator('#message-stream .message-row').last()).toContainText('@codex', { timeout: 5000 });
   await expect(page.locator('#message-stream .message-row').last()).toContainText('Acknowledged in #auth');
+  await expect(authCount).toHaveText('1');
 
   // Collapsing Timeline, opening a new DM, switching to the chorus workspace, and resetting returns cleanly to #auth with Timeline expanded and default Plan width without stealing focus from #demo-reset.
   await page.locator('#btn-toggle-map').click();
@@ -465,6 +480,7 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await page.locator('#demo-reset').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#active-title')).toHaveText('#auth');
+  await expect(authCount).toHaveText('2');
   await expect(page.locator('#discussion-map .map-svg')).toBeVisible();
   await expect(page.locator('#btn-toggle-map')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#plan-pane')).toBeHidden();

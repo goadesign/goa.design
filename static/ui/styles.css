@@ -794,6 +794,28 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* A member that has not read messages addressed to it: the line that would
+   show its role says so instead, in the ink of the handle. */
+.team-role.is-unread {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* An agent that expired or left: still listed, visibly not there. */
+.team-item.is-departed .team-avatar {
+  opacity: 0.5;
+}
+
+.team-item.is-departed .team-handle {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.team-status.is-gone .team-status-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-muted);
+}
+
 /* ==========================================================================
    3. Primary Conversation Stage
    ========================================================================== */
@@ -925,7 +947,8 @@ html, body {
 .map-frame {
   min-block-size: 0;
   min-inline-size: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: stretch;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -940,20 +963,37 @@ html, body {
 }
 
 .map-rail {
-  flex: 0 0 auto;
   background: var(--bg-panel);
-  z-index: 2;
-  transition: box-shadow 0.16s ease, border-color 0.16s ease;
   border-inline-end: 1px solid transparent;
 }
 
-.discussion-map.is-scrolled-x .map-rail {
-  border-inline-end-color: var(--border);
-  box-shadow: 6px 0 12px color-mix(in srgb, var(--text-primary) 7%, transparent);
+.map-viewport {
+  position: relative;
+  min-inline-size: 0;
+}
+
+/* Keep the overflow cues over the plot, out of its layout and hit testing. */
+.discussion-map.has-earlier .map-viewport::before,
+.discussion-map.has-later .map-viewport::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inline-size: 18px;
+  pointer-events: none;
+}
+
+.discussion-map.has-earlier .map-viewport::before {
+  inset-inline-start: 0;
+  background: linear-gradient(to right, var(--bg-panel), transparent);
+}
+
+.discussion-map.has-later .map-viewport::after {
+  inset-inline-end: 0;
+  background: linear-gradient(to left, var(--bg-panel), transparent);
 }
 
 .map-scroller {
-  flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
 }
@@ -963,16 +1003,14 @@ html, body {
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   padding-block-end: 4px;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.discussion-map.is-scrolled-x .map-scroller {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px);
-  mask-image: linear-gradient(to right, transparent 0, #000 22px);
-}
-
-.discussion-map.is-scrolled-x:dir(rtl) .map-scroller {
-  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 22px);
-  mask-image: linear-gradient(to left, transparent 0, #000 22px);
+.discussion-map.is-scrollable .map-scroller.is-dragging,
+.map-scroller.is-dragging .map-dot {
+  cursor: grabbing;
 }
 
 .map-rail-svg,
@@ -1136,6 +1174,14 @@ html, body {
   padding-inline: 10px;
 }
 
+/* The amber bar of a message that waits for a reply stays straight and the
+   text stays in place when the message is highlighted. */
+.message-row.is-unanswered.is-selected {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  padding-inline-start: 12px;
+}
+
 .message-main {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -1177,9 +1223,22 @@ html, body {
   text-decoration: underline;
 }
 
-.message-row.is-plan-event {
+/* One-line event rows: the pinned-plan caption and the line Chorus adds when
+   a member expired or left. Both reuse the .plan-event-* line parts. */
+.message-row.is-plan-event,
+.message-row.is-departure-event {
   align-items: center;
   padding: 4px 4px;
+}
+
+/* One quiet line above a conversation whose history holds entries that could
+   not be shown. It lines up with the event rows and uses their muted text. */
+.stream-note {
+  inline-size: min(100%, var(--reading-max-w));
+  margin-inline: auto;
+  padding: 4px 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .plan-event-line {

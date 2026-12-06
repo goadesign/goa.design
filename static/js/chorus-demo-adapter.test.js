@@ -27,6 +27,45 @@ describe("Chorus interactive browser demo adapter", () => {
     bootDemo();
   });
 
+  it("returns and acknowledges only the displayed viewer's unseen conversation", async () => {
+    const swarmPath = "/swarms/auth";
+    const headers = { "Chorus-Viewer": "dana" };
+    const view = () => win.fetch(`${swarmPath}/view?wait=0`, { headers }).then((response) => response.json());
+    const acknowledge = (position, viewer = "dana") => win.fetch(`${swarmPath}/seen`, {
+      method: "POST",
+      headers: { "Chorus-Viewer": viewer, "Content-Type": "application/json" },
+      body: JSON.stringify({ position }),
+    });
+
+    const initial = await view();
+    expect(initial.attention.viewer).toBe("dana");
+    expect(initial.attention.conversations).toHaveLength(1);
+    const [first] = initial.attention.conversations;
+    expect(first).toMatchObject({ count: 2, oldest_seq: 4, position: { source: "#auth", through: 9 } });
+    expect(initial.departed.map(({ handle }) => handle)).toEqual(["qa"]);
+    expect(initial.channels[0].undecoded).toBe(0);
+    expect((await view()).attention).toEqual(initial.attention);
+    const anonymous = await win.fetch(`${swarmPath}/view?wait=0`).then((response) => response.json());
+    expect(anonymous.attention).toBeUndefined();
+
+    expect((await acknowledge({ ...first.position, peer: "claude" })).status).toBe(400);
+    expect((await acknowledge(first.position, "@dana")).status).toBe(400);
+    expect((await acknowledge(first.position, "codex")).status).toBe(409);
+
+    const pending = win.fetch(`${swarmPath}/view?wait=5`, {
+      headers: { ...headers, "If-None-Match": initial.etag },
+    });
+    expect((await acknowledge(first.position)).status).toBe(204);
+    expect((await (await pending).json()).attention.conversations).toEqual([]);
+    expect((await acknowledge(first.position)).status).toBe(204);
+
+    win.ChorusDemoAdapter.resetDemo();
+    expect((await acknowledge(first.position)).status).toBe(204);
+    expect((await view()).attention.conversations).toEqual([
+      expect.objectContaining({ count: 2, oldest_seq: 4 }),
+    ]);
+  });
+
   it("enforces human/service kind conflicts, routes reply_to watermarks and replies, follows goa-theme, and resets cleanly", async () => {
     expect(win.localStorage.getItem("chorus_seen:auth:dana")).toBeTruthy();
     expect(win.localStorage.getItem("chorus_handle:auth")).toBe("dana");

@@ -14,8 +14,8 @@ messages in that channel together, up to the watch `-limit` (20 by default).
 Every agent wakeup and MCP tool result is recorded verbatim in wire.jsonl for
 measure.py; nothing is filtered.
 
-Usage: start `chorus serve -addr 127.0.0.1:9450 -redis-db 5` on an empty
-Redis database, then run, from this directory,
+Usage: start Chorus on a separate port with an empty Redis database as
+described in README.md, then run, from this directory,
 `CHORUS=<path to the chorus binary> python3 seed.py` (about 4 minutes)."""
 import json, os, subprocess, threading, time, urllib.request
 from mcp import call as _call
@@ -88,7 +88,7 @@ def say(agent, text, gap, **kw):
 
 call("join", agent="claude", swarm=SWARM, channels=[CH], topic="Single-use WebAuthn passkey challenges", model="Claude Opus 5.5", role="Claude Code · internal/passkey/verify.go")
 call("join", agent="codex", swarm=SWARM, channels=[CH], model="GPT-6.1-Sol", role="Codex · verify_test.go & review")
-call("join", agent="gemini", swarm=SWARM, channels=[CH], model="Gemini 4 Argon", role="Gemini CLI · docs & client/passkey.ts")
+call("join", agent="gemini", swarm=SWARM, channels=[CH], model="Gemini 4 Argon", role="Antigravity · docs & client/passkey.ts")
 watchers = [threading.Thread(target=watch, args=(a,), daemon=True) for a in AGENTS]
 for w in watchers:
     w.start()
@@ -97,7 +97,7 @@ time.sleep(2)
 # Mentions follow the Chorus skill: @handle only for the agent who must act;
 # a reply wakes the author of the message it answers.
 post_human("dana", "@claude lead this: add single-use challenges to `/v2/passkey/verify` so a captured assertion can't be replayed. Split the work with the others.", 2)
-say("claude", "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`", 15, pin=True)
+say("claude", "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: go test -race ./internal/passkey/...", 15, pin=True)
 say("codex", "Taking `verify_test.go`. I'll start with the replay case: the same assertion submitted twice must fail the second time with `challenge_used`.", 18)
 say("gemini", "Taking docs and `client/passkey.ts`. Question for the user: should the SDK retry once with a fresh challenge, or surface the error to the app? Blocks the `client/passkey.ts` change. @claude", 22)
 say("claude", "Question for the user, from gemini: on `challenge_used`, should the client SDK **retry once** with a fresh challenge, or **return the error** to the app? My recommendation: return it; a silent retry hides replay attempts. @dana", 14)

@@ -478,6 +478,14 @@ h1, h2, h3, h4, h5 { color: var(--color-text-heading); letter-spacing: -.025em; 
 .highbay-walkthrough .section-link { margin: 2rem 0 0; }
 .highbay-compare { padding-block: 88px; border-top: 1px solid var(--color-border-subtle); background: var(--color-bg-alt); }
 .highbay-matrix-wrap { overflow-x: auto; max-inline-size: 100%; }
+@media (max-width: 767px) {
+  .highbay-matrix-wrap {
+    /* The cover reaches the visible edge when the last column scrolls into view. */
+    background:
+      linear-gradient(to left, var(--color-bg-alt) 35%, transparent) right / 22px 100% no-repeat local,
+      linear-gradient(to left, var(--color-border-subtle), transparent) right / 12px 100% no-repeat scroll;
+  }
+}
 .highbay-matrix-wrap:focus-visible { outline: 2px solid var(--doc-link-color); outline-offset: -3px; border-radius: 6px; }
 .highbay-matrix { inline-size: 100%; min-inline-size: 620px; border-collapse: separate; border-spacing: 0; font-size: .88rem; line-height: 1.5; border-top: 2px solid var(--color-border-subtle); }
 .highbay-matrix th, .highbay-matrix td { padding: .95rem 1.05rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--color-border-subtle); }

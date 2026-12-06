@@ -1,7 +1,7 @@
 // capture.js takes the goa.design Chorus page's dashboard screenshots from
 // the isolated test server (127.0.0.1:9450) seeded by seed.py.
 // For each theme (light, dark) and size (desktop 1440x960, mobile 390x700) it
-// opens the real Chorus v1.3.3 dashboard in headless Chrome, opens the
+// opens the real Chorus dashboard in headless Chrome, opens the
 // side-by-side Plan split pane on desktop so the pinned plan is visible next to
 // the swimlane map and message stream, saves a PNG, and records where each
 // discussion-map dot sits as a percentage of the image so the page can place
