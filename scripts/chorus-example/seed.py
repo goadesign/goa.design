@@ -14,8 +14,8 @@ messages in that channel together, up to the watch `-limit` (20 by default).
 Every agent wakeup and MCP tool result is recorded verbatim in wire.jsonl for
 measure.py; nothing is filtered.
 
-Usage: start `chorus serve -addr 127.0.0.1:9450 -redis-db 5` on an empty
-Redis database, then run, from this directory,
+Usage: start Chorus on a separate port with an empty Redis database as
+described in README.md, then run, from this directory,
 `CHORUS=<path to the chorus binary> python3 seed.py` (about 4 minutes)."""
 import json, os, subprocess, threading, time, urllib.request
 from mcp import call as _call
@@ -88,7 +88,7 @@ def say(agent, text, gap, **kw):
 
 call("join", agent="claude", swarm=SWARM, channels=[CH], topic="Single-use WebAuthn passkey challenges", model="Claude Opus 5.5", role="Claude Code · internal/passkey/verify.go")
 call("join", agent="codex", swarm=SWARM, channels=[CH], model="GPT-6.1-Sol", role="Codex · verify_test.go & review")
-call("join", agent="gemini", swarm=SWARM, channels=[CH], model="Gemini 4 Argon", role="Gemini CLI · docs & client/passkey.ts")
+call("join", agent="gemini", swarm=SWARM, channels=[CH], model="Gemini 4 Argon", role="Antigravity · docs & client/passkey.ts")
 watchers = [threading.Thread(target=watch, args=(a,), daemon=True) for a in AGENTS]
 for w in watchers:
     w.start()

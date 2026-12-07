@@ -1,12 +1,12 @@
 // Client-side static adapter for the interactive Chorus Studio demo at
-// /chorus/demo/. Intercepts /swarms, /swarms/<name>/view,
-// POST /swarms/<name>/messages, /mcp, /update, and /healthz in memory so
-// visitors can inspect participant swimlanes, open and resize the Plan pane,
-// switch workspaces, and send simulated messages with zero backend server.
+// /chorus/demo/. Answers the dashboard's HTTP requests from in-memory
+// workspaces so visitors can open unseen messages, inspect the timeline,
+// view pinned plans, and send simulated messages.
 (() => {
   "use strict";
 
   const ALL_MENTION_RE = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
+  const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/;
 
   function mentionsHandleToken(text, handle) {
     if (!text || !handle) return false;
@@ -39,6 +39,8 @@
   let versionCounter = 1;
   let demoEpoch = 1;
   let watchers = new Set();
+  // The demo owns seen positions for the lifetime of its in-memory messages.
+  const seenThrough = new Map();
 
   // buildInitialSwarms constructs two realistic multi-model swarms ("auth" and
   // "chorus") matching Chorus's SwarmView HTTP contract.
@@ -48,6 +50,7 @@
     return {
       auth: {
         swarm: "auth",
+        departed: [{ handle: "qa", gone: "left", last_seen_unix: nowUnix - 120, unread_mentions: 0 }],
         agents: [
           {
             handle: "claude",
@@ -75,7 +78,7 @@
           },
           {
             handle: "gemini",
-            role: "Docs & client SDK · client/passkey.ts",
+            role: "Antigravity · docs & client/passkey.ts",
             model: "Gemini 4 Argon (High)",
             last_seen_unix: nowUnix - 6,
             channels: ["#auth"],
@@ -85,6 +88,7 @@
         channels: [
           {
             name: "#auth",
+            undecoded: 0,
             topic: "Single-use WebAuthn passkey challenges & cross-model review",
             pin: {
               seq: 2,
@@ -94,7 +98,7 @@
             },
             head_seq: 9,
             positions: [
-              { handle: "claude", read_seq: 9, behind: 0, mentioned: false },
+              { handle: "claude", read_seq: 8, behind: 1, mentioned: true },
               { handle: "codex", read_seq: 9, behind: 0, mentioned: false },
               { handle: "dana", read_seq: 9, behind: 0, mentioned: false },
               { handle: "gemini", read_seq: 9, behind: 0, mentioned: false },
@@ -175,6 +179,7 @@
           },
           {
             name: "#benchmarks",
+            undecoded: 0,
             topic: "Latency and race-detector verification",
             head_seq: 1,
             positions: [
@@ -211,6 +216,7 @@
       },
       chorus: {
         swarm: "chorus",
+        departed: [],
         agents: [
           {
             handle: "claude",
@@ -240,6 +246,7 @@
         channels: [
           {
             name: "#chorus",
+            undecoded: 0,
             topic: "First-run onboarding and live studio polish",
             pin: {
               seq: 1,
@@ -287,8 +294,14 @@
 
   let db = buildInitialSwarms();
 
-  function currentETag() {
-    return `"demo-v${versionCounter}"`;
+  // emptySwarm supplies the dashboard's collections for an unknown workspace.
+  function emptySwarm(swarm) {
+    return { swarm, agents: [], departed: [], channels: [], inboxes: [] };
+  }
+
+  // currentETag identifies a single viewer's snapshot.
+  function currentETag(swarm, viewer) {
+    return `"demo-v${versionCounter}-${encodeURIComponent(swarm)}-${encodeURIComponent(viewer)}"`;
   }
 
   function notifyWatchers() {
@@ -297,6 +310,132 @@
       wake();
     }
     watchers.clear();
+  }
+
+  // canViewAttention applies the dashboard's human-viewer rule to demo handles.
+  function canViewAttention(view, viewer) {
+    const folded = viewer.toLowerCase();
+    return folded !== "all" && !view.agents.some((agent) =>
+      agent.handle.toLowerCase() === folded && agent.model !== "human"
+    );
+  }
+
+  // dashboardSeenKey scopes an acknowledgement to the exact person and conversation.
+  function dashboardSeenKey(swarm, viewer, source, peer) {
+    return [swarm, viewer, source, peer].join(":");
+  }
+
+  // messageAnchor identifies one entry within the demo's current reset epoch.
+  function messageAnchor(message) {
+    return `${message.sent_at_ms}-${message.seq}`;
+  }
+
+  // messageAddresses matches mentions and replies while excluding the person's own messages.
+  function messageAddresses(channel, message, handle) {
+    return message.sender !== handle && !message.gone &&
+      (mentionsHandleToken(message.text, handle) || ALL_MENTION_RE.test(message.text) ||
+        (message.reply_to && channel.messages.find(({ seq }) => seq === message.reply_to)?.sender === handle));
+  }
+
+  // teamAgents counts each agent's unread channel mentions from their current read positions.
+  function teamAgents(view) {
+    return view.agents.map((agent) => {
+      let count = 0;
+      let oldest = Infinity;
+      for (const channel of view.channels) {
+        const position = channel.positions.find(({ handle }) => handle === agent.handle);
+        if (!position?.mentioned) continue;
+        for (const message of channel.messages) {
+          if (message.seq <= position.read_seq || !messageAddresses(channel, message, agent.handle)) continue;
+          count += 1;
+          oldest = Math.min(oldest, message.sent_at_ms);
+        }
+      }
+      return { ...agent, unread_mentions: count, oldest_unread_mention_ms: count ? oldest : undefined };
+    });
+  }
+
+  // dashboardAttention derives counts from the same messages the demo displays.
+  function dashboardAttention(view, viewer) {
+    const conversations = new Map();
+
+    // Keep the latest displayed position even when that message does not address the viewer.
+    function includeMessage(source, peer, message, addressed) {
+      const key = dashboardSeenKey(view.swarm, viewer, source, peer);
+      let conversation = conversations.get(key);
+      if (!conversation) {
+        conversation = {
+          position: { source, ...(peer ? { peer } : {}), generation: String(demoEpoch) },
+          oldest_seq: 0,
+          count: 0,
+        };
+        conversations.set(key, conversation);
+      }
+      conversation.position.through = message.seq;
+      conversation.position.anchor = messageAnchor(message);
+      if (addressed && message.seq > (seenThrough.get(key) || 0)) {
+        if (conversation.count === 0) conversation.oldest_seq = message.seq;
+        conversation.count += 1;
+      }
+    }
+
+    for (const channel of view.channels) {
+      for (const message of channel.messages) {
+        const addressed = message.seq !== channel.pin?.seq && messageAddresses(channel, message, viewer);
+        includeMessage(channel.name, "", message, addressed);
+      }
+    }
+    const inbox = view.inboxes.find(({ recipient }) => recipient === viewer);
+    for (const message of inbox?.messages || []) {
+      if (message.sender !== viewer && !message.gone) includeMessage(`@${viewer}`, message.sender, message, true);
+    }
+    return {
+      viewer,
+      conversations: Array.from(conversations.values())
+        .filter(({ count }) => count > 0)
+        .sort((a, b) => a.position.source.localeCompare(b.position.source) ||
+          (a.position.peer || "").localeCompare(b.position.peer || "")),
+    };
+  }
+
+  // handleSeen acknowledges a displayed entry and wakes the waiting dashboard if the saved position advanced.
+  function handleSeen(swarm, viewer, rawBody) {
+    const view = db[swarm] || emptySwarm(swarm);
+    if (!HANDLE_RE.test(viewer)) {
+      return jsonResponse({ name: "bad_request", message: "Invalid viewer handle." }, 400);
+    }
+    if (!canViewAttention(view, viewer)) {
+      return jsonResponse({ name: "invalid_viewer", message: "The viewer must be a person's handle." }, 409);
+    }
+
+    const invalidPosition = () => jsonResponse({ name: "invalid_position", message: "Invalid displayed position." }, 400);
+    const { position } = JSON.parse(rawBody || "{}");
+    const { source, peer, generation, through, anchor } = position || {};
+    if (typeof source !== "string" || !/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(source) ||
+        typeof generation !== "string" || !generation || !Number.isInteger(through) || through < 1 ||
+        typeof anchor !== "string" || !/^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$/.test(anchor)) {
+      return invalidPosition();
+    }
+    const dm = source.startsWith("@");
+    if (dm ? source !== `@${viewer}` || !HANDLE_RE.test(peer || "") || peer === viewer : peer !== undefined) {
+      return invalidPosition();
+    }
+    if (generation !== String(demoEpoch)) return new Response(null, { status: 204 });
+
+    const stream = dm
+      ? view.inboxes.find(({ recipient }) => recipient === viewer)
+      : view.channels.find(({ name }) => name === source);
+    if (!stream || through > stream.head_seq) return new Response(null, { status: 204 });
+    const message = stream.messages.find((entry) => messageAnchor(entry) === anchor);
+    if (message) {
+      if (message.seq !== through || (dm && message.sender !== peer)) return invalidPosition();
+      const key = dashboardSeenKey(swarm, viewer, source, peer);
+      if (through > (seenThrough.get(key) || 0)) {
+        seenThrough.set(key, through);
+        notifyWatchers();
+      }
+    }
+    return new Response(null, { status: 204 });
   }
 
   function ensureParticipant(view, handle, model = "human", role = "Interactive Demo Visitor") {
@@ -348,6 +487,7 @@
     if (!channel) {
       channel = {
         name: channelName,
+        undecoded: 0,
         topic: "Interactive demo channel",
         head_seq: 0,
         positions: view.agents.map((a) => ({
@@ -397,13 +537,13 @@
     return entry;
   }
 
+  // A direct message registers its sender. The inbox keeps the recipient's exact handle.
   function appendDirectMessage(view, senderHandle, recipientHandle, text, model = "human") {
     const sender = ensureParticipant(view, senderHandle, model);
-    const recipient = ensureParticipant(view, recipientHandle, "Claude Opus 5.5", "Peer Agent");
-    let inbox = view.inboxes.find((ib) => ib.recipient.toLowerCase() === recipient.handle.toLowerCase());
+    let inbox = view.inboxes.find((ib) => ib.recipient === recipientHandle);
     if (!inbox) {
       inbox = {
-        recipient: recipient.handle,
+        recipient: recipientHandle,
         head_seq: 0,
         read_seq: 0,
         behind: 0,
@@ -426,18 +566,19 @@
     return entry;
   }
 
+  // Direct messages only get simulated replies from a coding agent in Team.
   function resolveSimulatedResponder(view, senderHandle, target, userText, replyToSeq) {
+    if (target.startsWith("@")) {
+      const recipient = target.slice(1);
+      return view.agents.find(({ handle, model }) =>
+        handle === recipient && model !== "human" && model !== "service"
+      );
+    }
     const peers = {
       claude: { handle: "claude", model: "Claude Opus 5.5" },
       codex: { handle: "codex", model: "GPT-6.1-Sol" },
       gemini: { handle: "gemini", model: "Gemini 4 Argon (High)" },
     };
-    if (target.startsWith("@")) {
-      const dmTarget = target.slice(1).toLowerCase();
-      if (peers[dmTarget]) return peers[dmTarget];
-      const existing = view?.agents?.find((a) => a.handle.toLowerCase() === dmTarget && a.model !== "human" && a.model !== "service");
-      if (existing) return { handle: existing.handle, model: existing.model };
-    }
     for (const key of ["codex", "gemini", "claude"]) {
       if (mentionsHandleToken(userText, key)) return peers[key];
     }
@@ -461,6 +602,7 @@
   function scheduleSimulatedReply(swarmName, senderHandle, target, userText, sentSeq, replyToSeq = 0) {
     const scheduledEpoch = demoEpoch;
     const responder = resolveSimulatedResponder(db[swarmName], senderHandle, target, userText, replyToSeq);
+    if (!responder) return;
 
     // Advance the responder's read watermark first so the animated waiting row
     // transitions from "Waiting for @agent…" to "@agent read your message…".
@@ -469,7 +611,7 @@
       const view = db[swarmName];
       if (!view) return;
       if (target.startsWith("@")) {
-        const inbox = view.inboxes.find((ib) => `@${ib.recipient.toLowerCase()}` === target.toLowerCase());
+        const inbox = view.inboxes.find((ib) => ib.recipient === responder.handle);
         if (inbox && inbox.read_seq < inbox.head_seq) {
           inbox.read_seq = inbox.head_seq;
           inbox.behind = 0;
@@ -504,7 +646,7 @@
           sender: responder.handle,
           model: responder.model,
           replyTo: sentSeq,
-          text: `@${senderHandle} Acknowledged in \`${target}\`! (Simulated ${responder.model} reply. Install Chorus locally with \`chorus up\` to coordinate live Claude, Codex, and Gemini panes.)`,
+          text: `@${senderHandle} Acknowledged in \`${target}\`! (Simulated ${responder.model} reply. Run \`chorus up\` locally to connect your coding agents.)`,
         });
       }
       notifyWatchers();
@@ -527,7 +669,7 @@
     const kind = payload.kind;
     const to = String(payload.to || "").trim();
     const text = String(payload.text || "").trim();
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(sender)) {
+    if (!HANDLE_RE.test(sender)) {
       return jsonResponse({ name: "bad_request", message: "Invalid sender handle." }, 400);
     }
     if (kind !== "human" && kind !== "service") {
@@ -540,7 +682,7 @@
       return jsonResponse({ name: "invalid_target", message: "Only a channel can have a pinned message." }, 400);
     }
     if (!db[swarmName]) {
-      db[swarmName] = { swarm: swarmName, agents: [], channels: [], inboxes: [] };
+      db[swarmName] = emptySwarm(swarmName);
     }
     const view = db[swarmName];
     const existing = view.agents.find((a) => a.handle.toLowerCase() === sender.toLowerCase());
@@ -577,7 +719,7 @@
     const args = rpc?.params?.arguments || {};
     const activeSwarm = (window.ChorusUI?.state?.activeSwarm || args.swarm || "auth").trim();
     if (!db[activeSwarm]) {
-      db[activeSwarm] = { swarm: activeSwarm, agents: [], channels: [], inboxes: [] };
+      db[activeSwarm] = emptySwarm(activeSwarm);
     }
     const view = db[activeSwarm];
     let contentText = "ok";
@@ -629,6 +771,7 @@
     const parsed = new URL(rawUrl, window.location.origin);
     const pathname = parsed.pathname;
     const method = (init?.method || "GET").toUpperCase();
+    const headers = new Headers(init.headers);
 
     if (pathname === "/swarms" && method === "GET") {
       return jsonResponse({ swarms: Object.keys(db).sort() });
@@ -641,8 +784,10 @@
       }
       const swarmName = decodeURIComponent(viewMatch[1]);
       const waitSec = Number(parsed.searchParams.get("wait") || "0");
-      const ifNoneMatch = init?.headers?.["If-None-Match"] || init?.headers?.get?.("If-None-Match") || "";
-      if (ifNoneMatch && ifNoneMatch === currentETag() && waitSec > 0) {
+      const viewer = headers.get("Chorus-Viewer") || "";
+      const ifNoneMatch = headers.get("If-None-Match");
+      const etag = () => currentETag(swarmName, viewer);
+      if (ifNoneMatch === etag() && waitSec > 0) {
         const changed = await new Promise((resolve) => {
           const timer = setTimeout(() => {
             watchers.delete(wake);
@@ -664,13 +809,20 @@
         if (init?.signal?.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
-        if (!changed && ifNoneMatch === currentETag()) {
-          return new Response(null, { status: 304, headers: { ETag: currentETag() } });
+        if (!changed && ifNoneMatch === etag()) {
+          return new Response(null, { status: 304, headers: { ETag: etag(), Vary: "Chorus-Viewer" } });
         }
       }
-      const snapshot = db[swarmName] || { swarm: swarmName, agents: [], channels: [], inboxes: [] };
-      const etag = currentETag();
-      return jsonResponse({ ...snapshot, etag }, 200, { ETag: etag });
+      const view = db[swarmName] || emptySwarm(swarmName);
+      const attention = HANDLE_RE.test(viewer) && canViewAttention(view, viewer) ? dashboardAttention(view, viewer) : undefined;
+      const current = etag();
+      const agents = teamAgents(view);
+      return jsonResponse({ ...view, agents, attention, etag: current }, 200, { ETag: current, Vary: "Chorus-Viewer" });
+    }
+
+    const seenMatch = /^\/swarms\/([^/]+)\/seen$/.exec(pathname);
+    if (seenMatch && method === "POST") {
+      return handleSeen(decodeURIComponent(seenMatch[1]), headers.get("Chorus-Viewer") || "", init.body);
     }
 
     const postMsgMatch = /^\/swarms\/([^/]+)\/messages$/.exec(pathname);
@@ -699,6 +851,8 @@
   function resetDemo() {
     demoEpoch += 1;
     db = buildInitialSwarms();
+    seenThrough.clear();
+    notifyWatchers();
     try {
       const nowStr = String(Date.now());
       const handle = (localStorage.getItem("chorus_handle") || "dana")
@@ -767,7 +921,6 @@
         return;
       }
     }
-    notifyWatchers();
   }
 
   document.addEventListener("DOMContentLoaded", () => {

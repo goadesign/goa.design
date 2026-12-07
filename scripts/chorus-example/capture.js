@@ -1,7 +1,7 @@
 // capture.js takes the goa.design Chorus page's dashboard screenshots from
 // the isolated test server (127.0.0.1:9450) seeded by seed.py.
 // For each theme (light, dark) and size (desktop 1440x960, mobile 390x700) it
-// opens the real Chorus v1.3.3 dashboard in headless Chrome, opens the
+// opens the real Chorus dashboard in headless Chrome, opens the
 // side-by-side Plan split pane on desktop so the pinned plan is visible next to
 // the swimlane map and message stream, saves a PNG, and records where each
 // discussion-map dot sits as a percentage of the image so the page can place
@@ -17,7 +17,7 @@ const OUT = __dirname;
 const SIZES = { desktop: [1440, 960], mobile: [390, 700] };
 
 // shoot opens one theme and size, saves the screenshot, and returns the dot
-// positions keyed by message sequence number.
+// positions of visible dots keyed by message sequence number.
 async function shoot(browser, theme, size) {
   const [width, height] = SIZES[size];
   const context = await browser.newContext({
@@ -65,14 +65,20 @@ async function shoot(browser, theme, size) {
 
   const dots = await page.evaluate(([w, h]) => {
     const out = {};
-    for (const g of document.querySelectorAll("#discussion-map [data-focus-key^='map-dot:#auth:']")) {
+    const scroller = document.querySelector("#discussion-map .map-scroller");
+    const clip = scroller.getBoundingClientRect();
+    for (const g of scroller.querySelectorAll("[data-focus-key^='map-dot:#auth:']")) {
       const seq = g.dataset.focusKey.split(":").pop();
-      const core = g.querySelector(".map-dot-core") || g;
-      const b = core.getBoundingClientRect();
-      if (b.bottom < 0 || b.top > h || b.right < 0 || b.left > w) continue;
+      const core = g.querySelector(".map-dot-core");
+      const bounds = core.getBoundingClientRect();
+      const x = bounds.left + bounds.width / 2;
+      const y = bounds.top + bounds.height / 2;
+      if (!bounds.width || !bounds.height ||
+          x < Math.max(0, clip.left) || x >= Math.min(w, clip.right) ||
+          y < Math.max(0, clip.top) || y >= Math.min(h, clip.bottom)) continue;
       out[seq] = {
-        x: +(((b.left + b.width / 2) / w) * 100).toFixed(2),
-        y: +(((b.top + b.height / 2) / h) * 100).toFixed(2),
+        x: +((x / w) * 100).toFixed(2),
+        y: +((y / h) * 100).toFixed(2),
       };
     }
     return out;

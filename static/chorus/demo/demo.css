@@ -117,7 +117,8 @@ body {
 }
 
 @media (max-width: 640px) {
-  .demo-banner-hint {
+  .demo-banner-copy,
+  .demo-back-prefix {
     display: none;
   }
 }

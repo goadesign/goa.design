@@ -12,6 +12,8 @@
     syncAgentPopover,
     inspectAgent,
     closeAgentDrawer,
+    unreadMentionsSummary,
+    goneSummary,
     renderMessageText,
     formattedPreview,
     cleanPinHeadline,
@@ -723,12 +725,13 @@
   function render(els, state, actions) {
     if (!state.view) {
       if (els.discussionMapEl) {
+        const curMap = mapResizeState.get(els.discussionMapEl);
+        curMap?.cancelDrag();
         els.discussionMapEl.removeAttribute("data-closing");
         els.discussionMapEl.hidden = true;
         els.discussionMapEl.inert = false;
-        els.discussionMapEl.classList.remove("is-scrollable", "is-scrolled-x");
+        els.discussionMapEl.classList.remove("is-scrollable", "has-earlier", "has-later");
         els.discussionMapEl.replaceChildren();
-        const curMap = mapResizeState.get(els.discussionMapEl);
         if (curMap) {
           curMap.closeToken += 1;
           curMap.lastMapSig = "";
@@ -863,9 +866,10 @@
   function syncMapToggle(els, state, actions) {
     if (!state.view) {
       if (els.discussionMapEl) {
+        mapResizeState.get(els.discussionMapEl)?.cancelDrag();
         els.discussionMapEl.hidden = true;
         els.discussionMapEl.removeAttribute("data-closing");
-        els.discussionMapEl.classList.remove("is-scrollable", "is-scrolled-x");
+        els.discussionMapEl.classList.remove("is-scrollable", "has-earlier", "has-later");
       }
       if (els.mapToggleBtn) els.mapToggleBtn.hidden = true;
       syncAgentPopover(els.detailsEl);
@@ -979,7 +983,8 @@
         }
       }
       for (const m of ch.messages || []) {
-        if (isMine(m) || (ch.pin && ch.pin.seq === m.seq)) continue;
+        // A departure line (m.gone) is addressed to nobody.
+        if (isMine(m) || m.gone || (ch.pin && ch.pin.seq === m.seq)) continue;
         const mentionsMe = window.ChorusUI?.mentionsHandle
           ? window.ChorusUI.mentionsHandle(m, me)
           : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
@@ -1234,9 +1239,98 @@
     return ticks;
   }
 
+  // mapScrollLimit uses the mounted plot's dimensions, or the calculated
+  // dimensions before the browser lays it out.
+  function mapScrollLimit(scroller) {
+    const width = scroller.clientWidth || Number(scroller.dataset.plotWidth);
+    return Math.max(0, (scroller.scrollWidth || Number(scroller.dataset.svgWidth)) - width);
+  }
+
+  // bindMapDrag lets a mouse pan the native scroller without taking over dot
+  // clicks, the scrollbar, or the browser's touch gestures.
+  function bindMapDrag(obsEntry, mapEl) {
+    const scroller = obsEntry.scrollerEl;
+    let drag;
+    let suppressClick = false;
+
+    const finish = (event) => {
+      if (!drag || (event?.pointerId !== undefined && event.pointerId !== drag.id)) return;
+      const { id, active, listeners } = drag;
+      drag = null;
+      listeners.abort();
+      scroller.classList.remove("is-dragging");
+      if (active) {
+        // New messages may have extended the plot since the last pointer move.
+        obsEntry.pinnedRight = mapScrollLimit(scroller) - scroller.scrollLeft <= 24;
+      }
+      if (scroller.hasPointerCapture(id)) {
+        try {
+          scroller.releasePointerCapture(id);
+        } catch (error) {
+          // The browser can retire the pointer before delivering cancellation.
+          if (error.name !== "NotFoundError") throw error;
+        }
+      }
+    };
+
+    const move = (event) => {
+      if (event.pointerId !== drag.id) return;
+      if (!(event.buttons & 1)) {
+        finish(event);
+        return;
+      }
+      const dx = event.clientX - drag.x;
+      if (!drag.active) {
+        // A few pixels of hand movement during a click should still open the dot.
+        if (Math.abs(dx) < 4) return;
+        drag.active = true;
+        suppressClick = true;
+        scroller.classList.add("is-dragging");
+        cancelSmoothMapScroll(obsEntry);
+        scroller.setPointerCapture(drag.id);
+      }
+      event.preventDefault();
+      drag.x = event.clientX;
+      const limit = mapScrollLimit(scroller);
+      const next = Math.max(0, Math.min(limit, scroller.scrollLeft - dx));
+      obsEntry.pinnedRight = limit - next <= 24;
+      scrollMapHorizontally(obsEntry, next);
+    };
+
+    scroller.addEventListener("pointerdown", (event) => {
+      if (drag) return;
+      suppressClick = false;
+      if (event.pointerType !== "mouse" || event.button !== 0 || event.ctrlKey
+        || !mapEl.classList.contains("is-scrollable")) return;
+      if (event.target === scroller
+        && event.clientY >= scroller.getBoundingClientRect().top + scroller.clientHeight) return;
+
+      // Listen beyond the plot from pointerdown. Capture only after the gesture
+      // becomes a drag so the browser can still deliver a plain click to a dot.
+      const listeners = new AbortController();
+      drag = { id: event.pointerId, x: event.clientX, active: false, listeners };
+      const options = { signal: listeners.signal };
+      window.addEventListener("pointermove", move, options);
+      window.addEventListener("pointerup", finish, options);
+      window.addEventListener("pointercancel", finish, options);
+      window.addEventListener("blur", finish, options);
+    });
+    scroller.addEventListener("lostpointercapture", (event) => {
+      // Window listeners still track the gesture while the mouse is held.
+      if (!(event.buttons & 1)) finish(event);
+    });
+    scroller.addEventListener("click", (event) => {
+      if (!suppressClick || event.detail === 0) return;
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }, { capture: true });
+    return finish;
+  }
+
   // cancelSmoothMapScroll halts an in-flight programmatic horizontal map scroll
   // in place when the reader pans left manually.
-  function cancelSmoothMapScroll(obsEntry, mapEl) {
+  function cancelSmoothMapScroll(obsEntry) {
     if (!obsEntry || !obsEntry.smoothLeftActive) return;
     const scrollerEl = obsEntry.scrollerEl;
     obsEntry.smoothLeftToken++;
@@ -1250,22 +1344,21 @@
       if (typeof scrollerEl.scrollTo === "function") {
         scrollerEl.scrollTo({ left: scrollerEl.scrollLeft, behavior: "auto" });
       }
-      const svgW = Number(scrollerEl.dataset.svgWidth) || 0;
-      const plotW = Number(scrollerEl.dataset.plotWidth) || 0;
-      const maxLeft = Math.max(0, (scrollerEl.scrollWidth || svgW) - (scrollerEl.clientWidth || plotW));
+      const maxLeft = mapScrollLimit(scrollerEl);
       obsEntry.pinnedRight = maxLeft - (scrollerEl.scrollLeft || 0) <= 24;
-      mapEl.classList.toggle("is-scrolled-x", (scrollerEl.scrollLeft || 0) > 2);
+      obsEntry.syncWindow?.();
     }
   }
 
   // scrollMapHorizontally updates .map-scroller's horizontal scroll position
   // either instantly or smoothly while guarding intermediate scroll frames so
   // pinnedRight does not unpin unless the reader scrolls left.
-  function scrollMapHorizontally(obsEntry, mapEl, targetLeft, smooth = false) {
+  function scrollMapHorizontally(obsEntry, targetLeft, smooth = false) {
     const scrollerEl = obsEntry?.scrollerEl;
     if (!scrollerEl) return;
     const clamped = Math.max(0, targetLeft);
     if (smooth && obsEntry.smoothLeftActive && Math.abs(clamped - (obsEntry.smoothTargetLeft || 0)) <= 2) {
+      obsEntry.syncWindow?.();
       return;
     }
     if (obsEntry.smoothCleanup) {
@@ -1278,7 +1371,7 @@
       obsEntry.smoothLeftActive = false;
       obsEntry.smoothTargetLeft = 0;
       scrollerEl.scrollLeft = clamped;
-      mapEl.classList.toggle("is-scrolled-x", (scrollerEl.scrollLeft || 0) > 2);
+      obsEntry.syncWindow?.();
       return;
     }
 
@@ -1287,6 +1380,7 @@
     obsEntry.lastScrollLeft = scrollerEl.scrollLeft || 0;
     obsEntry.smoothTargetLeft = clamped;
     const result = scrollerEl.scrollTo({ left: clamped, behavior: "smooth" });
+    obsEntry.syncWindow?.();
     const settle = () => {
       if (token !== obsEntry.smoothLeftToken) return;
       if (obsEntry.smoothCleanup) {
@@ -1295,7 +1389,7 @@
       }
       obsEntry.smoothLeftActive = false;
       obsEntry.smoothTargetLeft = 0;
-      mapEl.classList.toggle("is-scrolled-x", (scrollerEl.scrollLeft || 0) > 2);
+      obsEntry.syncWindow?.();
     };
 
     if (result && typeof result.then === "function") {
@@ -1321,28 +1415,30 @@
     idleTimer = setTimeout(settle, 120);
   }
 
-  // renderDiscussionMap draws a scrubber-free SVG overview of all retained
-  // messages in the active channel: a sticky left participant rail, a
-  // horizontally scrollable turn plot connected by reply curves, and a bottom
-  // timeline axis. Rendered SVGs stay cached across Timeline collapse/expand
-  // and width changes whose SVG plot span is unchanged.
+  // renderDiscussionMap plots the channel's retained messages and shows rows
+  // for the senders whose dots are within the scroll window. The plot and
+  // timestamps retain their horizontal positions as visible rows change.
   function renderDiscussionMap(mapEl, state, actions, unansweredKeys, opts = {}) {
     if (!mapEl) return;
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : null;
-    const msgs = channel ? (channel.messages || []) : [];
+    // A departure line (message.gone) is Chorus reporting that a member is
+    // gone, not a turn in the discussion, so it gets no dot, lane or arc.
+    const msgs = channel ? (channel.messages || []).filter((m) => !m.gone) : [];
     const existing = mapResizeState.get(mapEl);
     if (!channel || msgs.length < 2) {
       if (existing) {
+        existing.cancelDrag();
         existing.closeToken += 1;
         existing.lastMapSig = "";
         existing.lastRenderSig = "";
+        existing.syncWindow = null;
       }
       mapEl.removeAttribute("data-closing");
       mapEl.hidden = true;
       mapEl.inert = false;
-      mapEl.classList.remove("is-scrollable", "is-scrolled-x");
+      mapEl.classList.remove("is-scrollable", "has-earlier", "has-later");
       mapEl.replaceChildren();
       return;
     }
@@ -1350,9 +1446,10 @@
     let obsEntry = existing;
     if (!obsEntry) {
       const frameEl = element("div", "map-frame");
+      frameEl.setAttribute("dir", "ltr");
       const railEl = element("div", "map-rail");
       const scrollerEl = element("div", "map-scroller scroller");
-      frameEl.append(railEl, scrollerEl);
+      frameEl.append(railEl, element("div", "map-viewport", scrollerEl));
       obsEntry = {
         state,
         actions,
@@ -1360,6 +1457,7 @@
         frameEl,
         railEl,
         scrollerEl,
+        syncWindow: null,
         lastWidth: 0,
         rafId: 0,
         waitingPlanAnim: false,
@@ -1377,24 +1475,37 @@
         smoothTargetLeft: 0,
         smoothCleanup: null,
       };
-      scrollerEl.addEventListener("wheel", (ev) => {
-        const cur = mapResizeState.get(mapEl);
-        if (!cur || !cur.smoothLeftActive) return;
-        if (ev.deltaX < 0 || (ev.shiftKey && ev.deltaY < 0)) {
-          cancelSmoothMapScroll(cur, mapEl);
+      obsEntry.cancelDrag = bindMapDrag(obsEntry, mapEl);
+      frameEl.addEventListener("wheel", (ev) => {
+        if (ev.ctrlKey || !mapEl.classList.contains("is-scrollable")) return;
+
+        // Let the browser handle horizontal gestures over the plot. Route a
+        // mouse wheel or a gesture over the fixed labels to the same plot.
+        const mode = ev.deltaMode;
+        if (scrollerEl.contains(ev.target) && ev.deltaX) {
+          if (ev.deltaX < 0) cancelSmoothMapScroll(obsEntry);
+          return;
         }
-      }, { passive: true });
+        if (!ev.cancelable) return;
+        const step = mode === 1 ? MIN_MAP_TURN_STEP_PX : mode === 2 ? scrollerEl.clientWidth : 1;
+        const maxLeft = mapScrollLimit(scrollerEl);
+        const current = scrollerEl.scrollLeft;
+        const next = Math.max(0, Math.min(maxLeft, current + (ev.deltaX || ev.deltaY) * step));
+        if (next === current) return;
+
+        ev.preventDefault();
+        obsEntry.pinnedRight = maxLeft - next <= 24;
+        scrollMapHorizontally(obsEntry, next);
+      }, { passive: false });
       scrollerEl.addEventListener("scroll", () => {
         const cur = mapResizeState.get(mapEl);
         if (!cur) return;
-        const svgW = Number(scrollerEl.dataset.svgWidth) || 0;
-        const plotW = Number(scrollerEl.dataset.plotWidth) || 0;
-        const maxLeft = Math.max(0, (scrollerEl.scrollWidth || svgW) - (scrollerEl.clientWidth || plotW));
+        cur.syncWindow?.();
+        const maxLeft = mapScrollLimit(scrollerEl);
         const curLeft = scrollerEl.scrollLeft || 0;
-        mapEl.classList.toggle("is-scrolled-x", curLeft > 2);
         if (cur.smoothLeftActive) {
           if (curLeft < cur.lastScrollLeft - 2) {
-            cancelSmoothMapScroll(cur, mapEl);
+            cancelSmoothMapScroll(cur);
           } else {
             cur.lastScrollLeft = Math.max(cur.lastScrollLeft, curLeft);
             if (maxLeft - curLeft <= 24) {
@@ -1474,6 +1585,7 @@
     }
 
     if (state.mapCollapsed) {
+      obsEntry.cancelDrag();
       if (!obsEntry.wasCollapsed) {
         obsEntry.savedScrollLeft = obsEntry.scrollerEl.scrollLeft || 0;
         obsEntry.wasCollapsed = true;
@@ -1535,19 +1647,7 @@
     for (const m of msgs) {
       ensureLane(m.sender, isFromHumanMessage(m), m.model);
     }
-    for (const p of channel.positions || []) {
-      ensureLane(p.handle, false, "");
-    }
-
     const lanes = [...laneMap.values()];
-    if (lanes.length === 0) {
-      mapEl.hidden = true;
-      mapEl.classList.remove("is-scrollable", "is-scrolled-x");
-      mapEl.replaceChildren();
-      obsEntry.lastMapSig = "";
-      obsEntry.lastRenderSig = "";
-      return;
-    }
 
     if (obsEntry.frameEl.parentElement !== mapEl) {
       mapEl.replaceChildren(obsEntry.frameEl);
@@ -1570,16 +1670,18 @@
     const svgWidth = plotSpan + innerPadX * 2;
     const overflows = svgWidth > availPlotW + 1;
 
-    const xOf = (idx) => msgs.length === 1
-      ? innerPadX + plotSpan / 2
-      : innerPadX + (idx / (msgs.length - 1)) * plotSpan;
+    const turnStep = plotSpan / (msgs.length - 1);
+    const xOf = (idx) => innerPadX + idx * turnStep;
 
     const idxBySeq = new Map();
     msgs.forEach((m, idx) => idxBySeq.set(m.seq, idx));
 
     const nextMapSig = `${state.activeSwarm}:${channel.name}`;
     const switchedMap = obsEntry.lastMapSig !== nextMapSig;
-    if (switchedMap) obsEntry.rovingSeq = 0;
+    if (switchedMap) {
+      obsEntry.cancelDrag();
+      obsEntry.rovingSeq = 0;
+    }
 
     let activeDotIdx = msgs.length - 1;
     if (state.selectedMessage?.target === channel.name && idxBySeq.has(state.selectedMessage.seq)) {
@@ -1606,7 +1708,6 @@
       channel.pin?.text || "",
       state.searchQuery || "",
       selectedSeq,
-      activeDotIdx,
       lanesSig,
       msgsSig,
     ].join("\u0001");
@@ -1615,54 +1716,53 @@
       const laneH = compact ? 25 : 26;
       const padTop = 8;
       const timelineH = 20;
-      const lanesBottom = padTop + lanes.length * laneH;
-      const height = lanesBottom + timelineH;
 
       const railSvg = svgNode("svg", {
         class: "map-rail-svg",
-        viewBox: `0 0 ${labelW} ${height}`,
         width: String(labelW),
-        height: String(height),
       });
       const clipId = "map-gutter-clip";
       const defs = svgNode("defs");
       const clip = svgNode("clipPath", { id: clipId });
-      clip.appendChild(svgNode("rect", { x: "0", y: "0", width: String(labelW - 4), height: String(height) }));
+      const clipRect = svgNode("rect", { x: "0", y: "0", width: String(labelW - 4) });
+      clip.appendChild(clipRect);
       defs.appendChild(clip);
       railSvg.appendChild(defs);
+      const railActors = svgNode("g", { "clip-path": `url(#${clipId})` });
+      railSvg.appendChild(railActors);
 
       const plotSvg = svgNode("svg", {
         class: "map-svg",
-        viewBox: `0 0 ${svgWidth} ${height}`,
         width: String(svgWidth),
-        height: String(height),
       });
+      const lines = svgNode("g");
+      const arcs = svgNode("g");
+      const turns = svgNode("g");
+      const axis = svgNode("g");
+      plotSvg.append(lines, arcs, turns, axis);
 
-      const laneY = new Map();
-      lanes.forEach((lane, i) => {
-        const y = padTop + i * laneH + laneH / 2;
-        laneY.set(lane.handle, y);
+      // The label and guide share a row position. Dots keep their chronological
+      // DOM order and move to that same position when they enter the window.
+      const rows = new Map();
+      for (const lane of lanes) {
         const color = mapColorVar(lane.handle, lane.isHuman);
 
-        plotSvg.appendChild(svgNode("line", {
+        const line = svgNode("line", {
           class: "map-lane-line",
           x1: "6",
           x2: String(svgWidth - 6),
-          y1: String(y),
-          y2: String(y),
-        }));
+        });
 
         const actorG = svgNode("g", {
           class: "map-lane-actor",
           role: "button",
           tabindex: "0",
           "aria-label": `Participant @${lane.handle}`,
-          "clip-path": `url(#${clipId})`,
         });
         actorG.dataset.focusKey = `map-lane:${lane.handle}`;
         actorG.appendChild(svgNode("rect", {
           x: String(padX - 4),
-          y: (y - 12.5).toFixed(1),
+          y: "-12.5",
           width: String(Math.max(48, labelW - padX)),
           height: "25",
           fill: "transparent",
@@ -1678,7 +1778,7 @@
           const img = svgNode("image", {
             href: identity.iconUrl,
             x: String(iconCx - sz / 2),
-            y: String(y - sz / 2),
+            y: String(-sz / 2),
             width: String(sz),
             height: String(sz),
             class: isOpenAI ? "map-brand-icon is-openai-mark" : "map-brand-icon",
@@ -1687,7 +1787,6 @@
         } else {
           actorG.appendChild(svgNode("circle", {
             cx: String(iconCx),
-            cy: String(y),
             r: "4.5",
             fill: color,
             "fill-opacity": "0.85",
@@ -1697,7 +1796,7 @@
         const labelText = svgNode("text", {
           class: "map-lane-label",
           x: String(iconCx + 11),
-          y: String(y + 4),
+          y: "4",
           fill: lane.isHuman ? color : "var(--text-secondary)",
         });
         labelText.textContent = `@${lane.handle}`;
@@ -1714,10 +1813,13 @@
             onInspect(ev);
           }
         });
-        railSvg.appendChild(actorG);
-      });
+        rows.set(lane.handle, { line, actor: actorG });
+        railActors.appendChild(actorG);
+        lines.appendChild(line);
+      }
 
       // Smooth S-curves connecting each reply (or direct @mention handoff) to its parent turn.
+      const replyPaths = [];
       msgs.forEach((m, idx) => {
         let parentIdx = m.reply_to ? idxBySeq.get(m.reply_to) : undefined;
         if (parentIdx === undefined && idx > 0 && !(channel.pin && channel.pin.seq === m.seq)) {
@@ -1728,33 +1830,24 @@
         }
         if (parentIdx === undefined || parentIdx === idx) return;
         const parent = msgs[parentIdx];
-        const ya = laneY.get(parent.sender);
-        const yb = laneY.get(m.sender);
-        if (ya === undefined || yb === undefined) return;
         const xa = xOf(parentIdx);
         const xb = xOf(idx);
         const dimmed = Boolean(state.searchQuery)
           && (!matches({ target: channel.name, message: parent }, state)
             || !matches({ target: channel.name, message: m }, state));
-        const d = ya === yb
-          ? `M${xa.toFixed(1)},${ya} C${xa.toFixed(1)},${(ya - 10).toFixed(1)} ${xb.toFixed(1)},${(yb - 10).toFixed(1)} ${xb.toFixed(1)},${yb}`
-          : `M${xa.toFixed(1)},${ya} C${((xa + xb) / 2).toFixed(1)},${ya} ${((xa + xb) / 2).toFixed(1)},${yb} ${xb.toFixed(1)},${yb}`;
-        plotSvg.appendChild(svgNode("path", {
+        const path = svgNode("path", {
           class: `map-arc${dimmed ? " is-dim" : ""}`,
-          d,
           stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
-        }));
+        });
+        replyPaths.push({ path, from: parent.sender, to: m.sender, xa, xb });
+        arcs.appendChild(path);
       });
 
       // Message dots (roving tabindex keeps the map a single Tab stop while
       // Left/Right/Home/End move across hundreds of turns; Enter/click reveals).
       const dotEls = [];
+      let rovingIdx = activeDotIdx;
       msgs.forEach((m, idx) => {
-        const y = laneY.get(m.sender);
-        if (y === undefined) {
-          dotEls.push(null);
-          return;
-        }
         const cx = xOf(idx);
         const coord = `${channel.name}:${m.seq}`;
         const isSel = state.selectedMessage?.target === channel.name && state.selectedMessage.seq === m.seq;
@@ -1763,15 +1856,6 @@
         const dimmed = Boolean(state.searchQuery) && !matches({ target: channel.name, message: m }, state);
         const color = mapColorVar(m.sender, isFromHumanMessage(m));
 
-        if (isPendingQ || isSel) {
-          plotSvg.appendChild(svgNode("circle", {
-            class: isPendingQ ? "map-dot-halo is-attention" : "map-dot-halo",
-            cx: cx.toFixed(1),
-            cy: String(y),
-            r: "8.5",
-          }));
-        }
-
         const dot = svgNode("g", {
           class: `map-dot${dimmed ? " is-dim" : ""}`,
           role: "button",
@@ -1779,17 +1863,22 @@
           "aria-label": `#${m.seq} @${m.sender} (${clock(m.sent_at_ms)}): ${stripInlineMarkdown(m.text).slice(0, 80)}`,
         });
         dot.dataset.focusKey = `map-dot:${coord}`;
+        if (isPendingQ || isSel) {
+          dot.appendChild(svgNode("circle", {
+            class: isPendingQ ? "map-dot-halo is-attention" : "map-dot-halo",
+            cx: cx.toFixed(1),
+            r: "8.5",
+          }));
+        }
         dot.appendChild(svgNode("circle", {
           class: "map-dot-hit",
           cx: cx.toFixed(1),
-          cy: String(y),
           r: "12.5",
           fill: "transparent",
         }));
         dot.appendChild(svgNode("circle", {
           class: "map-dot-core",
           cx: cx.toFixed(1),
-          cy: String(y),
           r: isSel || isPendingQ ? "5.5" : "4.2",
           fill: isPin ? "var(--bg-canvas)" : color,
           stroke: color,
@@ -1825,12 +1914,7 @@
             else if (ev.key === "ArrowRight") nextIdx = Math.min(msgs.length - 1, idx + 1);
             else if (ev.key === "Home") nextIdx = 0;
             else if (ev.key === "End") nextIdx = msgs.length - 1;
-            const nextDot = dotEls[nextIdx];
-            if (!nextDot || nextIdx === idx) return;
-            dot.setAttribute("tabindex", "-1");
-            nextDot.setAttribute("tabindex", "0");
-            obsEntry.rovingSeq = msgs[nextIdx].seq;
-            nextDot.focus?.({ preventScroll: true });
+            setRovingDot(nextIdx);
             const liveSvgW = Number(obsEntry.scrollerEl.dataset.svgWidth) || svgWidth;
             const livePlotW = Number(obsEntry.scrollerEl.dataset.plotWidth) || availPlotW;
             if (mapEl.classList.contains("is-scrollable")) {
@@ -1840,43 +1924,128 @@
               if (nextCx < curLeft + 24 || nextCx > curLeft + livePlotW - 24) {
                 const desired = Math.max(0, Math.min(maxL, nextCx - livePlotW / 2));
                 obsEntry.pinnedRight = maxL - desired <= 24;
-                scrollMapHorizontally(obsEntry, mapEl, desired, true);
+                scrollMapHorizontally(obsEntry, desired);
               }
             }
+            dotEls[nextIdx].focus?.({ preventScroll: true });
           }
         });
         dotEls.push(dot);
-        plotSvg.appendChild(dot);
+        turns.appendChild(dot);
       });
 
       // Bottom timeline axis with non-overlapping local timestamps.
-      const yAxis = lanesBottom + 2;
-      plotSvg.appendChild(svgNode("line", {
+      axis.appendChild(svgNode("line", {
         class: "map-time-axis",
         x1: String(innerPadX),
         x2: String(svgWidth - innerPadX),
-        y1: String(yAxis),
-        y2: String(yAxis),
       }));
       const ticks = selectTimelineTicks(msgs, xOf, svgWidth, overflows);
       for (const tick of ticks) {
-        plotSvg.appendChild(svgNode("line", {
+        axis.appendChild(svgNode("line", {
           class: "map-time-tick",
           x1: tick.cx.toFixed(1),
           x2: tick.cx.toFixed(1),
-          y1: String(yAxis),
-          y2: (yAxis + 3.5).toFixed(1),
+          y2: "3.5",
         }));
         const tickText = svgNode("text", {
           class: "map-time-label",
           x: tick.labelX.toFixed(1),
-          y: (yAxis + 13.5).toFixed(1),
+          y: "13.5",
           "text-anchor": tick.anchor,
         });
         tickText.textContent = tick.label;
-        plotSvg.appendChild(tickText);
+        axis.appendChild(tickText);
       }
 
+      function setRovingDot(idx) {
+        if (idx === rovingIdx) return;
+        dotEls[rovingIdx].setAttribute("tabindex", "-1");
+        dotEls[idx].setAttribute("tabindex", "0");
+        obsEntry.rovingSeq = msgs[idx].seq;
+        rovingIdx = idx;
+      }
+
+      let windowFirst = -1;
+      let windowLast = -1;
+      let rowSignature = "";
+      let yByHandle = new Map();
+      obsEntry.syncWindow = () => {
+        const scroller = obsEntry.scrollerEl;
+        const visibleWidth = scroller.clientWidth || Number(scroller.dataset.plotWidth);
+        const left = scroller.scrollLeft;
+        const first = Math.max(0, Math.ceil((left - innerPadX) / turnStep));
+        const last = Math.min(msgs.length - 1, Math.floor((left + visibleWidth - innerPadX) / turnStep));
+        const maxLeft = mapScrollLimit(scroller);
+        mapEl.classList.toggle("has-earlier", left > 1);
+        mapEl.classList.toggle("has-later", left < maxLeft - 1);
+        if (first === windowFirst && last === windowLast) return;
+        const focused = document.activeElement;
+        const details = document.getElementById("agent-details");
+        const focusedInDetails = details?.contains(focused);
+        const lastRendered = windowLast < 0 ? msgs.length - 1 : windowLast;
+        for (let idx = Math.max(0, windowFirst); idx <= lastRendered; idx++) {
+          if (idx < first || idx > last) dotEls[idx].setAttribute("hidden", "");
+        }
+        windowFirst = first;
+        windowLast = last;
+
+        if (rovingIdx < first || rovingIdx > last) {
+          setRovingDot(Math.max(first, Math.min(last, rovingIdx)));
+        }
+        const senders = new Set();
+        for (let idx = first; idx <= last; idx++) senders.add(msgs[idx].sender);
+        const visibleLanes = lanes.filter((lane) => senders.has(lane.handle));
+        const nextRows = visibleLanes.map((lane) => lane.handle).join(",");
+        if (nextRows !== rowSignature) {
+          rowSignature = nextRows;
+          yByHandle = new Map(visibleLanes.map((lane, idx) =>
+            [lane.handle, padTop + (idx + 0.5) * laneH]));
+          for (const [handle, row] of rows) {
+            const y = yByHandle.get(handle);
+            for (const node of [row.actor, row.line]) {
+              if (y === undefined) {
+                node.setAttribute("hidden", "");
+              } else {
+                node.removeAttribute("hidden");
+                node.setAttribute("transform", `translate(0 ${y})`);
+              }
+            }
+          }
+          for (const { path, from, to, xa, xb } of replyPaths) {
+            const ya = yByHandle.get(from);
+            const yb = yByHandle.get(to);
+            if (ya === undefined || yb === undefined) {
+              path.setAttribute("hidden", "");
+              continue;
+            }
+            path.removeAttribute("hidden");
+            const mid = (xa + xb) / 2;
+            const controls = ya === yb ? `${xa} ${ya - 10} ${xb} ${yb - 10}` : `${mid} ${ya} ${mid} ${yb}`;
+            path.setAttribute("d", `M${xa} ${ya} C${controls} ${xb} ${yb}`);
+          }
+          const lanesBottom = padTop + visibleLanes.length * laneH;
+          const height = lanesBottom + timelineH;
+          axis.setAttribute("transform", `translate(0 ${lanesBottom + 2})`);
+          clipRect.setAttribute("height", String(height));
+          for (const [svg, width] of [[railSvg, labelW], [plotSvg, svgWidth]]) {
+            svg.setAttribute("height", String(height));
+            svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+          }
+          if (details?.dataset.returnFocusKey?.startsWith("map-lane:")) {
+            syncAgentPopover(details);
+          }
+        }
+        for (let idx = first; idx <= last; idx++) {
+          const dot = dotEls[idx];
+          dot.removeAttribute("hidden");
+          dot.setAttribute("transform", `translate(0 ${yByHandle.get(msgs[idx].sender)})`);
+        }
+        if ((focused?.getAttribute("hidden") === "" && (railSvg.contains(focused) || scroller.contains(focused)))
+          || (focusedInDetails && details.hidden)) {
+          dotEls[rovingIdx].focus?.({ preventScroll: true });
+        }
+      };
       replaceKeepingFocus(obsEntry.railEl, [railSvg]);
       replaceKeepingFocus(obsEntry.scrollerEl, [plotSvg]);
       obsEntry.lastRenderSig = nextRenderSig;
@@ -1892,18 +2061,16 @@
     obsEntry.lastTailSeq = nextTailSeq;
 
     if (!overflows) {
+      obsEntry.cancelDrag();
       obsEntry.pinnedRight = true;
-      scrollMapHorizontally(obsEntry, mapEl, 0, false);
+      scrollMapHorizontally(obsEntry, 0);
       return;
     }
 
-    const maxLeft = Math.max(
-      0,
-      (obsEntry.scrollerEl.scrollWidth || svgWidth) - (obsEntry.scrollerEl.clientWidth || availPlotW)
-    );
+    const maxLeft = mapScrollLimit(obsEntry.scrollerEl);
     if (opts.repinMapRight) {
       obsEntry.pinnedRight = true;
-      scrollMapHorizontally(obsEntry, mapEl, maxLeft, true);
+      scrollMapHorizontally(obsEntry, maxLeft, true);
       return;
     }
     if (opts.revealSelection && state.selectedMessage?.target === channel.name) {
@@ -1914,23 +2081,23 @@
         if (cx < curLeft + 24 || cx > curLeft + availPlotW - 24) {
           const desiredLeft = Math.max(0, Math.min(maxLeft, cx - availPlotW / 2));
           obsEntry.pinnedRight = maxLeft - desiredLeft <= 24;
-          scrollMapHorizontally(obsEntry, mapEl, desiredLeft, true);
+          scrollMapHorizontally(obsEntry, desiredLeft);
           return;
         }
       }
     }
     if (switchedMap) {
       obsEntry.pinnedRight = true;
-      scrollMapHorizontally(obsEntry, mapEl, maxLeft, false);
+      scrollMapHorizontally(obsEntry, maxLeft);
     } else if (restoredFromCollapse) {
       const targetLeft = obsEntry.pinnedRight
         ? maxLeft
         : Math.max(0, Math.min(maxLeft, obsEntry.savedScrollLeft));
-      scrollMapHorizontally(obsEntry, mapEl, targetLeft, false);
-    } else if (obsEntry.pinnedRight) {
-      scrollMapHorizontally(obsEntry, mapEl, maxLeft, tailAdvanced || obsEntry.smoothLeftActive);
+      scrollMapHorizontally(obsEntry, targetLeft);
+    } else if (obsEntry.pinnedRight && !obsEntry.scrollerEl.classList.contains("is-dragging")) {
+      scrollMapHorizontally(obsEntry, maxLeft, tailAdvanced || obsEntry.smoothLeftActive);
     } else {
-      mapEl.classList.toggle("is-scrolled-x", (obsEntry.scrollerEl.scrollLeft || 0) > 2);
+      obsEntry.syncWindow();
     }
   }
 
@@ -2087,11 +2254,15 @@
           element("h3", "pin-section-label", "Tasks & Owners"),
           element("div", "pin-owner-text message-body", formattedText(clause.value, `pin:${pinKey}:owners:${idx}`, actions, openMdDetails))));
       } else if (kind === "verify") {
-        const copyBtn = copyTextButton(clause.value, `copy-verify:${idx}`, "Copy", "md-code-copy");
+        // A whole Markdown code span wraps the command for display. A partial
+        // span can be part of a plain command, such as a command substitution.
+        const [token] = mdEngine.Lexer.lexInline(clause.value, mdEngine.defaults);
+        const command = token?.type === "codespan" && token.raw === clause.value ? token.text : clause.value;
+        const copyBtn = copyTextButton(command, `copy-verify:${idx}`, "Copy", "md-code-copy");
         container.append(element("section", "pin-section",
           element("h3", "pin-section-label", "Verification"),
           element("div", "pin-verify-row",
-            element("code", "pin-verify-code", clause.value),
+            element("code", "pin-verify-code", command),
             copyBtn)));
       }
     });
@@ -2221,9 +2392,15 @@
       .find((child) => child.classList?.contains("waiting-row")) || null;
     const nodes = [];
 
+    // A stored entry that Chorus could not decode has no number, so it has no
+    // place among the rows: one quiet line above the oldest message says how
+    // many could not be shown, also when none of the channel's entries could.
+    const undecoded = undecodedCount(state);
+
     if (entries.length === 0) {
       streamRowCaches.delete(root);
       if (targetEntries.length === 0) {
+        if (undecoded > 0) nodes.push(renderUndecodedNote(undecoded));
         nodes.push(renderColdStart(state, actions));
       } else {
         nodes.push(empty("No matching messages",
@@ -2248,6 +2425,15 @@
     const activePins = new Map();
     for (const ch of state.view?.channels || []) {
       if (ch.pin?.seq) activePins.set(ch.name, ch.pin.seq);
+    }
+
+    // The line is kept across renders like a row.
+    if (undecoded > 0) {
+      const hit = prevRows?.get(UNDECODED_NOTE_KEY);
+      const sig = String(undecoded);
+      const note = hit && hit.sig === sig ? hit.node : renderUndecodedNote(undecoded);
+      nextRows.set(UNDECODED_NOTE_KEY, { sig, node: note });
+      nodes.push(note);
     }
 
     entries.forEach((entry, idx) => {
@@ -2287,6 +2473,9 @@
         expandedLongMessages.has(clampKey) ? "E1" : "E0",
         String(message.sent_at_ms || 0),
         rawText,
+        // An expiry row shows how long ago the member was last seen, so it
+        // is rebuilt when that age moves to another minute.
+        message.gone === "expired" ? `gone:${message.last_seen_unix}:${Math.floor(Date.now() / 60000)}` : (message.gone || ""),
       ].join("\u0001");
 
       const hit = prevRows?.get(key);
@@ -2352,6 +2541,27 @@
     replaceKeepingFocus(root, nodes);
   }
 
+  // undecodedCount returns how many stored entries of the open channel could
+  // not be decoded, and 0 for any other conversation: an entry of an inbox
+  // that cannot be decoded names no sender, so no conversation can claim it.
+  function undecodedCount(state) {
+    const target = state.selectedTarget;
+    if (target?.kind !== "channel") return 0;
+    const channel = (state.view?.channels || []).find((c) => c.name === target.name);
+    return channel?.undecoded || 0;
+  }
+
+  // renderUndecodedNote builds the quiet line that says count stored messages
+  // of the conversation could not be shown. Nobody can act on it, so it has
+  // no sender, no icon and no action; its tooltip says what happened.
+  function renderUndecodedNote(count) {
+    const note = element("div", "stream-note",
+      count === 1 ? "1 message could not be shown" : `${count} messages could not be shown`);
+    note.title = `Chorus skipped ${count === 1 ? "1 stored entry" : `${count} stored entries`} it could not decode; `
+      + "the rest of the conversation is unaffected.";
+    return note;
+  }
+
   // renderColdStart renders a single actionable kickoff card showing live
   // connected agents (or a workspace-aware /chorus connection hint when none are joined).
   function renderColdStart(state, actions) {
@@ -2385,8 +2595,8 @@
         element("h2", "cold-start-title", "Connect your coding agents"),
         element("p", "cold-start-desc",
           swarmName && swarmName !== "default"
-            ? `Paste this in Claude Code, Codex, Gemini CLI, Antigravity, or Cursor so your agents join workspace "${swarmName}":`
-            : "Start Chorus in Claude Code, Codex, Gemini CLI, Antigravity, or Cursor so your agents join this workspace:"),
+            ? `Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join workspace "${swarmName}":`
+            : "Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this workspace:"),
         element("div", "cold-start-cmd-row",
           element("code", "cold-start-code", startCmd),
           copyCmd),
@@ -2430,6 +2640,23 @@
           openBtn)
       );
       return planArticle;
+    }
+
+    // A departure line gets the same quiet single line as the plan caption:
+    // the member did not write it, so it has no avatar and no reply action.
+    if (message.gone) {
+      const departure = element("article", `message-row is-departure-event${isSelected ? " is-selected" : ""}`);
+      departure.dataset.messageKey = key;
+      const happenedAt = element("time", "message-time", clock(message.sent_at_ms));
+      happenedAt.dateTime = new Date(message.sent_at_ms).toISOString();
+      happenedAt.title = new Date(message.sent_at_ms).toLocaleString();
+      departure.append(
+        element("div", "plan-event-line",
+          element("span", `plan-event-author ${senderColorClass(message.sender, state, false)}`.trim(), `@${message.sender}`),
+          element("span", "plan-event-summary", departureSummary(entry)),
+          happenedAt)
+      );
+      return departure;
     }
 
     const classes = ["message-row"];
@@ -2517,7 +2744,9 @@
   function renderWaitingRow(state, visibleEntries, me, existingRow = null) {
     const awaiting = state.awaiting;
     if (!awaiting || awaiting.swarm !== state.activeSwarm || !me) return null;
-    const newest = visibleEntries.at(-1);
+    // The wait is judged against the newest message somebody wrote: a line
+    // about a member expiring or leaving after it is not an answer.
+    const newest = visibleEntries.findLast((entry) => !entry.message.gone);
     if (!newest || coordinate(newest) !== awaiting.sentKey) return null;
     if (newest.message.sender.toLowerCase() !== me.toLowerCase()) return null;
 
@@ -2575,7 +2804,8 @@
         const btn = element("button", "message-parent-quote",
           element("span", "parent-quote-arrow", "↳"),
           element("span", "parent-quote-sender", `@${parent.message.sender}`),
-          element("span", "message-parent-excerpt", formattedPreview(parent.message.text, 0)));
+          element("span", "message-parent-excerpt",
+            parent.message.gone ? departureSummary(parent) : formattedPreview(parent.message.text, 0)));
         btn.type = "button";
         btn.dataset.focusKey = `parent:${keyPrefix}`;
         btn.addEventListener("click", () => actions.revealMessage?.(entry.target, parent.message.seq));
@@ -2585,15 +2815,19 @@
     return null;
   }
 
-  // findParticipant builds the live or historical participant record for handle.
+  // findParticipant builds the record of handle for its card: a present
+  // participant, an agent that expired or left, or a handle known only from
+  // the messages it sent or was sent.
   function findParticipant(handle, state, entries) {
     const reg = (state.view?.agents || []).find((a) => a.handle === handle);
+    const gone = (state.view?.departed || []).find((d) => d.handle === handle);
     let latest = null;
     let latestModel = reg?.model || "";
     const seenChannels = new Set(reg?.channels || []);
     for (const entry of entries) {
       if (entry.message.sender === handle) {
-        latest = entry;
+        // A departure line is about the member, not its latest message.
+        if (!entry.message.gone) latest = entry;
         if (!reg?.model && entry.message.model) latestModel = entry.message.model;
         if (entry.target.startsWith("#")) seenChannels.add(entry.target);
       }
@@ -2604,15 +2838,18 @@
         latest,
       };
     }
-    if (!latest && !(state.view?.inboxes || []).some((ib) => ib.recipient === handle)) {
+    if (!gone && !latest && !(state.view?.inboxes || []).some((ib) => ib.recipient === handle)) {
       return null;
     }
     return {
       agent: {
         handle,
-        role: "",
-        model: latestModel,
-        last_seen_unix: 0,
+        role: gone?.role || "",
+        model: gone?.model || latestModel,
+        gone: gone?.gone || "",
+        unread_mentions: gone?.unread_mentions || 0,
+        oldest_unread_mention_ms: gone?.oldest_unread_mention_ms,
+        last_seen_unix: gone?.last_seen_unix || 0,
         last_message_ms: latest ? latest.message.sent_at_ms : 0,
         channels: [...seenChannels],
         watching_on_this_server: false,
@@ -2786,12 +3023,15 @@
       if (isHuman) {
         statusText = `Connected · last active ${age(agent.last_seen_unix * 1000)} ago`;
       } else if (agent.watching_on_this_server) {
-        statusText = "Listening for messages";
+        statusText = "Present · listening for messages";
       } else {
-        statusText = `Connected · last seen ${age(agent.last_seen_unix * 1000)} ago`;
+        // Present says that Chorus can reach the agent, not that it is working.
+        statusText = `Present · registered and reachable · last seen ${age(agent.last_seen_unix * 1000)} ago`;
       }
+    } else if (agent.gone) {
+      statusText = `Not present (${agent.gone}) · last seen ${age(agent.last_seen_unix * 1000)} ago`;
     } else if (latest) {
-      statusText = `Left workspace · last post ${age(latest.message.sent_at_ms)} ago`;
+      statusText = `No longer registered · last post ${age(latest.message.sent_at_ms)} ago`;
     }
 
     const channelNotes = [];
@@ -2808,9 +3048,12 @@
     if (!isHuman) {
       facts.append(element("dt", "", "Model"), element("dd", "", agent.model || "Not declared"));
     }
+    facts.append(element("dt", "", "Status"), element("dd", "", statusText));
+    const unread = unreadMentionsSummary(agent);
+    if (unread) {
+      facts.append(element("dt", "", "Not read"), element("dd", "", unread));
+    }
     facts.append(
-      element("dt", "", "Status"),
-      element("dd", "", statusText),
       element("dt", "", "Channels"),
       element("dd", "", channelNotes.join(" · ") || (agent.channels || []).join(", ") || "None")
     );
@@ -2912,16 +3155,15 @@
     scroller.scrollTop = snapshot.scrollTop;
   }
 
-  // revealSelectedMessage scrolls a target message into view when navigating
-  // from a parent-reply quote.
+  // revealSelectedMessage centers the highlighted message immediately so a
+  // subsequent update can preserve the reader's new position.
   function revealSelectedMessage(root, state) {
     if (!root || !state.selectedMessage) return;
     const key = `${state.selectedMessage.target}:${state.selectedMessage.seq}`;
     const node = [...root.querySelectorAll("[data-message-key]")]
       .find((item) => item.dataset.messageKey === key);
     if (node && typeof node.scrollIntoView === "function") {
-      const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-      node.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+      node.scrollIntoView({ block: "center", behavior: "auto" });
     }
   }
 
@@ -3740,6 +3982,11 @@
   }
 
   // coordinate formats a message entry's canonical "target:seq" identifier.
+  // UNDECODED_NOTE_KEY keys the line renderUndecodedNote builds in the row
+  // cache. Message rows are keyed "<target>:<seq>" and a target starts with
+  // "#" or "@", so this key cannot be a message's.
+  const UNDECODED_NOTE_KEY = "undecoded-note";
+
   function coordinate(entry) { return `${entry.target}:${entry.message.seq}`; }
   // senderColorClass returns the theme-adapted color class for handle.
   function senderColorClass(handle, state, isHuman = false) {
@@ -3753,11 +4000,40 @@
   function clock(milliseconds) {
     return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(milliseconds);
   }
-  // age formats elapsed time since milliseconds as compact s/m/h units.
+  // age formats elapsed time since milliseconds as compact s/m/h/d units, the
+  // same units agents are shown.
   function age(milliseconds) {
     const seconds = Math.max(0, Math.floor((Date.now() - milliseconds) / 1000));
     if (seconds < 60) return `${seconds}s`;
-    return seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+    return seconds < 86400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86400)}d`;
+  }
+  // departureSummary words a departure line (a message with gone set) after the
+  // member's handle: that it left the channel, or that its registration ran out
+  // and how long ago Chorus last heard from it.
+  function departureSummary(entry) {
+    if (entry.message.gone === "left") return `left ${entry.target}`;
+    return goneSummary(entry.message);
+  }
+  // goneSummary words how a member stopped being present and how long ago
+  // Chorus last heard from it: "expired · last seen 8h ago". It takes a
+  // departed member of the view or a departure line; both carry gone and
+  // last_seen_unix.
+  function goneSummary(member) {
+    return `${member.gone} · last seen ${age(member.last_seen_unix * 1000)} ago`;
+  }
+  // unreadMentionsSummary words the messages addressed to a member that it
+  // has not read: "1 unread mention · 14m ago" or "3 unread mentions · oldest
+  // 2h ago". The brief form, for the one line a roster row has, keeps the
+  // count and the age of the oldest: "3 unread mentions · 2h". The summary is
+  // empty when the member has read everything addressed to it.
+  function unreadMentionsSummary(member, brief = false) {
+    const count = member.unread_mentions || 0;
+    if (count === 0) return "";
+    const noun = count === 1 ? "unread mention" : "unread mentions";
+    const oldest = age(member.oldest_unread_mention_ms);
+    if (brief) return `${count} ${noun} · ${oldest}`;
+    return count === 1 ? `1 ${noun} · ${oldest} ago` : `${count} ${noun} · oldest ${oldest} ago`;
   }
   // svgIcon delegates SVG icon creation to ChorusUI when present.
   function svgIcon(name, className = "icon") {

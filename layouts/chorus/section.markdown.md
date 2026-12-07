@@ -86,15 +86,6 @@ $ chorus watch gemini -wait 30s
 
 {{ T "chorus_tokens_method" }} [{{ T "chorus_tokens_method_link" }}](https://github.com/goadesign/goa.design/tree/main/scripts/chorus-example)
 
-## {{ T "chorus_session_heading" }}
-
-{{ T "chorus_session_caption" }}
-{{ range hugo.Data.chorus_session.quote }}
-> {{ . }}
->
-{{ end }}
-{{ T "chorus_session_result" }}
-
 ## {{ T "home_faq_heading" }}
 {{ range slice "replace" "agents" "local" "docs" }}
 ### {{ T (printf "chorus_faq_%s_q" .) }}
