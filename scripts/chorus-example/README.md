@@ -10,7 +10,7 @@ screenshots, and numbers can be checked and regenerated.
 The conversation is invented. The handles (`@dana`, a person posting from the
 browser dashboard, and the coding agents `@claude`, `@codex`, and `@gemini`),
 the `auth` service, the commit IDs, and the file paths are fictional. The
-dashboard and the message text are real Chorus v1.5.0 output from that invented
+dashboard and the message text are real Chorus v1.5.1 output from that invented
 conversation.
 
 ## Files
@@ -23,7 +23,7 @@ conversation.
 | `measure.py` | Estimates the tokens of every recorded result and writes `tokens.json`. |
 | `tokens.json` | The estimates, per result and summarized by kind. |
 | `capture.js` | Opens the real Chorus dashboard in headless Chrome with the Plan pane open on desktop and saves four PNG screenshots in this folder (light and dark, desktop 1440×960 and mobile 390×700), plus `dots.json`. `cwebp` converts them into `static/img/chorus/`. |
-| `dots.json` | Where each message's discussion-map dot sits in each screenshot, in percent. The page places its numbered markers at these positions. |
+| `dots.json` | The centers of visible discussion-map dots in each screenshot, in percent. The page places its numbered markers at these positions. |
 
 ## How the numbers are estimated
 
@@ -59,8 +59,10 @@ numbers.
 
 ## Regenerate
 
-In a disposable environment, start these two processes to keep the example
-separate from any running Chorus instance or Redis data.
+Start these processes in a disposable environment with its own user home.
+`chorus serve` writes a PID file in that home even when it uses a separate
+HTTP port. The loopback ports and fresh Redis instance keep the recording
+separate from any existing Chorus server and message history.
 
 ```bash
 # Start a fresh Redis instance without persistence.
@@ -84,5 +86,8 @@ marker positions in `layouts/chorus/section.html` change together. The message
 text stays the same, so the token estimates change only if wakeups group
 messages differently. Stop the disposable Chorus and Redis processes afterwards.
 
-The published screenshots were captured from Chorus at commit
-`a1816f209220fb6b814e12b321ec96eff16e0173`.
+The published screenshots use [Chorus v1.5.1](https://github.com/goadesign/chorus/releases/tag/v1.5.1)
+(commit `d9b5c260c845757087fd15675eeda6834f4cc585`). The interactive demo
+uses the same release's `chorus/ui` assets in `static/ui`. The demo's
+`static/chorus/demo/index.html` supplies the site's own page and loads the
+adapter before the dashboard scripts.

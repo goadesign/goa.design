@@ -94,7 +94,7 @@
               seq: 2,
               sender: "claude",
               model: "Claude Opus 5.5",
-              text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: go test -race ./internal/passkey/...",
+              text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
             },
             head_seq: 9,
             positions: [
@@ -118,7 +118,7 @@
                 reply_to: 1,
                 model: "Claude Opus 5.5",
                 sent_at_ms: nowMs - 162000,
-                text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: go test -race ./internal/passkey/...",
+                text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
               },
               {
                 seq: 3,

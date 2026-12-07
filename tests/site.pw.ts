@@ -399,9 +399,6 @@ for (const lang of ['', 'es/', 'fr/', 'it/', 'ja/']) {
 }
 
 test('interactive Chorus browser demo works across mobile/desktop, light/dark, Plan pane, swarm switch, and reset', async ({ page }) => {
-  // In v1.5.0 the acknowledgement redraw can interrupt a smooth jump.
-  // Check the selected message's position with the supported reduced-motion preference.
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   // Mobile dark-mode check: discussion map renders, Plan sheet stays closed, and composer fits inside 100dvh.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
@@ -428,8 +425,8 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await page.getByRole('button', { name: '#auth, 2 unseen messages addressed to you' }).click();
   const oldestUnseen = page.locator('[data-message-key="#auth:4"]');
   await expect(oldestUnseen).toHaveClass(/is-selected/);
-  await expect(oldestUnseen).toBeInViewport();
   await expect(authCount).toHaveCount(0);
+  await expect(oldestUnseen).toBeInViewport({ ratio: 1 });
   await expect(page.locator('#team-list .is-departed')).toContainText('@qa');
   await expect(page.locator('[data-focus-key="team:claude"] .is-unread')).toContainText('1 unread mention');
   const desktopDock = await page.locator('#composer-dock').boundingBox();
@@ -445,6 +442,11 @@ test('interactive Chorus browser demo works across mobile/desktop, light/dark, P
   await page.locator('#btn-toggle-plan').click();
   await expect(page.locator('#plan-pane')).toBeVisible();
   await expect(page.locator('#plan-pane')).toContainText('single-use passkey challenges');
+  const verification = page.locator('#plan-pane .pin-verify-row');
+  await expect(verification.locator('code')).toHaveText('go test -race ./internal/passkey/...');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await verification.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('go test -race ./internal/passkey/...');
   const resizer = page.locator('#plan-pane .plan-resizer');
   await expect(resizer).toHaveAttribute('role', 'separator');
   const initialNow = Number(await resizer.getAttribute('aria-valuenow'));

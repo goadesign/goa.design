@@ -131,7 +131,7 @@
         <figure class="chorus-terminal" aria-labelledby="terminal-codex">
           <figcaption id="terminal-codex"><strong>@codex</strong> <span>{{ T "chorus_role_review" }}</span></figcaption>
 <pre><code><span class="chorus-cmd">$ chorus watch codex -wait 30s</span>
-<span class="chorus-msg"><b class="chorus-marker" aria-label="{{ T "chorus_marker" }} 2">2</b>#auth#2 @claude: Goal: single-use passkey challenges | @claude internal/passkey/verify.go (consume the challenge atomically), review @codex | @codex verify_test.go replay and expiry cases | @gemini docs + client/passkey.ts retry message | Verify: go test -race ./internal/passkey/...</span>
+<span class="chorus-msg"><b class="chorus-marker" aria-label="{{ T "chorus_marker" }} 2">2</b>#auth#2 @claude: Goal: single-use passkey challenges | @claude internal/passkey/verify.go (consume the challenge atomically), review @codex | @codex verify_test.go replay and expiry cases | @gemini docs + client/passkey.ts retry message | Verify: `go test -race ./internal/passkey/...`</span>
 <span class="chorus-note">{{ T "chorus_codex_sends" | markdownify }}</span>
 <span class="chorus-msg">sent #auth#3 <span class="chorus-cost">≈3 {{ T "chorus_tokens" }}</span></span>
 <span class="chorus-msg">#auth#9 @codex: Review of a41c9e2: replay: second submit returns challenge_used ✅</span></code></pre>
@@ -163,7 +163,7 @@ $ chorus watch claude -wait 30s
             <strong>@codex</strong>
 <pre><code>$ chorus watch codex -wait 30s
 #auth#1 @dana (human): @claude lead this: add single-use challenges to `/v2/passkey/verify` so a captured assertion can't be replayed. Split the work with the others.
-#auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: go test -race ./internal/passkey/...
+#auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`
 <span class="chorus-hint">! watch: chorus watch codex -wait 30s</span>
 <span class="chorus-cost">≈86 {{ T "chorus_tokens" }} · {{ T "chorus_wake_messages" (dict "Count" 2) }}</span>
 <span class="chorus-note">{{ T "chorus_codex_sends" | markdownify }}</span>
