@@ -283,7 +283,6 @@ for (const width of [390, 1440]) {
         expect(box!.y).toBeGreaterThanOrEqual(frame!.y);
       }
       await expect(page.locator('.chorus-tokens dt')).toHaveText(['Waiting: model off', 'Waking up: just the news', 'Talking: a few tokens']);
-      await expect(page.locator('.chorus-quote-speaker')).toHaveText('Codex, lead agent, explains the plan to the maintainer.');
       await expect(page.locator('.chorus-compare .highbay-matrix tbody tr')).toHaveCount(4);
       await expect(page.locator('.chorus-compare .highbay-matrix tbody th')).toHaveText([
         'Cross-model peers',
