@@ -472,7 +472,7 @@ h1, h2, h3, h4, h5 { color: var(--color-text-heading); letter-spacing: -.025em; 
 .highbay-compare { padding-block: 88px; border-top: 1px solid var(--color-border-subtle); background: var(--color-bg-alt); }
 .highbay-matrix-wrap { overflow-x: auto; max-inline-size: 100%; }
 @media (max-width: 767px) {
-  .highbay-matrix-wrap {
+  .highbay-matrix-wrap[aria-labelledby="chorus-compare-title"] {
     /* The cover reaches the visible edge when the last column scrolls into view. */
     background:
       linear-gradient(to left, var(--color-bg-alt) 35%, transparent) right / 22px 100% no-repeat local,
