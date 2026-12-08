@@ -259,7 +259,7 @@ Then invoke `/highbay` in an empty folder (or an existing Goa repository that al
 /highbay — build a refund assistant: refunds up to $50 get instant store credit; larger ones wait for a manager.
 ```
 
-Your coding agent initializes a clean, domain-neutral Go and `eval/` shell when the folder is empty (`highbay init -example` or `worked_example: true` adds a runnable sample if you want one), drafts business flows in `design/stories/`, and opens a **Proposal** in your browser alongside an independent Skeptic review. Once you agree and start the build, Highbay assigns the Tester (`.highbay-tests`) and Builders (`.highbay-build`) to separate working copies, checks and accepts the `eval/` suite, verifies the candidate commit against it, and lets you approve and merge into your local branch from **Verdict**. See the [Highbay page](/highbay/) and [Highbay ecosystem guide](/docs/3-ecosystem/highbay/).
+Your coding agent initializes a clean, domain-neutral Go and `eval/` shell when the folder is empty (`highbay init -example` or `worked_example: true` adds a runnable sample if you want one), drafts business flows in `design/stories/`, and opens a proposal in **Design** in your browser alongside an independent Skeptic review. Once you agree and start the build, Highbay assigns the Tester (`.highbay-tests`) and Builders (`.highbay-build`) to separate working copies, checks and accepts the `eval/` suite, verifies the candidate commit against it, and lets you approve and merge into your local branch from **Validate**. See the [Highbay page](/highbay/) and [Highbay ecosystem guide](/docs/3-ecosystem/highbay/).
 
 ## Measure the advantage in your project
 

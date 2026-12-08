@@ -34,7 +34,7 @@ highbay up
 
 ## プロジェクトの開始 {#blank-and-example}
 
-プロジェクトフォルダで `highbay` を実行するとブラウザで `/views` ワークスペースが開きます。空のフォルダでは **Request** が作りたいものを尋ね（`What do you want to build?`、各 5 MiB まで最大 5 ファイル添付可能）、**Start designing** を選択すると依頼を保存し、選択したコーディングエージェントを **Architect** として起動してチームの進行状況と初期アウトカムを **What the proposal will cover** に表示し、初期ワークスペースを作成して **Skeptic** の独立レビューを実行したうえで **Proposal** を開きます。
+プロジェクトフォルダで `highbay` を実行するとブラウザで `/views` ワークスペースが開きます。空のフォルダでは **Discover** が作りたいものを尋ね（`What do you want to build?`、各 5 MiB まで最大 5 ファイル添付可能）、**Start designing** を選択すると依頼を保存し、選択したコーディングエージェントを **Architect** として起動してチームの進行状況と初期アウトカムを **What the proposal will cover** に表示し、初期ワークスペースを作成して **Skeptic** の独立レビューを実行したうえで **Design** を開きます。
 
 エディタやターミナルですでにコーディングセッションを開いている場合は、そのまま `/highbay`（Codex では `$highbay`）を実行します：
 
@@ -59,11 +59,11 @@ highbay init -dir ./demo-shop -module example.com/shop -example
 
 ## 役割とワークスペース構成 {#workflow}
 
-1 つのコーディングエージェントがアプリケーションとそれを検査するテストの両方を書くと、未決の仕様判断が黙って推測され、両側に同じ前提が埋め込まれます。Highbay は作業コピーと MCP 資格情報を分けて責務を分離し、`/views` では **Request**、**Proposal**、**Build**、**Verdict** の各ステージを **Needs you**、**Inspect**（**Overview**、**Architecture**、**Contracts**、**Design doc**、およびリビジョン比較時の **Before and after**）、およびドック型の **Agents** ペイン（**Project channel**、**Terminals**、**Models**）と組み合わせて案内します：
+1 つのコーディングエージェントがアプリケーションとそれを検査するテストの両方を書くと、未決の仕様判断が黙って推測され、両側に同じ前提が埋め込まれます。Highbay は作業コピーと MCP 資格情報を分けて責務を分離し、`/views` では **Discover**、**Design**、**Build**、**Validate** の各ステージを **Needs you**、**Inspect**（**Overview**、**Architecture**、**Contracts**、**Design doc**、およびリビジョン比較時の **Before and after**）、およびドック型の **Agents** ペイン（**Project channel**、**Terminals**、**Models**）と組み合わせて案内します：
 
 | 参加者 | 接続経路 | 役割 |
 |--------|----------|------|
-| **あなた** | ブラウザワークスペース（`/views`） | リクエストの送信、未決 `Decision` への回答（**Answer**）、アーキテクチャや設計文書の確認、**Agree and build** によるビルド開始、**Agents** での進行確認、**Verdict** での **Approve and merge** |
+| **あなた** | ブラウザワークスペース（`/views`） | リクエストの送信、未決 `Decision` への回答（**Answer**）、アーキテクチャや設計文書の確認、**Agree and build** によるビルド開始、**Agents** での進行確認、**Validate** での **Approve and merge** |
 | **Architect** | `highbay` MCP（`.highbay-draft` 作業コピー） | 空フォルダの初期化、初期アウトカムの提示、`Story` フロー（`design/stories/`）・C4 モデル・Goa/Goa-AI 契約・`docs/design/` の作成、**Project channel** での応答、提案の保存と改訂を担当 |
 | **Skeptic** | `highbay` MCP（`.highbay-skeptic` 作業コピー） | 提案リビジョンごとにフローとサービス契約を独立してレビューし、合意前に指摘や判断項目を提示 |
 | **Tester** | `highbay` MCP（`.highbay-tests` 作業コピー） | 合意した契約から、変更された `Story` フローのシナリオテストを `eval/` に作成（サービスコードは編集せず、フロー変更のない追従変更では既存 `eval/` スイートを再利用） |
@@ -85,11 +85,11 @@ HTTP ルーター、JSON-RPC ハンドラー、MCP サーバー、入力検証�
 
 設計スナップショット、受理されたテストコミット、ライブターゲット、検証実行、承認はすべて Change Card の厳密な `request_revision` ダイジェストに紐づきます：
 
-1. **`CP1`: 提案で合意する**: Architect が `.highbay-draft` で `Story` フロー（`github.com/goadesign/highbay/story/dsl`）と Goa 契約を評価し、Skeptic が `.highbay-skeptic` でレビューします。未決の `Decision` に回答し（**Answer**）、因果フローを順に確認し（**Walk the design**）、必要に応じて `docs/design/` へのコメントや **Project channel** での相談を行い、**Proposal** の **Agree and build** で確定します。
+1. **`CP1`: 提案で合意する**: Architect が `.highbay-draft` で `Story` フロー（`github.com/goadesign/highbay/story/dsl`）と Goa 契約を評価し、Skeptic が `.highbay-skeptic` でレビューします。未決の `Decision` に回答し（**Answer**）、因果フローを順に確認し（**Walk the design**）、必要に応じて `docs/design/` へのコメントや **Project channel** での相談を行い、**Design** の **Agree and build** で確定します。
 2. **`CP2`: アーキテクチャと契約を確認する**: **Inspect** を開き、Goa と [Model](/ja/docs/3-ecosystem/model/) 設計から生成された C4 コンテキスト図・コンテナ図（**Architecture**）、サービス別の操作と Goa-AI ツールポリシー（**Contracts**）、および設計根拠（**Design doc**、編集依頼を確認する **Design updates** 付き）を確認します。
 3. **`CP3`: ライブ環境でプロンプトを調整する（任意）**: サービスに Goa-AI エージェントが含まれ、モデルプロバイダーキーまたはゲートウェイを設定している場合、マージ前に候補のライブコピーを起動（**Try it first**）して実行時プロンプトの上書きを試せます。
-4. **`CP4`: 候補コミットを検証する**: Highbay は Tester の `eval/` モジュールをブランチ `highbay/tests-<n>` 上でコンパイル・検査してからテストコミットとして受理し（`Story` フローに変更がない場合は受理済み `eval/` スイートを再利用）、続いて統合された候補コミットをビルドして **Verdict** で検証を実行します（`eval/` スイートがライブプロバイダーを呼ばない限りモデル API キーは不要です）。失敗したシナリオがある場合は **Verdict** に失敗箇所と **What happens next** が表示され、Builders が該当サービスを修正します（チームとの連絡はいつでも **Agents → Project channel** から行えます）。オペレーターがホールドアウト付きの別評価器を設定している場合、Highbay は Builders 向けレポート（`Report.ForBuilders()`）で各ホールドアウトの結果を匿名名で表示し、シナリオ名・チェック内容・診断情報を除外します（Tester はホールドアウトを提出できません）。
-5. **`CP5`: 承認してマージする**: **Verdict** で合格したシナリオレポート（**See verification evidence**、**Try it first**）を確認し、承認を記録して（プロモーション設定がある場合はリリースバイナリのダイジェスト照合も可能）、**Approve and merge** をクリックすると検証済みの候補コミットとテストコミットがチェックアウト中のブランチにマージされます。
+4. **`CP4`: 候補コミットを検証する**: Highbay は Tester の `eval/` モジュールをブランチ `highbay/tests-<n>` 上でコンパイル・検査してからテストコミットとして受理し（`Story` フローに変更がない場合は受理済み `eval/` スイートを再利用）、続いて統合された候補コミットをビルドして **Validate** で検証を実行します（`eval/` スイートがライブプロバイダーを呼ばない限りモデル API キーは不要です）。失敗したシナリオがある場合は **Validate** に失敗箇所と **What happens next** が表示され、Builders が該当サービスを修正します（チームとの連絡はいつでも **Agents → Project channel** から行えます）。オペレーターがホールドアウト付きの別評価器を設定している場合、Highbay は Builders 向けレポート（`Report.ForBuilders()`）で各ホールドアウトの結果を匿名名で表示し、シナリオ名・チェック内容・診断情報を除外します（Tester はホールドアウトを提出できません）。
+5. **`CP5`: 承認してマージする**: **Validate** で合格したシナリオレポート（**See verification evidence**、**Try it first**）を確認し、承認を記録して（プロモーション設定がある場合はリリースバイナリのダイジェスト照合も可能）、**Approve and merge** をクリックすると検証済みの候補コミットとテストコミットがチェックアウト中のブランチにマージされます。
 
 ## ライブターミナル、Herdr Core、Chorus {#herdr}
 
