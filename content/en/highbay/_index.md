@@ -1,5 +1,5 @@
 ---
-title: "Highbay: Ship services, MCP servers, and AI workflows with coding agents you can trust"
+title: "Highbay: Agree on architecture first. Compile and verify every Go service."
 linkTitle: "Highbay"
-description: "Highbay guides backend changes in your browser while giving coding agents built-in Go architecture rules, 92% of the system module's non-test Go lines generated (Incidents reference system), and a separate tester worktree."
+description: "Review causal flows, Decisions, and C4 service boundaries in your browser before coding agents build services and separate multi-binary checks (92.1% of tracked nonblank non-test Go lines generated in Incidents)."
 ---
