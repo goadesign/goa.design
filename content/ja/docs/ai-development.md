@@ -224,7 +224,7 @@ highbay up
 /highbay — build a refund assistant: refunds up to $50 get instant store credit; larger ones wait for a manager.
 ```
 
-空のフォルダでは、エージェントがドメイン中立でクリーンな Go と `eval/` の骨格を初期化し（動くサンプルを含めたい場合は `highbay init -example` または `worked_example: true`）、`design/story.go` にビジネスフローを起草してブラウザで Change Card を開きます。カードを確定すると、Highbay はテスト作成者（`.highbay-tests`）と実装者（`.highbay-build`）を別々の作業コピーに割り当て、`eval/` スイートを検査・受理し、それに対して実装者のコミットを検証したうえで、承認済みコミットをワンクリックでローカルブランチへマージできるようにします。詳しくは [Highbay ページ](/ja/highbay/)および [Highbay エコシステムガイド](/ja/docs/3-ecosystem/highbay/)を参照してください。
+空のフォルダでは、エージェントがドメイン中立でクリーンな Go と `eval/` の骨格を初期化し（動くサンプルを含めたい場合は `highbay init -example` または `worked_example: true`）、`design/stories/` にビジネスフローを起草して Skeptic の独立レビューとともにブラウザで **Proposal** を開きます。設計に合意してビルドを開始すると、Highbay は Tester（`.highbay-tests`）と Builders（`.highbay-build`）を別々の作業コピーに割り当て、`eval/` スイートを検査・受理し、それに対して候補コミットを検証したうえで、**Verdict** からローカルブランチへ承認・マージできるようにします。詳しくは [Highbay ページ](/ja/highbay/)および [Highbay エコシステムガイド](/ja/docs/3-ecosystem/highbay/)を参照してください。
 
 {{< anchors "プロジェクトで効果を測る" >}}
 ## プロジェクトで実際の効果を測定する

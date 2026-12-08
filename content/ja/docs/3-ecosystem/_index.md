@@ -18,7 +18,7 @@ content_scope: "Goa Ecosystem Overview"
 | [Pulse](pulse/) | Redis ストリーム・プール・マップ | 上限付き／無制限イベントストリーム、コンシステントハッシュ・ワーカープール、レプリケートされたインメモリマップ |
 | [Clue](clue/) | OpenTelemetry 可観測性 | エラー時フラッシュ型バッファロギング、OTLP トレース・メトリクス、`/healthz` チェック、実行時デバッグ切替 |
 | [Chorus](chorus/) | エージェント間のピア連携 | 共有 `#channels`、`@agent` DM、保存された既読位置、待機トークン 0 の `chorus watch`、ライブ `chorus ui` |
-| [Highbay](highbay/) | 契約・検証コントロールプレーン | `Story` + Change Card、実装者とテスト作成者の分離された Git 作業コピー、`eval/` 検証ゲート、ブラウザマージ |
+| [Highbay](highbay/) | 契約・検証コントロールプレーン | `Story` + 提案、Architect・Skeptic・Builder・Tester の分離ロール、`eval/` 検証ゲート、ブラウザマージ |
 
 {{< anchors "model--コードとしてのアーキテクチャ図" >}}
 ## Model：Go で記述する C4 アーキテクチャ図
@@ -120,7 +120,7 @@ brew install goadesign/tap/chorus && chorus up
 {{< anchors "highbay--契約駆動のマルチエージェント制御プレーン" >}}
 ## Highbay：契約駆動のマルチエージェント・コントロールプレーン
 
-[Highbay](highbay/) はコードベースが拡大してもサービス・MCP サーバー・AI エージェントの一貫性を保ちます。マージ前に確定済みの契約を軸として、実装担当エージェント（`.highbay-build`）と独立したテスト作成エージェント（`.highbay-tests`）を組み合わせます：
+[Highbay](highbay/) はコードベースが拡大してもサービス・MCP サーバー・AI エージェントの一貫性を保ちます。マージ前に確定済みの契約を軸として、Architect、Skeptic、Builder（`.highbay-build`）、Tester（`.highbay-tests`）の役割を分離します：
 
 ```bash
 brew install goadesign/tap/highbay
@@ -129,8 +129,8 @@ highbay up
 
 `npx @goadesign/highbay up` や `go install github.com/goadesign/highbay/cmd/highbay@latest` によるセットアップ手順は [Highbay ガイド](highbay/)および [Highbay ページ](/ja/highbay/)を参照してください。
 
-- **`/highbay`（Codex では `$highbay`）**が Change Card（`CP1`）と C4 アーキテクチャプレビュー（`CP2`）を起草し、空フォルダではドメイン中立でクリーンな Go / `eval/` 構成から開始します（動作するサンプルを含める場合は `highbay init -example`）。
-- **独立検証（`CP4`）**がブラウザでの **Approve** と **Merge**（`CP5`）をゲート管理し、受理済みの `eval/` シナリオスイートに合格するまでマージをブロックします。
+- **`/highbay`（Codex では `$highbay`）**が Skeptic の独立レビュー付きの提案（`CP1`）と C4 アーキテクチャプレビュー（`CP2`）を起草し、空フォルダではドメイン中立でクリーンな Go / `eval/` 構成から開始します（動作するサンプルを含める場合は `highbay init -example`）。
+- **独立検証（`CP4`）**が **Verdict** 画面での **Approve and merge**（`CP5`）をゲート管理し、受理済みの `eval/` シナリオスイートに合格するまでマージをブロックします。
 
 {{< anchors "ドキュメントガイド" "はじめに" >}}
 ## インストールリファレンス

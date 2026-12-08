@@ -223,7 +223,7 @@ Invoca poi `/highbay` in una cartella vuota (o in un repository Goa esistente ch
 /highbay — build a refund assistant: refunds up to $50 get instant store credit; larger ones wait for a manager.
 ```
 
-Il tuo coding agent inizializza un guscio Go ed `eval/` pulito e neutrale rispetto al dominio quando la cartella è vuota (`highbay init -example` o `worked_example: true` aggiunge un esempio eseguibile se lo desideri), redige i flussi di business in `design/story.go` e apre una Change Card nel browser. Una volta confermata la scheda, Highbay assegna test writer (`.highbay-tests`) e builder (`.highbay-build`) a copie di lavoro separate, controlla e accetta la suite `eval/`, verifica il commit del builder contro di essa e ti permette di unire i commit approvati nel tuo branch locale con un clic. Vedi la [pagina Highbay](/it/highbay/) e la [guida dell'ecosistema Highbay](/it/docs/3-ecosystem/highbay/).
+Il tuo coding agent inizializza un guscio Go ed `eval/` pulito e neutrale rispetto al dominio quando la cartella è vuota (`highbay init -example` o `worked_example: true` aggiunge un esempio eseguibile se lo desideri), redige i flussi di business in `design/stories/` e apre una **Proposal** nel browser insieme alla revisione indipendente dello Skeptic. Una volta concordato il design, Highbay assegna Tester (`.highbay-tests`) e Builders (`.highbay-build`) a copie di lavoro separate, controlla e accetta la suite `eval/`, verifica il commit candidato contro di essa e ti permette di approvare e fare merge nel tuo branch locale da **Verdict**. Vedi la [pagina Highbay](/it/highbay/) e la [guida dell'ecosistema Highbay](/it/docs/3-ecosystem/highbay/).
 
 {{< anchors "misura-il-vantaggio" >}}
 ## Misura il vantaggio nel tuo progetto

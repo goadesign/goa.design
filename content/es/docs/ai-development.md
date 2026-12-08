@@ -262,7 +262,7 @@ A continuación invoca `/highbay` en una carpeta vacía (o en un repositorio Goa
 /highbay — build a refund assistant: refunds up to $50 get instant store credit; larger ones wait for a manager.
 ```
 
-Tu agente de programación inicializa una estructura limpia y neutral de Go y `eval/` si la carpeta está vacía (`highbay init -example` o `worked_example: true` añade un ejemplo ejecutable si lo prefieres), redacta los flujos de negocio en `design/story.go` y abre una Change Card en tu navegador. Una vez confirmada la tarjeta, Highbay asigna al autor de pruebas (`.highbay-tests`) y al constructor (`.highbay-build`) copias de trabajo independientes, comprueba y acepta la suite `eval/`, verifica frente a ella el commit del constructor y te permite fusionar los commits aprobados en tu rama local con un solo clic. Consulta la [página de Highbay](/es/highbay/) y la [guía del ecosistema de Highbay](/es/docs/3-ecosystem/highbay/).
+Tu agente de programación inicializa una estructura limpia y neutral de Go y `eval/` si la carpeta está vacía (`highbay init -example` o `worked_example: true` añade un ejemplo ejecutable si lo prefieres), redacta los flujos de negocio en `design/stories/` y abre una **Proposal** en tu navegador junto a la revisión independiente del Skeptic. Una vez acordado el diseño, Highbay asigna al Tester (`.highbay-tests`) y a los Builders (`.highbay-build`) copias de trabajo independientes, comprueba y acepta la suite `eval/`, verifica frente a ella el commit candidato y te permite aprobar y fusionar en tu rama local desde **Verdict**. Consulta la [página de Highbay](/es/highbay/) y la [guía del ecosistema de Highbay](/es/docs/3-ecosystem/highbay/).
 
 {{< anchors "mide-la-ventaja" >}}
 ## Mide la ventaja en tu proyecto

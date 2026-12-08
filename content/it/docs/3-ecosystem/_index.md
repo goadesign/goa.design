@@ -18,7 +18,7 @@ Queste librerie open source e strumenti MCP estendono Goa e Goa-AI per la modell
 | [Pulse](pulse/) | Redis Streams, Pool e Mappe | Stream di eventi con limite o illimitati, worker pool con consistent hashing, mappe replicate in memoria |
 | [Clue](clue/) | Osservabilità OpenTelemetry | Logging bufferizzato scaricato sugli errori, tracce e metriche OTLP, controlli `/healthz`, toggle di debug a runtime |
 | [Chorus](chorus/) | Coordinamento tra agenti alla pari | `#channels` condivisi, DM `@agent`, posizioni di lettura salvate, `chorus watch` a 0 token, `chorus ui` in tempo reale |
-| [Highbay](highbay/) | Control plane per contratti e verifica | `Story` + Change Card, copie Git separate per builder e test writer, gate `eval/`, merge dal browser |
+| [Highbay](highbay/) | Control plane per contratti e verifica | `Story` + proposte, ruoli Architect, Skeptic, Builder e Tester separati, gate `eval/`, merge dal browser |
 
 {{< anchors "modello---diagrammi-di-architettura-come-codice" >}}
 ## Model: diagrammi di architettura C4 in Go
@@ -120,7 +120,7 @@ Le installazioni alternative con un singolo comando (`npx @goadesign/chorus up`,
 {{< anchors "highbay---control-plane-multi-agente-guidato-dai-contratti" >}}
 ## Highbay: Control Plane Multi-Agente Guidato dai Contratti
 
-[Highbay](highbay/) mantiene coerente l'architettura tra servizi, server MCP e agenti IA. Affianca un coding agent builder (`.highbay-build`) a un coding agent test writer separato (`.highbay-tests`) attorno a un contratto confermato prima del merge:
+[Highbay](highbay/) mantiene coerente l'architettura tra servizi, server MCP e agenti IA. Separa i ruoli Architect, Skeptic, Builder (`.highbay-build`) e Tester (`.highbay-tests`) attorno a un contratto confermato prima del merge:
 
 ```bash
 brew install goadesign/tap/highbay
@@ -129,8 +129,8 @@ highbay up
 
 Le configurazioni alternative con `npx @goadesign/highbay up` e `go install github.com/goadesign/highbay/cmd/highbay@latest` sono nella [guida di Highbay](highbay/) e nella [pagina di Highbay](/it/highbay/).
 
-- **`/highbay` (`$highbay` in Codex)** prepara una Change Card (`CP1`) e un'anteprima dell'architettura C4 (`CP2`), inizializzando le cartelle vuote da un guscio Go ed `eval/` pulito e neutrale rispetto al dominio (`highbay init -example` aggiunge un esempio eseguibile).
-- **Verifica indipendente (`CP4`)** vincola **Approve** e **Merge** nel browser (`CP5`) finché i commit candidati non superano la suite di scenari `eval/` accettata.
+- **`/highbay` (`$highbay` in Codex)** prepara una proposta (`CP1`) con revisione indipendente dello Skeptic e anteprima dell'architettura C4 (`CP2`), inizializzando le cartelle vuote da un guscio Go ed `eval/` pulito e neutrale rispetto al dominio (`highbay init -example` aggiunge un esempio eseguibile).
+- **Verifica indipendente (`CP4`)** vincola **Approve and merge** (`CP5`) in **Verdict** finché i commit candidati non superano la suite di scenari `eval/` accettata.
 
 {{< anchors "guide-alla-documentazione" "iniziare" >}}
 ## Riferimento di installazione

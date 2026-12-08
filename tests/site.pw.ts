@@ -498,7 +498,7 @@ for (const width of [390, 1440]) {
       await page.addInitScript((value) => localStorage.setItem('goa-theme', value), theme);
       await page.goto('/highbay/');
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-        'Ship services, MCP servers, and AI workflows with coding agents you can trust.',
+        'Agree on architecture first. Compile the system and verify every service.',
       );
       await expect(page.locator('.highbay-roles dt')).toHaveText(['For you', 'For the model']);
       await expect(page.locator('.highbay-playbook__head strong')).toHaveText(/Built-in Go playbook/);
@@ -516,39 +516,63 @@ for (const width of [390, 1440]) {
       await expect(page.locator('.td-navbar input[type="search"]')).toHaveCount(0);
       await expect(page.locator('.td-navbar .theme-toggle')).toBeVisible();
 
-      // Paired Freehand vs. With Highbay contrast rows (both side labels stay available in the desktop accessibility tree).
+      // Paired Single-session vs. With Highbay contrast rows (both side labels stay available in the desktop accessibility tree).
       await expect(page.locator('.highbay-sim__pair')).toHaveCount(3);
       await expect(page.locator('.highbay-sim__cell--solo')).toHaveCount(3);
       await expect(page.locator('.highbay-sim__cell--hb')).toHaveCount(3);
-      await expect(page.locator('.highbay-sim__cell--solo .highbay-sim__mob-tag').first()).toHaveText('Freehand agent');
+      await expect(page.locator('.highbay-sim__cell--solo .highbay-sim__mob-tag').first()).toHaveText('Single-session agent');
       await expect(page.locator('.highbay-sim__cell--hb .highbay-sim__mob-tag').first()).toHaveText('With Highbay');
       expect(
         await page.locator('.highbay-sim__mob-tag').first().evaluate((el) => getComputedStyle(el).display),
       ).not.toBe('none');
 
-      // Accessible 4-stage browser Views studio (default active tab = architecture C4 diagram + 4 thumbnails).
+      // Accessible 4-stage Request -> Proposal -> Build -> Verdict studio with sub-view toggles.
       const shotSelector = theme === 'dark' ? '.chorus-shot--dark img' : '.chorus-shot--light img';
       await expect(page.locator('.highbay-tablist')).toHaveAttribute('aria-orientation', width <= 960 ? 'horizontal' : 'vertical');
       await expect(page.locator('.highbay-tab__thumb')).toHaveCount(4);
-      const archImg = page.locator(`.highbay-stage--architecture ${shotSelector}`);
+      const archImg = page.locator(`.highbay-stage--proposal [data-sub-view="architecture"] ${shotSelector}`);
       await expect(archImg).toBeVisible();
       await expect(archImg).toHaveAttribute('fetchpriority', 'high');
       await expect.poll(() => archImg.evaluate(img => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)).toBe(true);
-      await expect(page.locator(`.highbay-stage--architecture .highbay-window__zoom.chorus-badge--${theme}`)).toBeVisible();
-      await page.locator(`.highbay-stage--architecture .highbay-window__zoom.chorus-badge--${theme}`).click({ trial: true });
+      await expect(page.locator(`.highbay-stage--proposal [data-sub-view="architecture"] .highbay-window__zoom.chorus-badge--${theme}`)).toBeVisible();
+      await page.locator(`.highbay-stage--proposal [data-sub-view="architecture"] .highbay-window__zoom.chorus-badge--${theme}`).click({ trial: true });
 
-      for (const stage of ['agree', 'check', 'approve', 'architecture'] as const) {
+      await page.locator('.highbay-stage--proposal [data-sub-target="agree"]').click();
+      await expect(page.locator(`.highbay-stage--proposal [data-sub-view="agree"] ${shotSelector}`)).toBeVisible();
+      await page.locator('.highbay-stage--proposal [data-sub-target="architecture"]').click();
+
+      for (const [stage, sub] of [['request', 'request'], ['build', 'build'], ['verdict', 'approve'], ['proposal', 'architecture']] as const) {
         const tab = page.locator(`#highbay-tab-${stage}`);
         await expect(tab).toHaveAttribute('aria-controls', `highbay-panel-${stage}`);
         await tab.click();
-        const img = page.locator(`.highbay-stage--${stage} ${shotSelector}`);
+        const img = page.locator(`.highbay-stage--${stage} [data-sub-view="${sub}"] ${shotSelector}`);
         await expect(img).toBeVisible();
         await expect.poll(() => img.evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0)).toBe(true);
       }
+      await page.locator('#highbay-tab-verdict').click();
+      await page.locator('.highbay-stage--verdict [data-sub-target="check"]').click();
+      await expect(page.locator(`.highbay-stage--verdict [data-sub-view="check"] ${shotSelector}`)).toBeVisible();
+      await page.locator('#highbay-tab-proposal').click();
+
+      // Interactive causal flow & rollback Decision explorer grounded in examples/incidents.
+      await expect(page.locator('.highbay-flight')).toBeVisible();
+      await page.locator('.highbay-flight__step[data-flight-step="dispatch"]').click();
+      await expect(page.locator('.highbay-flight__node[data-node="diff"]')).toHaveAttribute('data-state', 'active');
+      await expect(page.locator('.highbay-flight__node[data-node="traces"]')).toHaveAttribute('data-state', 'active');
+      await expect(page.locator('.highbay-flight__node[data-node="correlate"]')).toHaveAttribute('data-state', 'dim');
+      await page.locator('.highbay-flight__step[data-flight-step="correlate"]').click();
+      await expect(page.locator('.highbay-flight__node[data-node="correlate"]')).toHaveAttribute('data-state', 'active');
+      await page.locator('.highbay-flight__opt[data-rollback-choice="auto"]').click();
+      await expect(page.locator('#highbay-flight-gate-code')).toContainText('ChangesContainer("commander")');
+      await page.locator('.highbay-flight__opt[data-rollback-choice="confirm"]').click();
+      await expect(page.locator('#highbay-flight-gate-code')).toContainText('NoStructuralChange()');
+      await expect(page.locator('.highbay-meter')).toContainText('27,150 lines');
 
       await expect(page.locator('.highbay-lane')).toHaveCount(3);
-      await expect(page.locator('.highbay-lane').first().locator('pre')).toContainText('Toolset("ops"');
-      await expect(page.locator('.highbay-lane').first().locator('pre')).toContainText('Tool("rollback_production"');
+      await expect(page.locator('.highbay-lane').first().locator('pre')).toContainText('Uses(Correlator');
+      await expect(page.locator('.highbay-lane').first().locator('pre')).toContainText('Decision("rollback_gate"');
+      await expect(page.locator('.highbay-lane').nth(1).locator('pre')).toContainText('GetCorrelation(');
+      await expect(page.locator('.highbay-lane').nth(2).locator('pre')).toContainText('TriageIncident(');
       await expect(page.getByRole('group', { name: 'Install method' })).toBeVisible();
       await expect(page.locator('#capabilities dt')).toHaveCount(4);
       await expect(page.locator('.highbay-walkthrough .section-link a')).toHaveAttribute('href', '/docs/ai-development/');
@@ -571,7 +595,7 @@ for (const width of [390, 1440]) {
       await page.locator('.highbay-mgr-btn[data-mgr="go"]').click();
       await expect(page.locator('#highbay-setup-cmd')).toContainText('github.com/goadesign/highbay/cmd/highbay@latest');
       await page.locator('.highbay-mgr-btn[data-mgr="brew"]').click();
-      await expect(page.locator('#highbay-prompt-cmd')).toContainText('/highbay Build an incident service');
+      await expect(page.locator('#highbay-prompt-cmd')).toContainText('/highbay Build a three-service incident platform');
       if (width >= 1440) {
         const hbNavBox = await brand.boundingBox();
         const hbHeroBox = await page.locator('.highbay-hero-full').boundingBox();
@@ -611,10 +635,10 @@ for (const width of [390, 1440]) {
 
 test('localized Highbay pages, ecosystem guides, and Markdown are reachable', async ({ page, request }) => {
   for (const [lang, heading, docsLabel, goaLabel] of [
-    ['es', 'Publica servicios, servidores MCP y flujos de IA con agentes de código en los que puedes confiar.', 'Documentación', 'Framework Goa'],
-    ['fr', 'Livrez services, serveurs MCP et workflows IA avec des agents de code fiables.', 'Documentation', 'Framework Goa'],
-    ['it', 'Rilascia servizi, server MCP e workflow IA con coding agent di cui puoi fidarti.', 'Documentazione', 'Framework Goa'],
-    ['ja', 'サービス・MCP サーバー・AI ワークフローを 信頼できるコーディングエージェントで出荷。', 'ドキュメント', 'Goa フレームワーク'],
+    ['es', 'Acuerda la arquitectura primero. Compila el sistema y verifica cada servicio.', 'Documentación', 'Framework Goa'],
+    ['fr', 'Validez l’architecture d’abord. Compilez le système et vérifiez chaque service.', 'Documentation', 'Framework Goa'],
+    ['it', 'Concorda prima l’architettura. Compila il sistema e verifica ogni servizio.', 'Documentazione', 'Framework Goa'],
+    ['ja', 'まずアーキテクチャを合意し、 システムをコンパイルして全サービスを検証。', 'ドキュメント', 'Goa フレームワーク'],
   ] as const) {
     await page.goto(`/${lang}/highbay/`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);

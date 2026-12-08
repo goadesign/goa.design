@@ -18,7 +18,7 @@ Estas bibliotecas de código abierto y herramientas MCP amplían Goa y Goa-AI pa
 | [Pulse](pulse/) | Streams, pools y mapas en Redis | Streams de eventos acotados o ilimitados, pools de workers con hash consistente, mapas replicados en memoria |
 | [Clue](clue/) | Observabilidad OpenTelemetry | Logs en búfer volcados ante errores, trazas y métricas OTLP, sondas `/healthz`, control de depuración en vivo |
 | [Chorus](chorus/) | Coordinación entre agentes | `#channels` compartidos, mensajes directos `@agent`, posiciones de lectura guardadas, `chorus watch` a 0 tokens, `chorus ui` en vivo |
-| [Highbay](highbay/) | Plano de control de contratos y verificación | `Story` + Change Cards, copias Git separadas para constructor y autor de pruebas, puertas `eval/`, fusión en navegador |
+| [Highbay](highbay/) | Plano de control de contratos y verificación | `Story` + propuestas, roles separados de Architect, Skeptic, Builder y Tester, puertas `eval/`, fusión en navegador |
 
 {{< anchors "modelo---diagramas-de-arquitectura-como-código" >}}
 ## Model: diagramas de arquitectura C4 en Go
@@ -120,7 +120,7 @@ Encontrarás instalaciones alternativas de un solo comando (`npx @goadesign/chor
 {{< anchors "highbay---plano-de-control-multiagente-guiado-por-contratos" >}}
 ## Highbay: plano de control multiagente guiado por contratos
 
-[Highbay](highbay/) mantiene coherentes los servicios, servidores MCP y agentes de IA a medida que crece tu código. Empareja un agente constructor (`.highbay-build`) con otro agente autor de pruebas (`.highbay-tests`) en torno a un contrato confirmado antes de fusionar:
+[Highbay](highbay/) mantiene coherentes los servicios, servidores MCP y agentes de IA a medida que crece tu código. Separa los roles de Architect, Skeptic, Builder (`.highbay-build`) y Tester (`.highbay-tests`) en torno a un contrato confirmado antes de fusionar:
 
 ```bash
 brew install goadesign/tap/highbay
@@ -129,8 +129,8 @@ highbay up
 
 Las configuraciones alternativas con `npx @goadesign/highbay up` y `go install github.com/goadesign/highbay/cmd/highbay@latest` están detalladas en la [guía de Highbay](highbay/) y en la [página de Highbay](/es/highbay/).
 
-- **`/highbay` (`$highbay` en Codex)** redacta una Change Card (`CP1`) y una vista previa de arquitectura C4 (`CP2`), iniciando las carpetas vacías a partir de una estructura limpia y neutral de Go y `eval/` (`highbay init -example` añade un ejemplo ejecutable).
-- **La verificación independiente (`CP4`)** bloquea **Approve** y **Merge** en el navegador (`CP5`) hasta que los commits candidatos superan la suite de escenarios aceptada en `eval/`.
+- **`/highbay` (`$highbay` en Codex)** redacta una propuesta (`CP1`) con revisión independiente del Skeptic y vista previa C4 (`CP2`), iniciando las carpetas vacías a partir de una estructura limpia y neutral de Go y `eval/` (`highbay init -example` añade un ejemplo ejecutable).
+- **La verificación independiente (`CP4`)** bloquea **Approve and merge** (`CP5`) en **Verdict** hasta que los commits candidatos superan la suite de escenarios aceptada en `eval/`.
 
 {{< anchors "guías-de-documentación" "comenzando" >}}
 ## Referencia de instalación
