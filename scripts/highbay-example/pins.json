@@ -1,58 +1,86 @@
 {
-  "agree": {
+  "request": {
     "desktop-light": {
-      "sizeKb": 247.1
+      "sizeKb": 145.5
     },
     "mobile-light": {
-      "sizeKb": 115.2
+      "sizeKb": 70.5
     },
     "desktop-dark": {
-      "sizeKb": 235.2
+      "sizeKb": 134.3
     },
     "mobile-dark": {
-      "sizeKb": 109.2
+      "sizeKb": 67.1
+    }
+  },
+  "agree": {
+    "desktop-light": {
+      "sizeKb": 144.1
+    },
+    "mobile-light": {
+      "sizeKb": 79.3
+    },
+    "desktop-dark": {
+      "sizeKb": 136.8
+    },
+    "mobile-dark": {
+      "sizeKb": 77.5
     }
   },
   "architecture": {
     "desktop-light": {
-      "sizeKb": 186.6
+      "sizeKb": 77.2
     },
     "mobile-light": {
-      "sizeKb": 81.5
+      "sizeKb": 52.8
     },
     "desktop-dark": {
-      "sizeKb": 173.2
+      "sizeKb": 72.4
     },
     "mobile-dark": {
-      "sizeKb": 74.9
+      "sizeKb": 49.8
+    }
+  },
+  "build": {
+    "desktop-light": {
+      "sizeKb": 156.8
+    },
+    "mobile-light": {
+      "sizeKb": 71.4
+    },
+    "desktop-dark": {
+      "sizeKb": 145.2
+    },
+    "mobile-dark": {
+      "sizeKb": 66.8
     }
   },
   "check": {
     "desktop-light": {
-      "sizeKb": 275.2
+      "sizeKb": 147.7
     },
     "mobile-light": {
-      "sizeKb": 89.8
+      "sizeKb": 66
     },
     "desktop-dark": {
-      "sizeKb": 259.9
+      "sizeKb": 134.2
     },
     "mobile-dark": {
-      "sizeKb": 84.5
+      "sizeKb": 59.4
     }
   },
   "approve": {
     "desktop-light": {
-      "sizeKb": 267.3
+      "sizeKb": 110.9
     },
     "mobile-light": {
-      "sizeKb": 87.1
+      "sizeKb": 67.8
     },
     "desktop-dark": {
-      "sizeKb": 258.4
+      "sizeKb": 106.2
     },
     "mobile-dark": {
-      "sizeKb": 84.6
+      "sizeKb": 65.5
     }
   }
 }

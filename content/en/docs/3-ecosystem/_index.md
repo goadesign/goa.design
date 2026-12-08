@@ -18,7 +18,7 @@ These open-source libraries and MCP tools extend Goa and Goa-AI for architecture
 | [Pulse](pulse/) | Redis Streams, Pools & Maps | Bounded or unbounded event streams, consistent-hash worker pools, replicated in-memory maps |
 | [Clue](clue/) | OpenTelemetry Observability | Error-flushed buffered logging, OTLP traces and metrics, `/healthz` checks, runtime debug toggles |
 | [Chorus](chorus/) | Peer Agent Coordination | Shared `#channels`, `@agent` DMs, saved read positions, 0-token `chorus watch`, live `chorus ui` |
-| [Highbay](highbay/) | Contract & Verification Control Plane | `Story` + Change Cards, separated builder and test-writer Git copies, `eval/` gates, browser merge |
+| [Highbay](highbay/) | Contract & Verification Control Plane | `Story` + proposals, separate Architect, Skeptic, Builder, and Tester roles, `eval/` gates, browser merge |
 
 {{< anchors "model--architecture-diagrams-as-code" >}}
 ## Model: C4 Architecture Diagrams in Go
@@ -120,7 +120,7 @@ Alternative single-command setups (`npx @goadesign/chorus up`, `curl`, and `go i
 {{< anchors "highbay--contract-driven-multi-agent-control-plane" >}}
 ## Highbay: Contract-Driven Multi-Agent Control Plane
 
-[Highbay](highbay/) keeps services, MCP servers, and AI agents consistent as a codebase grows. It pairs one builder coding agent (`.highbay-build`) with a separate test-writing coding agent (`.highbay-tests`) around a confirmed contract before merge:
+[Highbay](highbay/) keeps services, MCP servers, and AI agents consistent as a codebase grows. It separates Architect, Skeptic, Builder (`.highbay-build`), and Tester (`.highbay-tests`) roles around a confirmed contract before merge:
 
 ```bash
 brew install goadesign/tap/highbay
@@ -129,8 +129,8 @@ highbay up
 
 Alternative `npx @goadesign/highbay up` and `go install github.com/goadesign/highbay/cmd/highbay@latest` setups are in the [Highbay guide](highbay/) and on the [Highbay page](/highbay/).
 
-- **`/highbay` (`$highbay` in Codex)** drafts a Change Card (`CP1`) and C4 architecture preview (`CP2`), starting empty folders from a clean, domain-neutral Go and `eval/` shell (`highbay init -example` adds a runnable sample).
-- **Independent verification (`CP4`)** gates browser **Approve** and **Merge** (`CP5`) until candidate commits pass the accepted `eval/` scenario suite.
+- **`/highbay` (`$highbay` in Codex)** drafts a proposal (`CP1`) with an independent Skeptic review and C4 architecture preview (`CP2`), starting empty folders from a clean, domain-neutral Go and `eval/` shell (`highbay init -example` adds a runnable sample).
+- **Independent verification (`CP4`)** gates browser **Approve and merge** (`CP5`) on **Verdict** until candidate commits pass the accepted `eval/` scenario suite.
 
 {{< anchors "documentation-guides" "getting-started" >}}
 ## Install Reference

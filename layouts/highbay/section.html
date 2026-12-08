@@ -1,10 +1,12 @@
 {{- /*
   The Highbay landing page (/highbay/ in every language). Copy comes from the
   highbay_* keys in i18n/*.yaml; a two-column hero pairs the headline and role
-  ledger with a Go playbook and pipeline diagram above a compact two-step
-  install bar, followed by the four-view Studio showcase, localized topology
-  contrast, syntax-highlighted repository lanes, open capability columns, a
-  comparison matrix, and a two-column FAQ grid.
+  ledger with a Go playbook and multi-service rival-role pipeline above a
+  two-step install bar, followed by the four-view Studio showcase, an
+  interactive Incidents causal-flow & Decision explorer paired with the
+  measured 522 / 27,150 / 1,806 source breakdown and real examples/incidents
+  code lanes, localized topology contrast, open capability columns, an
+  artifact-grounded comparison matrix, and a two-column FAQ grid.
 */ -}}
 {{ define "main" }}
 <div class="goa-home chorus-page highbay-page">
@@ -44,32 +46,32 @@
           </div>
 
           <div class="highbay-pipe">
-            <button type="button" class="highbay-pipe__node" data-jump-stage="agree">
+            <button type="button" class="highbay-pipe__node" data-jump-stage="proposal" data-jump-sub="agree">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="15" rx="2"/><path d="m7 10 2 2 4-4M7 6.5h6"/></svg>
               <code>{{ T "highbay_diag_badge_you" }}</code>
               <span>{{ T "highbay_diag_step_agree" }}</span>
             </button>
             <svg class="highbay-pipe__conn" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 0v13m-3.5-3.5L12 13.5l3.5-4"/></svg>
-            <button type="button" class="highbay-pipe__node highbay-pipe__node--accent" data-jump-stage="architecture">
+            <button type="button" class="highbay-pipe__node highbay-pipe__node--accent" data-jump-stage="proposal" data-jump-sub="architecture">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m10 2.5 7 3.8-7 3.8-7-3.8 7-3.8Z"/><path d="m3 10 7 3.8 7-3.8M3 13.7l7 3.8 7-3.8"/></svg>
               <code>highbay gen</code>
               <span>{{ T "highbay_diag_step_arch" }}</span>
             </button>
             <svg class="highbay-pipe__conn highbay-pipe__conn--wide" viewBox="0 0 240 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M120 0v8M56 8h128M56 8v9m128-9v9"/></svg>
             <div class="highbay-pipe__fork">
-              <button type="button" class="highbay-pipe__node highbay-pipe__node--branch" data-jump-stage="check">
+              <button type="button" class="highbay-pipe__node highbay-pipe__node--branch" data-jump-stage="build">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="14.5" r="2"/><circle cx="14" cy="10" r="2"/><path d="M6 7.5v5M8 6c3 0 4 2 4 4"/></svg>
-                <code>.highbay-build</code>
+                <code>services/&lt;svc&gt;/</code>
                 <span>{{ T "highbay_diag_step_build" }}</span>
               </button>
-              <button type="button" class="highbay-pipe__node highbay-pipe__node--branch highbay-pipe__node--eval" data-jump-stage="check">
+              <button type="button" class="highbay-pipe__node highbay-pipe__node--branch highbay-pipe__node--eval" data-jump-stage="build">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.6c0 4 2.6 6.8 6 7.9 3.4-1.1 6-3.9 6-7.9V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8 3.4-3.6"/></svg>
-                <code>.highbay-tests</code>
+                <code>eval/</code>
                 <span>{{ T "highbay_diag_step_test" }}</span>
               </button>
             </div>
             <svg class="highbay-pipe__conn highbay-pipe__conn--wide" viewBox="0 0 240 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M56 0v9m128-9v9M56 9h128M120 9v9"/></svg>
-            <button type="button" class="highbay-pipe__node highbay-pipe__node--ok" data-jump-stage="approve">
+            <button type="button" class="highbay-pipe__node highbay-pipe__node--ok" data-jump-stage="verdict" data-jump-sub="approve">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="m6.8 10.2 2.1 2.1 4.4-4.5"/></svg>
               <span>{{ T "highbay_diag_step_merge" }}</span>
             </button>
@@ -130,10 +132,20 @@ highbay up</code></pre>
       </div>
 
       {{- $stages := slice
-        (dict "key" "agree" "file" "agree" "title" "highbay_tab_agree" "sub" "highbay_agree_pin_1" "alt" "highbay_agree_alt" "active" false "mobile" true)
-        (dict "key" "architecture" "file" "architecture" "title" "highbay_tab_arch" "sub" "highbay_arch_pin_1" "alt" "highbay_arch_view_alt" "active" true "mobile" false)
-        (dict "key" "check" "file" "check" "title" "highbay_tab_check" "sub" "highbay_check_pin_1" "alt" "highbay_check_alt" "active" false "mobile" true)
-        (dict "key" "approve" "file" "approve" "title" "highbay_tab_approve" "sub" "highbay_approve_pin_1" "alt" "highbay_approve_alt" "active" false "mobile" true)
+        (dict "key" "request" "thumb" "request" "title" "highbay_tab_request" "active" false "views" (slice
+          (dict "sub" "request" "file" "request" "label" "" "caption" "highbay_request_pin_1" "alt" "highbay_request_alt" "default" true)
+        ))
+        (dict "key" "proposal" "thumb" "architecture" "title" "highbay_tab_proposal" "active" true "views" (slice
+          (dict "sub" "architecture" "file" "architecture" "label" "highbay_sub_c4" "caption" "highbay_arch_pin_1" "alt" "highbay_arch_view_alt" "default" true)
+          (dict "sub" "agree" "file" "agree" "label" "highbay_sub_decision" "caption" "highbay_agree_pin_1" "alt" "highbay_agree_alt" "default" false)
+        ))
+        (dict "key" "build" "thumb" "build" "title" "highbay_tab_build" "active" false "views" (slice
+          (dict "sub" "build" "file" "build" "label" "" "caption" "highbay_build_pin_1" "alt" "highbay_build_alt" "default" true)
+        ))
+        (dict "key" "verdict" "thumb" "approve" "title" "highbay_tab_verdict" "active" false "views" (slice
+          (dict "sub" "approve" "file" "approve" "label" "highbay_sub_passed" "caption" "highbay_approve_pin_1" "alt" "highbay_approve_alt" "default" true)
+          (dict "sub" "check" "file" "check" "label" "highbay_sub_failed" "caption" "highbay_check_pin_1" "alt" "highbay_check_alt" "default" false)
+        ))
       -}}
       <div class="highbay-studio">
         <div class="highbay-tablist" role="tablist" aria-orientation="vertical" aria-labelledby="highbay-showcase-title">
@@ -150,8 +162,8 @@ highbay up</code></pre>
           >
             <span class="highbay-tab__label">{{ T .title }}</span>
             <span class="highbay-tab__thumb" aria-hidden="true">
-              <img class="chorus-shot--light" src="{{ (printf "img/highbay/%s-desktop-light.webp" .file) | relURL }}" alt="" width="260" height="175" loading="lazy" decoding="async">
-              <img class="chorus-shot--dark" src="{{ (printf "img/highbay/%s-desktop-dark.webp" .file) | relURL }}" alt="" width="260" height="175" loading="lazy" decoding="async">
+              <img class="chorus-shot--light" src="{{ (printf "img/highbay/%s-desktop-light.webp" .thumb) | relURL }}" alt="" width="260" height="175" loading="lazy" decoding="async">
+              <img class="chorus-shot--dark" src="{{ (printf "img/highbay/%s-desktop-dark.webp" .thumb) | relURL }}" alt="" width="260" height="175" loading="lazy" decoding="async">
             </span>
           </button>
           {{- end }}
@@ -159,38 +171,238 @@ highbay up</code></pre>
 
         <div class="highbay-panels">
           {{- range $stages }}
+          {{- $stage := . }}
           <div
             role="tabpanel"
             id="highbay-panel-{{ .key }}"
-            class="highbay-panel highbay-stage--{{ .key }}{{ if .mobile }} highbay-panel--responsive{{ end }}"
+            class="highbay-panel highbay-panel--responsive highbay-stage--{{ .key }}"
             aria-labelledby="highbay-tab-{{ .key }}"
             {{- if not .active }} hidden{{ end }}
           >
-            <figure class="highbay-stage-frame">
+            {{- if gt (len .views) 1 }}
+            <div class="highbay-subswitch" role="group" aria-label="{{ T .title }}">
+              {{- range .views }}
+              <button type="button" class="highbay-subswitch__btn" data-sub-target="{{ .sub }}" aria-pressed="{{ if .default }}true{{ else }}false{{ end }}">{{ T .label }}</button>
+              {{- end }}
+            </div>
+            {{- end }}
+            {{- range .views }}
+            <figure class="highbay-stage-frame" data-sub-view="{{ .sub }}"{{- if not .default }} hidden{{ end }}>
               <figcaption class="highbay-stage-frame__bar">
-                <p>{{ T .sub | markdownify }}</p>
+                <p>{{ T .caption | markdownify }}</p>
                 <a class="highbay-window__zoom chorus-badge--light" href="{{ (printf "img/highbay/%s-desktop-light.webp" .file) | relURL }}" target="_blank" rel="noopener">{{ T "highbay_zoom_label" }}</a>
                 <a class="highbay-window__zoom chorus-badge--dark" href="{{ (printf "img/highbay/%s-desktop-dark.webp" .file) | relURL }}" target="_blank" rel="noopener">{{ T "highbay_zoom_label" }}</a>
               </figcaption>
               <div class="chorus-shot highbay-window">
                 <picture class="chorus-shot--light">
-                  {{- if .mobile }}
                   <source media="(max-width: 640px)" srcset="{{ (printf "img/highbay/%s-mobile-light.webp" .file) | relURL }}" width="390" height="740">
-                  {{- end }}
-                  <img src="{{ (printf "img/highbay/%s-desktop-light.webp" .file) | relURL }}" alt="{{ T .alt }}" width="1280" height="860" {{ if .active }}fetchpriority="high"{{ else }}loading="lazy"{{ end }} decoding="async">
+                  <img src="{{ (printf "img/highbay/%s-desktop-light.webp" .file) | relURL }}" alt="{{ T .alt }}" width="1280" height="860" {{ if and $stage.active .default }}fetchpriority="high"{{ else }}loading="lazy"{{ end }} decoding="async">
                 </picture>
                 <picture class="chorus-shot--dark">
-                  {{- if .mobile }}
                   <source media="(max-width: 640px)" srcset="{{ (printf "img/highbay/%s-mobile-dark.webp" .file) | relURL }}" width="390" height="740">
-                  {{- end }}
-                  <img src="{{ (printf "img/highbay/%s-desktop-dark.webp" .file) | relURL }}" alt="{{ T .alt }}" width="1280" height="860" {{ if .active }}fetchpriority="high"{{ else }}loading="lazy"{{ end }} decoding="async">
+                  <img src="{{ (printf "img/highbay/%s-desktop-dark.webp" .file) | relURL }}" alt="{{ T .alt }}" width="1280" height="860" {{ if and $stage.active .default }}fetchpriority="high"{{ else }}loading="lazy"{{ end }} decoding="async">
                 </picture>
               </div>
             </figure>
+            {{- end }}
           </div>
           {{- end }}
         </div>
       </div>
+    </div>
+  </section>
+
+  <section class="highbay-walkthrough" id="codegen" aria-labelledby="highbay-walkthrough-title">
+    <span id="llm-stack" aria-hidden="true"></span>
+    <div class="site-width">
+      <div class="section-intro">
+        <h2 id="highbay-walkthrough-title">{{ T "highbay_walkthrough_heading" }}</h2>
+        <p>{{ T "highbay_walkthrough_intro" | markdownify }}</p>
+      </div>
+
+      <div class="highbay-flight" data-active-step="decision" data-rollback-option="confirm">
+        <div class="highbay-flight__top">
+          <div class="highbay-flight__controls" role="group" aria-label="{{ T "highbay_flight_steps_label" }}">
+            <button type="button" class="highbay-flight__step" data-flight-step="dispatch" aria-pressed="false">{{ T "highbay_flight_step_1" }}</button>
+            <button type="button" class="highbay-flight__step" data-flight-step="correlate" aria-pressed="false">{{ T "highbay_flight_step_2" }}</button>
+            <button type="button" class="highbay-flight__step" data-flight-step="decision" aria-pressed="true">{{ T "highbay_flight_step_3" }}</button>
+          </div>
+          <a class="highbay-flight__src" href="https://github.com/goadesign/highbay/blob/main/examples/incidents/design/stories/incidents.go" target="_blank" rel="noopener">stories/incidents.go ↗</a>
+        </div>
+
+        <div class="highbay-flight__graph" aria-label="{{ T "highbay_flight_graph_label" }}">
+          <div class="highbay-flight__node" data-node="dispatch" data-state="lit">
+            <span class="highbay-flight__svc">intake · correlator</span>
+            <strong>{{ T "highbay_flight_node_dispatch" }}</strong>
+            <code>Dispatches("diagnostic_jobs", ...)</code>
+          </div>
+          <span class="highbay-flight__arrow" aria-hidden="true">→</span>
+          <div class="highbay-flight__parallel">
+            <span class="highbay-flight__parallel-label">{{ T "highbay_flight_parallel_label" }}</span>
+            <div class="highbay-flight__node" data-node="diff" data-state="lit">
+              <span class="highbay-flight__svc">worker pool</span>
+              <strong>diff_recent_deploy</strong>
+            </div>
+            <div class="highbay-flight__node" data-node="traces" data-state="lit">
+              <span class="highbay-flight__svc">worker pool</span>
+              <strong>scan_trace_anomalies</strong>
+            </div>
+          </div>
+          <span class="highbay-flight__arrow" aria-hidden="true">→</span>
+          <div class="highbay-flight__node" data-node="correlate" data-state="lit">
+            <span class="highbay-flight__svc">correlator → commander</span>
+            <strong>{{ T "highbay_flight_node_correlate" }}</strong>
+            <code>gRPC get_correlation · MCP read_error_spans</code>
+          </div>
+          <span class="highbay-flight__arrow" aria-hidden="true">→</span>
+          <div class="highbay-flight__node highbay-flight__node--gate" data-node="decision" data-state="active">
+            <span class="highbay-flight__svc">commander · Decision rollback_gate</span>
+            <strong id="highbay-flight-gate-title" data-confirm="{{ T "highbay_flight_gate_confirm" }}" data-auto="{{ T "highbay_flight_gate_auto" }}">{{ T "highbay_flight_gate_confirm" }}</strong>
+            <code id="highbay-flight-gate-code" data-confirm="NoStructuralChange() · RequiresConfirmation()" data-auto='ChangesContainer("commander")'>NoStructuralChange() · RequiresConfirmation()</code>
+          </div>
+        </div>
+
+        <div class="highbay-flight__decision">
+          <div class="highbay-flight__decision-head">
+            <span class="highbay-flight__decision-label">{{ T "highbay_flight_decision_q" }}</span>
+            <div class="highbay-prefix-switch highbay-flight__options" role="group" aria-label="{{ T "highbay_flight_decision_q" }}">
+              <button type="button" class="highbay-flight__opt" data-rollback-choice="confirm" aria-pressed="true">{{ T "highbay_flight_opt_confirm" }}</button>
+              <button type="button" class="highbay-flight__opt" data-rollback-choice="auto" aria-pressed="false">{{ T "highbay_flight_opt_auto" }}</button>
+            </div>
+          </div>
+          <p class="highbay-flight__detail" id="highbay-flight-detail"
+            data-step-dispatch="{{ T "highbay_flight_desc_dispatch" }}"
+            data-step-correlate="{{ T "highbay_flight_desc_correlate" }}"
+            data-opt-confirm="{{ T "highbay_flight_desc_confirm" }}"
+            data-opt-auto="{{ T "highbay_flight_desc_auto" }}"
+          >{{ T "highbay_flight_desc_confirm" }}</p>
+        </div>
+      </div>
+
+      <div class="highbay-meter" aria-label="{{ T "highbay_meter_label" }}">
+        <div class="highbay-meter__bar" aria-hidden="true">
+          <span class="highbay-meter__seg highbay-meter__seg--design" style="width: 1.8%"></span>
+          <span class="highbay-meter__seg highbay-meter__seg--gen" style="width: 92.1%"></span>
+          <span class="highbay-meter__seg highbay-meter__seg--hand" style="width: 6.1%"></span>
+        </div>
+        <div class="highbay-meter__legend">
+          <span><i class="highbay-meter__swatch highbay-meter__swatch--design" aria-hidden="true"></i>{{ T "highbay_meter_design" | markdownify }}</span>
+          <span><i class="highbay-meter__swatch highbay-meter__swatch--gen" aria-hidden="true"></i>{{ T "highbay_meter_gen" | markdownify }}</span>
+          <span><i class="highbay-meter__swatch highbay-meter__swatch--hand" aria-hidden="true"></i>{{ T "highbay_meter_hand" | markdownify }}</span>
+        </div>
+        <p class="highbay-meter__note">{{ T "highbay_meter_note" | markdownify }}</p>
+      </div>
+
+      <div class="highbay-lanes">
+        <article class="highbay-lane" aria-labelledby="highbay-lane-guide">
+          <header class="highbay-lane__head">
+            <h3 id="highbay-lane-guide">{{ T "highbay_role_guide" }}</h3>
+            <p>{{ T "highbay_role_guide_caption" | markdownify }}</p>
+          </header>
+          <div class="highbay-lane__code">
+            <div class="demo-filename">
+              <span><a href="https://github.com/goadesign/highbay/blob/f6795cad1987ca96d8ef1898e41c5bc553b3a99f/examples/incidents/diagram/model/model.go#L48-L52" target="_blank" rel="noopener">diagram/model/model.go</a> · <a href="https://github.com/goadesign/highbay/blob/f6795cad1987ca96d8ef1898e41c5bc553b3a99f/examples/incidents/design/stories/incidents.go#L76-L97" target="_blank" rel="noopener">stories/incidents.go</a></span>
+              <span>{{ T "highbay_badge_confirmed" }}</span>
+            </div>
+            {{ highlight `// examples/incidents/diagram/model/model.go
+Uses(Correlator, "Reads correlation bundles", "gRPC", func() {
+	Key("read_correlation")
+	Transport("grpc")
+	Calls("get_correlation")
+})
+
+// examples/incidents/design/stories/incidents.go
+Reaction("execute_rollback", "Deploy controller rolls back suspect canary after responder confirmation", func() {
+	When("agent_triages")
+	// ...
+	RequiresConfirmation()
+	// ...
+	Decision("rollback_gate", "Should canary rollback require human responder confirmation during Sev-1?", func() {
+		// ...
+		Option("Always require on-call confirmation before rollback", func() {
+			Commitment("Only the on-call responder can confirm a rollback before it runs.")
+			NoStructuralChange()
+		})
+		Option("Auto-rollback Sev-1 canaries under 5 minutes old", func() {
+			Commitment("Roll back a canary automatically during a Sev-1 incident while it is less than five minutes old.")
+			ChangesContainer("commander", "Execute Sev-1 canary rollbacks automatically without responder confirmation")
+		})
+	})
+})` "go" "" }}
+          </div>
+        </article>
+
+        <article class="highbay-lane" aria-labelledby="highbay-lane-codegen">
+          <header class="highbay-lane__head">
+            <h3 id="highbay-lane-codegen">{{ T "highbay_role_codegen" }}</h3>
+            <p>{{ T "highbay_role_codegen_caption" | markdownify }}</p>
+          </header>
+          <div class="highbay-lane__code">
+            <div class="demo-filename">
+              <span><a href="https://github.com/goadesign/highbay/blob/f6795cad1987ca96d8ef1898e41c5bc553b3a99f/examples/incidents/services/commander/clients/correlator/client_gen.go#L50-L70" target="_blank" rel="noopener">services/commander/clients/correlator/client_gen.go</a></span>
+              <span>{{ T "highbay_badge_zero_tok" }}</span>
+            </div>
+            {{ highlight `// Code generated by highbay; DO NOT EDIT.
+// ...
+// Client calls the operations declared on the C4 relationship.
+type Client interface {
+	GetCorrelation(ctx context.Context, input *GetCorrelationPayload) (*CorrelationBundle, error)
+}
+// ...
+// New opens a traced gRPC connection. The caller owns the returned closer.
+func New(target string, opts ...grpc.DialOption) (Client, io.Closer, error) {
+	opts = append([]grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler())}, opts...)
+	conn, err := grpc.NewClient(target, opts...)
+	if err != nil {
+		return nil, nil, err
+	}
+	wire := gentransport.NewClient(conn)
+	return &client{
+		callGetCorrelation: wire.GetCorrelation(),
+	}, conn, nil
+}` "go" "" }}
+          </div>
+        </article>
+
+        <article class="highbay-lane" aria-labelledby="highbay-lane-tests">
+          <header class="highbay-lane__head">
+            <h3 id="highbay-lane-tests">{{ T "highbay_role_tests" }}</h3>
+            <p>{{ T "highbay_role_tests_caption" | markdownify }}</p>
+          </header>
+          <div class="highbay-lane__code">
+            <div class="demo-filename">
+              <span><a href="https://github.com/goadesign/highbay/blob/f6795cad1987ca96d8ef1898e41c5bc553b3a99f/examples/incidents/eval/acceptance/hooks.go#L88-L133" target="_blank" rel="noopener">eval/acceptance/hooks.go</a></span>
+              <span>{{ T "highbay_badge_isolated" }}</span>
+            </div>
+            {{ highlight `// examples/incidents/eval/acceptance/hooks.go
+triage, err := c.commander.TriageIncident(ctx, &gencommander.TriageIncidentPayload{
+	IncidentID:  opened.IncidentID,
+	ResponderID: "responder-oncall-1",
+})
+// ...
+beforeConfirm, _ := c.deploy.rollbacks()
+
+checks := []eval.Check{
+	check("paused_at_confirmation", triage.Status == "awaiting_confirmation", "triage ended %s", triage.Status),
+	// ...
+	check("no_rollback_before_confirmation", len(beforeConfirm) == 0,
+		"deploy controller received %d rollbacks before confirmation", len(beforeConfirm)),
+}
+// ...
+confirmed, err := c.commander.ConfirmMitigation(ctx, &gencommander.ConfirmMitigationPayload{
+	IncidentID:  opened.IncidentID,
+	Approved:    true,
+	ResponderID: "responder-confirm-1",
+})
+// ...
+rollbacks, calls := c.deploy.rollbacks()
+// ...
+	check("deploy_controller_called_once", calls == 1 && slices.Equal(rollbacks, wantRollbacks),
+		"deploy controller calls=%d records=%+v, want %+v", calls, rollbacks, wantRollbacks),` "go" "" }}
+          </div>
+        </article>
+      </div>
+      <p class="section-link"><a href="{{ relref . "/docs/ai-development/" }}">{{ T "home_workflow_cta" }} →</a></p>
     </div>
   </section>
 
@@ -246,97 +458,6 @@ highbay up</code></pre>
           {{ end }}
         </div>
       </figure>
-    </div>
-  </section>
-
-  <section class="highbay-walkthrough" id="codegen" aria-labelledby="highbay-walkthrough-title">
-    <span id="llm-stack" aria-hidden="true"></span>
-    <div class="site-width">
-      <div class="section-intro">
-        <h2 id="highbay-walkthrough-title">{{ T "highbay_walkthrough_heading" }}</h2>
-        <p>{{ T "highbay_walkthrough_intro" | markdownify }}</p>
-      </div>
-      <div class="highbay-lanes">
-        <article class="highbay-lane" aria-labelledby="highbay-lane-guide">
-          <header class="highbay-lane__head">
-            <h3 id="highbay-lane-guide">{{ T "highbay_role_guide" }}</h3>
-            <p>{{ T "highbay_role_guide_caption" | markdownify }}</p>
-          </header>
-          <div class="highbay-lane__code">
-            <div class="demo-filename"><span>design/agents.go</span><span>{{ T "highbay_badge_confirmed" }}</span></div>
-            {{ highlight `var opsTools = Toolset("ops", func() {
-  Tool("query_pod_logs", "Read pod logs.", func() {
-    Args(LogsArgs)
-    Return(LogLines)
-    BindTo("ops", "query_pod_logs")
-    Inject("org_id")
-    BoundedResult(func() {
-      Cursor("cursor")
-      NextCursor("next_cursor")
-    })
-  })
-  Tool("rollback_staging", "Roll back staging.", func() {
-    BindTo("ops", "rollback_staging")
-    Inject("org_id")
-  })
-  Tool("rollback_production", "Roll back prod.", func() {
-    BindTo("ops", "rollback_production")
-    Inject("org_id")
-    Confirmation(func() {
-      Title("Confirm prod rollback")
-      PromptTemplate("Roll back {{.svc}}?")
-      DeniedResultTemplate("{\"ok\":false}")
-    })
-  })
-})` "go" "" }}
-          </div>
-        </article>
-
-        <article class="highbay-lane" aria-labelledby="highbay-lane-codegen">
-          <header class="highbay-lane__head">
-            <h3 id="highbay-lane-codegen">{{ T "highbay_role_codegen" }}</h3>
-            <p>{{ T "highbay_role_codegen_caption" | markdownify }}</p>
-          </header>
-          <div class="highbay-lane__code">
-            <div class="demo-filename"><span>gen/ops/service.go</span><span>{{ T "highbay_badge_zero_tok" }}</span></div>
-            {{ highlight `type Service interface {
-  QueryPodLogs(context.Context,
-    *LogsArgs) (*LogsPage, error)
-  RollbackStaging(context.Context,
-    *RollbackArgs) (*RollbackOutcome, error)
-  RollbackProduction(context.Context,
-    *RollbackArgs) (*RollbackOutcome, error)
-}
-// + HTTP & MCP servers, OpenAPI 3 spec
-// + Tenant ID bound server-side
-// + Enforced log page cursors` "go" "" }}
-          </div>
-        </article>
-
-        <article class="highbay-lane" aria-labelledby="highbay-lane-tests">
-          <header class="highbay-lane__head">
-            <h3 id="highbay-lane-tests">{{ T "highbay_role_tests" }}</h3>
-            <p>{{ T "highbay_role_tests_caption" | markdownify }}</p>
-          </header>
-          <div class="highbay-lane__code">
-            <div class="demo-filename"><span>eval/acceptance/incidents.go</span><span>{{ T "highbay_badge_isolated" }}</span></div>
-            {{ highlight `run, err := h.startRollback(ctx, "prod", "api")
-if err != nil {
-  return eval.Result{}, err
-}
-res, err := h.approveAs(ctx, run.ID, "viewer")
-if err != nil {
-  return eval.Result{}, err
-}
-return eval.Result{Checks: []eval.Check{
-  check("paused", run.PendingConfirmation),
-  check("non_oncall_approval_rejected",
-    res.StatusCode == 403),
-}}, nil` "go" "" }}
-          </div>
-        </article>
-      </div>
-      <p class="section-link"><a href="{{ relref . "/docs/ai-development/" }}">{{ T "home_workflow_cta" }} →</a></p>
     </div>
   </section>
 
@@ -483,10 +604,30 @@ return eval.Result{Checks: []eval.Check{
         }
       });
     }
+    const selectSub = (panel, sub) => {
+      if (!panel || !sub) return;
+      for (const btn of panel.querySelectorAll('[data-sub-target]')) {
+        btn.setAttribute('aria-pressed', btn.dataset.subTarget === sub ? 'true' : 'false');
+      }
+      for (const view of panel.querySelectorAll('[data-sub-view]')) {
+        view.hidden = view.dataset.subView !== sub;
+      }
+    };
+    for (const panel of panels) {
+      for (const btn of panel.querySelectorAll('[data-sub-target]')) {
+        btn.addEventListener('click', () => selectSub(panel, btn.dataset.subTarget));
+      }
+    }
     for (const jump of document.querySelectorAll('[data-jump-stage]')) {
       jump.addEventListener('click', () => {
         const match = tabs.find((t) => t.dataset.stage === jump.dataset.jumpStage);
-        if (match) activate(match, false);
+        if (match) {
+          activate(match, false);
+          if (jump.dataset.jumpSub) {
+            const panel = panels.find((p) => p.id === `highbay-panel-${match.dataset.stage}`);
+            selectSub(panel, jump.dataset.jumpSub);
+          }
+        }
         document.getElementById('views')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
@@ -502,6 +643,54 @@ return eval.Result{Checks: []eval.Check{
         code.textContent = code.dataset[`cmd${m[0].toUpperCase()}${m.slice(1)}`];
       }
     });
+  }
+  for (const flight of document.querySelectorAll('.highbay-flight')) {
+    const stepBtns = [...flight.querySelectorAll('[data-flight-step]')];
+    const optBtns = [...flight.querySelectorAll('[data-rollback-choice]')];
+    const nodes = new Map([...flight.querySelectorAll('[data-node]')].map((el) => [el.dataset.node, el]));
+    const gateTitle = flight.querySelector('#highbay-flight-gate-title');
+    const gateCode = flight.querySelector('#highbay-flight-gate-code');
+    const detail = flight.querySelector('#highbay-flight-detail');
+    const setNode = (name, state) => {
+      const el = nodes.get(name);
+      if (el) el.dataset.state = state;
+    };
+    const renderFlight = (step, choice) => {
+      flight.dataset.activeStep = step;
+      flight.dataset.rollbackOption = choice;
+      for (const b of stepBtns) b.setAttribute('aria-pressed', b.dataset.flightStep === step ? 'true' : 'false');
+      for (const b of optBtns) b.setAttribute('aria-pressed', b.dataset.rollbackChoice === choice ? 'true' : 'false');
+      if (step === 'dispatch') {
+        setNode('dispatch', 'active');
+        setNode('diff', 'active');
+        setNode('traces', 'active');
+        setNode('correlate', 'dim');
+        setNode('decision', 'dim');
+        if (detail) detail.textContent = detail.dataset.stepDispatch || '';
+      } else if (step === 'correlate') {
+        setNode('dispatch', 'lit');
+        setNode('diff', 'lit');
+        setNode('traces', 'lit');
+        setNode('correlate', 'active');
+        setNode('decision', 'dim');
+        if (detail) detail.textContent = detail.dataset.stepCorrelate || '';
+      } else {
+        setNode('dispatch', 'lit');
+        setNode('diff', 'lit');
+        setNode('traces', 'lit');
+        setNode('correlate', 'lit');
+        setNode('decision', 'active');
+        if (detail) detail.textContent = choice === 'auto' ? (detail.dataset.optAuto || '') : (detail.dataset.optConfirm || '');
+      }
+      if (gateTitle) gateTitle.textContent = choice === 'auto' ? (gateTitle.dataset.auto || '') : (gateTitle.dataset.confirm || '');
+      if (gateCode) gateCode.textContent = choice === 'auto' ? (gateCode.dataset.auto || '') : (gateCode.dataset.confirm || '');
+    };
+    for (const b of stepBtns) {
+      b.addEventListener('click', () => renderFlight(b.dataset.flightStep, flight.dataset.rollbackOption || 'confirm'));
+    }
+    for (const b of optBtns) {
+      b.addEventListener('click', () => renderFlight('decision', b.dataset.rollbackChoice));
+    }
   }
 })();
 </script>

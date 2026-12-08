@@ -270,32 +270,37 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 	// =========================================================================
 
 	var HighbayArchSystem = SoftwareSystem("Highbay", "Agentic control plane for Goa and Goa-AI services", func() {
-		Container("Guide Agent", "Drafts Story flows, Goa design, and Change Card", "MCP Client", func() {
+		Container("Architect", "Drafts outcomes, Story flows, C4 model, contracts, and design doc", "MCP Client", func() {
 			Tag("highbay")
 			Uses("Highbay Server", "init_project, update_draft, refresh_story, propose_change", func() { Tag("highbay-sync") })
 		})
 
-		Container("Browser Page", "Human confirms Change Card, starts Build, approves, and merges", "Views UI", func() {
+		Container("Skeptic", "Reviews proposals independently without editing the design", "MCP Client", func() {
 			Tag("highbay")
-			Uses("Highbay Server", "confirm, build, approve, merge", func() { Tag("highbay-sync") })
+			Uses("Highbay Server", "get_studio_snapshot, submit_design_review", func() { Tag("highbay-sync") })
 		})
 
-		Container("Highbay Server", "Role-scoped control plane, Goa generator, and verifier", "Goa-AI MCP & HTTP", func() {
+		Container("Browser Workspace", "Person writes requests, settles Decisions, walks flows, and merges", "/views UI", func() {
 			Tag("highbay")
-			Uses("Test Writer", "Flow test assignment & report check (.highbay-tests)", func() { Tag("highbay-async") })
-			Uses("Builder", "Agreed design, generate_code & Docker check (.highbay-build)", func() { Tag("highbay-async") })
-			Uses("Verifier", "Runs accepted eval/ suite against candidate commit", func() { Tag("highbay-sync") })
+			Uses("Highbay Server", "request, answer, agree, approve, merge", func() { Tag("highbay-sync") })
 		})
 
-		Container("Test Writer", "Authors scenario tests in eval/ without touching app code", "MCP Client", func() {
+		Container("Highbay Server", "Role-scoped control plane, code generator, and build coordinator", "Goa-AI MCP & HTTP", func() {
+			Tag("highbay")
+			Uses("Tester", "Flow test assignment & suite check (.highbay-tests)", func() { Tag("highbay-async") })
+			Uses("Builders", "Agreed base commit, generate_code & Docker check (.highbay-build)", func() { Tag("highbay-async") })
+			Uses("Verifier", "Runs accepted eval/ suite against candidate binaries", func() { Tag("highbay-sync") })
+		})
+
+		Container("Tester", "Authors scenario checks in eval/ without touching service code", "MCP Client", func() {
 			Tag("highbay")
 		})
 
-		Container("Builder", "Implements business logic against generated Goa contracts", "MCP Client", func() {
+		Container("Builders", "Implement service handlers against locked Goa contracts", "MCP Clients", func() {
 			Tag("highbay")
 		})
 
-		Container("Verifier", "Builds digest-pinned binary and executes Goa-AI eval suite", "Process Group", func() {
+		Container("Verifier", "Compiles digest-pinned binaries and executes Goa-AI eval suite", "Process Group", func() {
 			Tag("highbay-verifier")
 		})
 	})
@@ -385,11 +390,12 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 		})
 
 		ContainerView(HighbayArchSystem, "HighbayArchitecture", "Highbay contract-driven control plane and independent verification", func() {
-			Add("Guide Agent")
-			Add("Browser Page")
+			Add("Architect")
+			Add("Skeptic")
+			Add("Browser Workspace")
 			Add("Highbay Server")
-			Add("Test Writer")
-			Add("Builder")
+			Add("Tester")
+			Add("Builders")
 			Add("Verifier")
 			AutoLayout(RankLeftRight)
 		})
