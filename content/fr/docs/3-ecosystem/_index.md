@@ -130,7 +130,7 @@ highbay up
 Les installations alternatives via `npx @goadesign/highbay up` et `go install github.com/goadesign/highbay/cmd/highbay@latest` figurent dans le [guide Highbay](highbay/) et sur la [page Highbay](/fr/highbay/).
 
 - **`/highbay` (`$highbay` dans Codex)** rédige une proposition (`CP1`) relue par le Skeptic avec aperçu d’architecture C4 (`CP2`), en initialisant les dossiers vides avec une coquille Go et `eval/` propre et neutre (`highbay init -example` ajoute un exemple exécutable).
-- **La vérification indépendante (`CP4`)** conditionne **Approve and merge** (`CP5`) dans **Verdict** à la réussite de la suite de scénarios `eval/` acceptée.
+- **La vérification indépendante (`CP4`)** conditionne **Approve and merge** (`CP5`) dans **Validate** à la réussite de la suite de scénarios `eval/` acceptée.
 
 {{< anchors "guides-de-documentation" "démarrage" >}}
 ## Référence d’installation

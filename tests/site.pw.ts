@@ -526,7 +526,7 @@ for (const width of [390, 1440]) {
         await page.locator('.highbay-sim__mob-tag').first().evaluate((el) => getComputedStyle(el).display),
       ).not.toBe('none');
 
-      // Accessible 4-stage Request -> Proposal -> Build -> Verdict studio with sub-view toggles.
+      // Accessible 4-stage Discover -> Design -> Build -> Validate studio with sub-view toggles.
       const shotSelector = theme === 'dark' ? '.chorus-shot--dark img' : '.chorus-shot--light img';
       await expect(page.locator('.highbay-tablist')).toHaveAttribute('aria-orientation', width <= 960 ? 'horizontal' : 'vertical');
       await expect(page.locator('.highbay-tab__thumb')).toHaveCount(4);

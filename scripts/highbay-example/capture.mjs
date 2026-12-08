@@ -2,12 +2,12 @@
 // (internal/controlplane/views.html from github.com/goadesign/highbay) across
 // the four Incidents stages shown on goa.design/highbay/ and
 // goa.design/docs/3-ecosystem/highbay/:
-//   1. request      — Request stage live while Architect drafts initial outcomes
-//   2. agree        — Proposal open on Decision rollback_gate alongside Skeptic review
+//   1. request      — Discover stage live while Architect drafts initial outcomes
+//   2. agree        — Design open on Decision rollback_gate alongside Skeptic review
 //   3. architecture — Compiled C4 container diagram (Incident Intake, Signal Correlator, Incident Commander)
 //   4. build        — Parallel multi-service Build with Builders and separate Tester
-//   5. check        — Verdict on Run 1 failed (1 of 4 tests failed: 403 viewer check)
-//   6. approve      — Verdict on Run 2 verified (All 4 tests passed, Approve and merge)
+//   5. check        — Validate on Run 1 failed (1 of 4 tests failed: 403 viewer check)
+//   6. approve      — Validate on Run 2 verified (All 4 tests passed, Approve and merge)
 // in light and dark themes at desktop (1280x860 @ 2x) and mobile (390x740 @ 2x),
 // writing optimized WebP assets to static/img/highbay/ and recording sizes in pins.json.
 import { execFileSync } from "node:child_process";
@@ -364,7 +364,7 @@ function rolesFor(stage) {
         role: "guide",
         handle: "architect",
         active_change_id: CHANGE_ID,
-        activity: stage === "agree" ? "Waiting for your answer on rollback_gate" : "Proposal ready to agree",
+        activity: stage === "agree" ? "Waiting for your answer on rollback_gate" : "Design ready to agree",
         has_terminal: true,
         terminal_managed: true,
         state: "waiting",

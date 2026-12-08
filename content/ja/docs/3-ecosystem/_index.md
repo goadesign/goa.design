@@ -130,7 +130,7 @@ highbay up
 `npx @goadesign/highbay up` や `go install github.com/goadesign/highbay/cmd/highbay@latest` によるセットアップ手順は [Highbay ガイド](highbay/)および [Highbay ページ](/ja/highbay/)を参照してください。
 
 - **`/highbay`（Codex では `$highbay`）**が Skeptic の独立レビュー付きの提案（`CP1`）と C4 アーキテクチャプレビュー（`CP2`）を起草し、空フォルダではドメイン中立でクリーンな Go / `eval/` 構成から開始します（動作するサンプルを含める場合は `highbay init -example`）。
-- **独立検証（`CP4`）**が **Verdict** 画面での **Approve and merge**（`CP5`）をゲート管理し、受理済みの `eval/` シナリオスイートに合格するまでマージをブロックします。
+- **独立検証（`CP4`）**が **Validate** 画面での **Approve and merge**（`CP5`）をゲート管理し、受理済みの `eval/` シナリオスイートに合格するまでマージをブロックします。
 
 {{< anchors "ドキュメントガイド" "はじめに" >}}
 ## インストールリファレンス
