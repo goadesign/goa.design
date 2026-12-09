@@ -449,4 +449,4 @@ highbay_faq_holdouts_a: "各サービスを合意済み設計に対して検査�
 highbay_faq_local_q: "クラウドアカウントやモデル API キーは必要ですか？"
 highbay_faq_local_a: "不要です。エージェントは既存の CLI ログインを使い、Incidents の `eval/` スイートは決定論的スクリプトモデルとローカルの Redis・Temporal 名前空間で動作します。"
 highbay_faq_sandbox_q: "既存リポジトリで使えますか？エージェントはサンドボックス化されますか？"
-highbay_faq_sandbox_a: "新規システム生成と既存 Goa リポジトリ拡張に対応し、Builder 検査を Docker で実行しつつ、エージェント自体は通常のローカルプロセスとして動作します。[アーキテクチャと設定](../docs/3-ecosystem/highbay/#architecture)を参照してください。"
+highbay_faq_sandbox_a: "新規システム生成だけでなく既存の Go / Goa リポジトリの導入（ベースライン検査、分離テスト修復、任意の Golden Path 移行とレガシー整理）にも対応し、Builder 検査を Docker で実行しつつ、エージェント自体は通常のローカルプロセスとして動作します。[既存の Go / Goa リポジトリ](../docs/3-ecosystem/highbay/#blank-and-example)と[アーキテクチャと設定](../docs/3-ecosystem/highbay/#architecture)を参照してください。"

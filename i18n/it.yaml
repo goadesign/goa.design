@@ -450,4 +450,4 @@ highbay_faq_holdouts_a: "Highbay controlla ogni servizio rispetto al design conc
 highbay_faq_local_q: "Serve un account cloud o una chiave API per i modelli?"
 highbay_faq_local_a: "No. I coding agent usano i propri login CLI esistenti e la suite `eval/` di Incidents gira su un modello scriptato deterministico con namespace locali Redis e Temporal."
 highbay_faq_sandbox_q: "Funziona su repository esistenti e gli agenti sono in sandbox?"
-highbay_faq_sandbox_a: "Crea nuovi sistemi o estende repository Goa, controlla i servizi in Docker ed esegue gli agenti come normali processi locali. Vedi [Architettura e configurazione](../docs/3-ecosystem/highbay/#architecture)."
+highbay_faq_sandbox_a: "Crea nuovi sistemi e adotta repository Go o Goa esistenti (test di base, riparazione isolata e migrazione Golden Path con pulizia opzionale), controlla i servizi in Docker ed esegue gli agenti come normali processi locali. Vedi [Repository Go e Goa esistenti](../docs/3-ecosystem/highbay/#blank-and-example) e [Architettura e configurazione](../docs/3-ecosystem/highbay/#architecture)."
