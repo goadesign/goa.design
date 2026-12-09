@@ -1,4 +1,4 @@
-.PHONY: help serve clean build start setup update-deps prereqs diagrams diagrams-check
+.PHONY: help serve clean build start setup update-deps update-skills prereqs diagrams diagrams-check readme-banner
 
 # Default Hugo port
 PORT ?= 1313
@@ -94,6 +94,12 @@ update-deps: check-npm  ## Update npm dependencies
 	npm audit fix
 	@echo "Dependencies updated successfully"
 
+## Update pinned agent skills in .agents/skills/ and skills-lock.json
+update-skills: check-npm
+	@echo "Updating agent skills..."
+	npm run skills:update
+	@echo "Agent skills updated successfully"
+
 ## Install prerequisites (npm packages, hugo)
 prereqs: check-npm  ## Install prerequisites (npm, hugo)
 	@echo "Installing prerequisites..."
@@ -115,11 +121,11 @@ logo:
 		--window-size=400,500 file://$(PWD)/static/logo-square.html
 	convert static/img/social/goa-square-temp.png -gravity north -crop 400x400+0+0 static/img/social/goa-square.png
 	rm static/img/social/goa-square-temp.png
-	# Generate banner image
-	$(CHROME) $(CHROME_OPTS) --screenshot="static/img/social/goa-banner-temp.png" \
-		--window-size=1000,300 file://$(PWD)/static/logo-banner.html
-	convert static/img/social/goa-banner-temp.png -gravity north -crop 1000x250+0+0 static/img/social/goa-banner.png
-	rm static/img/social/goa-banner-temp.png
+	$(MAKE) readme-banner
+
+## Render both README banners for light, dark, desktop, and mobile
+readme-banner:
+	node scripts/render-brand.mjs --readme-only
 
 favicons: logo check-imagemagick
 	@echo "Generating favicons..."

@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: Guida HTTP
-weight: 4
-description: "Complete guide to HTTP transport in Goa - routing, content negotiation, WebSocket, SSE, CORS, and static content."
+weight: 20
+description: "Routing HTTP, header, parametri query, content negotiation, WebSocket, Server-Sent Events e CORS."
 llm_optimized: true
 aliases:
 ---
@@ -78,6 +79,14 @@ Method("get_user", func() {
     })
 })
 ```
+
+I client HTTP generati applicano l'escaping percentuale a `/` all'interno dei parametri
+di percorso a segmento singolo in modo che un valore contenente uno slash rimanga in un
+singolo segmento (`%2F`), mentre i parametri jolly (`{*path}`) preservano i separatori di
+percorso. Sul server, il router preserva le sequenze percentuali letterali (come
+`literal%2Fpercent`) e i decoder generati dei percorsi array suddividono sulle virgole prima
+di eseguire un unico passaggio di decodifica percentuale per elemento. Rigenerare e
+distribuire sempre il codice del server HTTP insieme al runtime di Goa durante l'aggiornamento.
 
 ### Parametri della query
 
@@ -176,6 +185,92 @@ var _ = Service("users", func() {
     })
 })
 ```
+
+---
+
+## Richieste di moduli con codifica URL {#form-requests}
+
+Usa `FormRequest()` nell’espressione `HTTP` di un metodo quando l’endpoint richiede `application/x-www-form-urlencoded`, per esempio un endpoint di token OAuth o un modulo del browser. Goa genera il codificatore client e il decodificatore server tipizzati; non servono funzioni di codec personalizzate. Le risposte mantengono la codifica esistente.
+
+Questo metodo riceve un identificatore di account nel percorso, un identificatore di richiesta in un header e due campi di modulo nel corpo:
+
+```go
+Method("update_labels", func() {
+    Payload(func() {
+        Field(1, "accountId", String, "Account di cui aggiornare le etichette")
+        Field(2, "requestId", String, "Identificatore per correlare la richiesta")
+        Field(3, "label", String, "Etichetta visualizzata per l’account")
+        Field(4, "tags", ArrayOf(String), "Tag assegnati all’account", func() {
+            MinLength(1)
+        })
+        Required("accountId", "requestId", "label", "tags")
+    })
+    HTTP(func() {
+        POST("/accounts/{account_id}/labels")
+        Param("accountId:account_id")
+        Header("requestId:X-Request-ID")
+        FormRequest()
+        Body(func() {
+            Attribute("label:display_name", String)
+            Attribute("tags:tag", ArrayOf(String))
+            Required("label", "tags")
+        })
+        Response(StatusNoContent)
+    })
+})
+```
+
+`Param("accountId:account_id")` e `Header("requestId:X-Request-ID")` escludono questi attributi dal corpo. Le mappature `Body` mantengono i nomi del payload `label` e `tags`, scegliendo però le chiavi di modulo `display_name` e `tag`. Il corpo può quindi essere:
+
+```text
+display_name=Hello+Goa&tag=go&tag=api
+```
+
+Per i campi rinominati in un’espressione `Body` esplicita, dichiara esplicitamente i tipi e i campi obbligatori del corpo; l’ereditarietà implicita dei tipi usa i nomi esatti degli attributi.
+
+- Il corpo finale deve essere un oggetto non vuoto con campi primitivi o array di primitivi. Sono supportati i tipi con nome che usano queste forme. Oggetti annidati, mappe, `Any` e tipi di campo Go personalizzati vengono rifiutati durante la valutazione del design.
+- Gli array usano chiavi ripetute, come `tag=go&tag=api`. Gli array obbligatori richiedono almeno un valore trasmesso: un modulo non può rappresentare un array presente senza valori. I byte usano base64 standard.
+- Ogni chiave scalare può comparire una sola volta. Una stringa vuota è un valore presente, diverso da un campo omesso. Continuano ad applicarsi valori predefiniti e validazioni dichiarati.
+- Il server legge i campi del corpo soltanto dal corpo; i parametri di query non possono fornire valori di modulo mancanti. Tipi di contenuto errati, valori non validi, chiavi scalari ripetute ed errori di validazione vengono rifiutati prima dell’invocazione del servizio. Sono consentiti campi di modulo sconosciuti.
+- `FormRequest()` si usa negli endpoint HTTP ordinari. Non può essere combinato con JSON-RPC, `MultipartRequest()` o `SkipRequestBodyEncodeDecode()`.
+
+Rigenera dopo aver aggiunto `FormRequest()`, usando una versione di Goa che includa questo DSL. Passare un endpoint esistente da JSON ai moduli cambia il contratto di trasporto: aggiorna e distribuisci client e server insieme. L’OpenAPI generato descrive il tipo di contenuto e i nomi dei campi mappati. Il middleware dell’applicazione resta responsabile dei limiti di dimensione delle richieste.
+
+### Nomi dei campi del corpo specifici del servizio (`BodyFieldName`)
+
+Quando più servizi HTTP riutilizzano un tipo oggetto con nome condiviso (`Type` o
+`ResultType`) in payload, risultati, errori, array, mappe o unioni, dichiarare
+`BodyFieldName` all'interno del blocco `HTTP` di un servizio per mappare i nomi degli
+attributi in nomi di campo wire specifici del servizio senza duplicare il tipo condiviso:
+
+```go
+var Address = Type("Address", func() {
+    Attribute("postal_code", String, "Postal or ZIP code")
+    Attribute("country_code", String, "ISO country code")
+    Required("postal_code", "country_code")
+})
+
+var _ = Service("checkout", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+
+    Method("estimate_shipping", func() {
+        Payload(func() {
+            Attribute("destination", Address)
+            Required("destination")
+        })
+        Result(Empty)
+        HTTP(func() {
+            POST("/shipping/estimate")
+        })
+    })
+})
+```
+
+I corpi di richiesta/risposta HTTP generati e gli schemi OpenAPI per quel servizio utilizzano
+i nomi wire mappati (`postalCode`, `countryCode`), mentre la struct Go condivisa del
+servizio mantiene i suoi nomi di campo canonici (`PostalCode`, `CountryCode`).
 
 ---
 
@@ -523,7 +618,7 @@ var _ = Service("calc", func() {
 
 ## Contenuto statico
 
-> **Ripresa della progettazione**: Il servizio di file statici utilizza la funzione DSL `Files`. Si tratta di una funzione solo HTTP. Vedere [DSL Reference: Static Files] (dsl-reference/#static-files) per i modelli di progettazione.
+> **Ripresa della progettazione**: Il servizio di file statici utilizza la funzione DSL `Files`. Si tratta di una funzione solo HTTP. Vedere [DSL Reference: Static Files] (dsl-reference/#file-statici) per i modelli di progettazione.
 
 Servite i file statici usando la funzione `Files`:
 
@@ -560,8 +655,8 @@ var _ = Service("spa", func() {
 ## Vedi anche
 
 - [DSL di riferimento: Streaming](dsl-reference/#streaming) - Modelli di streaming a livello di progetto
-- [DSL di riferimento: File statici](dsl-reference/#static-files) - DSL per contenuti statici
-- [DSL di riferimento: Gestione degli errori](dsl-reference/#error-handling-design-level) - Definizione degli errori a livello di design
+- [DSL di riferimento: File statici](dsl-reference/#file-statici) - DSL per contenuti statici
+- [DSL di riferimento: Gestione degli errori](dsl-reference/#gestione-degli-errori-livello-di-progettazione) - Definizione degli errori a livello di design
 - [Guida gRPC](grpc-guide/) - Caratteristiche del trasporto gRPC
 - [Guida alla gestione degli errori](error-handling/) - Modelli completi di gestione degli errori
 - [Documentazione di Clue](../3-ecosystem/clue/) - Middleware HTTP per l'osservabilità

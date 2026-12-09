@@ -1,6 +1,7 @@
 ---
+nav_group: guides
 title: Memoria y sesiones
-weight: 7
+weight: 60
 description: "Manage state with transcripts, memory stores, sessions, and runs in Goa-AI."
 llm_optimized: true
 aliases:
@@ -9,22 +10,21 @@ aliases:
 Esta guía cubre el modelo de transcripción de Goa-AI, la persistencia de la memoria y cómo modelar conversaciones de varios turnos y flujos de trabajo de larga duración.
 
 ## Por qué son importantes las transcripciones
+Goa-AI trata la **transcripción** como la fuente de verdad de la conversación visible para el modelo: una secuencia ordenada de mensajes e interacciones con herramientas suficiente para:
 
-Goa-AI trata la **transcripción** como la única fuente de verdad para una ejecución: una secuencia ordenada de mensajes e interacciones de herramientas que es suficiente para:
+- Reconstruir los payloads del proveedor (Bedrock/OpenAI) para cada llamada al modelo
+- Dirigir los planners, incluidos reintentos y reparación de herramientas
+- Alimentar las interfaces de usuario con un historial exacto
 
-- Reconstruir las cargas útiles del proveedor (Bedrock/OpenAI) para cada llamada al modelo
-- Controlar los planificadores (incluidos los reintentos y la reparación de herramientas)
-- Alimentar las interfaces de usuario con un historial preciso
+Como la transcripción es autoritativa para la entrada del modelo, no necesitas gestionar manualmente:
 
-Dado que la transcripción es fidedigna, no es necesario gestionarla manualmente:
-- Listas separadas de llamadas y resultados de herramientas anteriores
-- Estructuras ad hoc de "estado de la conversación
-- Copias por turno de mensajes anteriores entre usuario y asistente
+- Listas separadas de llamadas y resultados anteriores
+- Estructuras ad hoc de estado de conversación
+- Copias por turno de mensajes anteriores
 
-Usted persiste y pasa **sólo la transcripción**; Goa-AI y sus adaptadores de proveedor reconstruyen todo lo que necesitan a partir de eso.
+Para el historial de conversación persistes y pasas **solo la transcripción**; Goa-AI y sus adaptadores reconstruyen de ella la entrada del proveedor. El estado de la ejecución, la cancelación, los checkpoints de continuación y los registros inmutables pertenecen al almacén separado del runtime descrito más abajo.
 
 ---
-
 ## Mensajes y Partes
 
 En el límite del modelo, Goa-AI utiliza valores `model.Message` para representar la transcripción. Cada mensaje tiene un rol (`user`, `assistant`) y una lista ordenada de **partes**:
@@ -60,125 +60,72 @@ No hay **una API separada de "historial de herramientas "**; la transcripción e
 
 ### Cómo simplifica los planificadores y las interfaces de usuario
 
-- **Planificadores**: Reciben la transcripción actual en `planner.PlanInput.Messages` y `planner.PlanResumeInput.Messages`. Pueden decidir qué hacer basándose puramente en los mensajes, sin enhebrar estado extra.
+- **Planificadores**: Leen la conversación guardada desde `Messages` en `planner.PlanInput` o `planner.PlanResumeInput` y la tratan como solo lectura. La política de historial se aplica a cada solicitud de modelo que realiza el planificador, por lo que pueden decidir a partir de esos mensajes sin mantener un historial paralelo. Consulta el [ciclo de vida de los mensajes](../runtime/#preparing-conversation-messages).
 - **UIs**: Pueden renderizar el historial de chat, las cintas de herramientas y las tarjetas de agente a partir de la misma transcripción subyacente que persisten para el modelo. No se necesitan estructuras separadas de "registro de herramientas".
 - **Adaptadores de proveedores: Nunca adivinan qué herramientas fueron llamadas o qué resultados pertenecen a dónde; simplemente mapean partes de transcripción → bloques de proveedor.
 
 ---
 
-## Libro de transcripciones
+## Reproducción de la transcripción del runtime
 
-El **libro de transcripciones** es un registro preciso del proveedor que mantiene el historial de la conversación en el formato exacto requerido por los proveedores del modelo. Garantiza la repetición determinista y la fidelidad del proveedor sin filtrar tipos del SDK del proveedor al estado del flujo de trabajo.
+El runtime guarda cambios canónicos de `model.Message` en los registros
+ordenados de la ejecución. `transcript_messages_seeded` contiene los mensajes
+que ya existían antes de comenzar la ejecución;
+`transcript_messages_appended` contiene los mensajes aceptados mientras se
+ejecutaba. Los registros iniciales reconstruyen la entrada del modelo, pero no
+se publican como una nueva respuesta del asistente.
 
-### Fidelidad del proveedor
-
-Los distintos proveedores de modelos (Bedrock, OpenAI, etc.) tienen requisitos estrictos sobre el orden y la estructura de los mensajes. El libro mayor hace cumplir estas restricciones:
-
-| Requisito del Proveedor | Garantía del Ledger |
-|---------------------|------------------|
-| El pensamiento debe preceder al uso de la herramienta en los mensajes del asistente
-| Los resultados de la herramienta deben seguir a su correspondiente uso de la herramienta
-| Alternancia de mensajes (asistente → usuario → asistente)
-
-Para Bedrock específicamente, cuando el pensamiento está habilitado:
-- Los mensajes del asistente que contengan tool_use **deben** comenzar con un bloque de pensamiento
-- Los mensajes de usuario con tool_result deben seguir inmediatamente al mensaje del asistente que declara el tool_use
-- El número de resultados de la herramienta no puede superar el número de tool_use anteriores
-
-### Requisitos de ordenación
-
-El libro mayor almacena las piezas en el orden canónico requerido por los proveedores:
-
-```
-Assistant Message:
-  1. ThinkingPart(s)  - provider reasoning (text + signature or redacted bytes)
-  2. TextPart(s)      - visible assistant text
-  3. ToolUsePart(s)   - tool invocations (ID, name, args)
-
-User Message:
-  1. ToolResultPart(s) - tool results correlated via ToolUseID
-```
-
-Este orden es **sagrado** - el ledger nunca reordena las partes, y los adaptadores de proveedor las recodifican en bloques específicos de proveedor en la misma secuencia.
-
-### Mantenimiento automático del libro mayor
-
-El runtime mantiene automáticamente el ledger de transcripciones. No es necesario gestionarlo manualmente:
-
-1. **Captura de eventos**: A medida que avanza la ejecución, el tiempo de ejecución persiste los eventos de memoria (`EventThinking`, `EventAssistantMessage`, `EventToolCall`, `EventToolResult`) para
-
-2. **Reconstrucción del libro mayor**: La función `BuildMessagesFromEvents` reconstruye los mensajes listos para el proveedor a partir de los eventos almacenados:
-
-```go
-// Reconstruct messages from persisted events
-events := loadEventsFromStore(agentID, runID)
-messages := transcript.BuildMessagesFromEvents(events)
-
-// Messages are now in canonical provider order
-// Ready to pass to model.Client.Complete() or Stream()
-```
-
-3. **Validación**: Antes de enviar a los proveedores, el tiempo de ejecución puede validar la estructura del mensaje:
-
-```go
-// Validate Bedrock constraints when thinking is enabled
-if err := transcript.ValidateBedrock(messages, thinkingEnabled); err != nil {
-    // Handle constraint violation
-}
-```
-
-### Ledger API
-
-Para casos de uso avanzados, puede interactuar con el libro mayor directamente. El libro mayor proporciona estos métodos clave:
-
-| Método Descripción
-|--------|-------------|
-`NewLedger()` Crea un nuevo libro mayor vacío
-| `AppendThinking(part)` | Añade una parte pensante al mensaje del asistente actual | | `AppendText(text)` | Crea un nuevo libro mayor vacío
-| `AppendText(text)` | Añade texto visible al mensaje actual del asistente | `DeclareToolUse(id, name, args)` | Crea un nuevo libro mayor vacío
-| `DeclareToolUse(id, name, args)` | Declara una invocación a una herramienta en el mensaje del asistente actual |
-| `FlushAssistant()` | Finaliza el mensaje del asistente actual y se prepara para la entrada del usuario | `AppendUserToolResults(results)` | Declara una invocación a una herramienta en el mensaje del asistente actual
-| `AppendUserToolResults(results)` | Añade los resultados de la herramienta como un mensaje de usuario |
-| `BuildMessages()` | Devuelve la transcripción completa como `[]*model.Message` |
-
-**Ejemplo de uso:**
+Usa la función pública de reproducción cuando la recuperación o la inspección
+necesite la secuencia exacta de mensajes preparada para el proveedor:
 
 ```go
 import "goa.design/goa-ai/runtime/agent/transcript"
 
-// Create a new ledger
-l := transcript.NewLedger()
-
-// Record assistant turn
-l.AppendThinking(transcript.ThinkingPart{
-    Text:      "Let me search for that...",
-    Signature: "provider-sig",
-    Index:     0,
-    Final:     true,
-})
-l.AppendText("I'll search the database.")
-l.DeclareToolUse("tu-1", "search_db", map[string]any{"query": "status"})
-l.FlushAssistant()
-
-// Record user tool results
-l.AppendUserToolResults([]transcript.ToolResultSpec{{
-    ToolUseID: "tu-1",
-    Content:   map[string]any{"results": []string{"item1", "item2"}},
-    IsError:   false,
-}})
-
-// Build provider-ready messages
-messages := l.BuildMessages()
+messages, err := transcript.BuildMessagesFromRunLog(ctx, runtimeStore, runID)
+if err != nil {
+    return err
+}
 ```
 
-**Nota:** La mayoría de los usuarios no necesitan interactuar con el libro mayor directamente. El tiempo de ejecución mantiene automáticamente el libro mayor a través de la captura y reconstrucción de eventos. Utilice la API del libro mayor sólo para escenarios avanzados como planificadores personalizados o herramientas de depuración.
+`BuildMessagesFromRunLog` verifica que la ejecución tenga un sujeto Agent (las
+ejecuciones de herramientas de servicio no tienen historial de modelo), pagina
+mediante `storage.Store.ListRunRecords` para localizar el último registro
+confirmado y delega en `BuildMessagesFromRunLogPrefix` para expandir cualquier
+semilla publicada (incluidos los prefijos de ancestros enlazados) seguida de los
+registros canónicos `transcript_messages_seeded` y
+`transcript_messages_appended` en el orden guardado. Cuando ya se conoce el ID
+exacto del registro confirmado, llama directamente a
+`BuildMessagesFromRunLogPrefix(ctx, runtimeStore, runID, endID)`. Si los
+registros ya están cargados, `ReplayRunLogEvents` proyecta en orden los
+registros canónicos de transcripción de los eventos con sujeto Agent.
 
-### Why This Matters
+Los adaptadores de proveedor conservan el orden de las partes y
+`ValidatePlannerTranscript` verifica el contrato compartido del bucle de
+herramientas en el límite del planificador sin modificar los mensajes: cada
+respuesta contigua del asistente que contenga `ToolUsePart` debe ir seguida
+inmediatamente por un único mensaje de usuario con exactamente un
+`ToolResultPart` coincidente por cada ID de llamada no vacío y único, sin
+`ToolResultPart` huérfanos. Se eliminó `transcript.ValidateBedrock` porque
+Bedrock Converse usa el modo adaptativo de razonamiento del proveedor y permite
+turnos de asistente con llamadas a herramientas sin un `ThinkingPart` inicial.
 
-- **Reproducción determinista**: Los eventos almacenados pueden reconstruir la transcripción exacta para depuración, auditoría o reejecución de turnos fallidos
-- **Almacenamiento independiente del proveedor**: El libro mayor almacena partes JSON-friendly sin dependencias del SDK del proveedor
-- **Planificadores simplificados**: Los planificadores reciben mensajes correctamente ordenados sin gestionar las restricciones de los proveedores
-- **Validación**: Captura las violaciones de orden antes de que lleguen al proveedor y causen errores crípticos
+En un intercambio de herramientas sin finalizar, una confirmación o una
+continuación suspendida, los adaptadores reproducen sin cambios los bloques
+`ThinkingPart` firmados o censurados y los metadatos nativos de continuación
+(incluidos los metadatos de razonamiento del proveedor y las firmas de
+pensamiento de Gemini 3 en pensamientos, llamadas a herramientas, texto y partes
+independientes). Para un **nuevo turno de usuario** construido a partir de
+historial completado, llama a `transcript.WithoutCompletedReasoning` (o pasa
+`runtime.WithoutPriorReasoning()` al preparar o iniciar una ejecución inicial)
+para copiar el historial sin `ThinkingPart`, metadatos nativos de razonamiento
+ni firmas opacas de pensamiento, manteniendo intactos el texto visible, las
+citas, las llamadas y resultados de herramientas y los metadatos no
+relacionados. Nunca apliques ninguna de estas funciones a un intercambio de
+herramientas sin finalizar, una confirmación ni un turno suspendido.
+
+Estos registros permiten reproducir e inspeccionar workflows. No reemplazan la
+transcripción propiedad del producto para el historial de chat, valoraciones,
+búsqueda, retención o eliminación de datos de clientes.
 
 ---
 
@@ -203,10 +150,12 @@ Goa-AI separa el estado de la conversación en tres capas:
 Al llamar a un agente:
 
 ```go
-client := chat.NewClient(rt)
-if _, err := rt.CreateSession(ctx, "chat-session-123"); err != nil {
+store := storageinmem.New()
+if _, err := store.CreateSession(ctx, "chat-session-123", time.Now().UTC()); err != nil {
     panic(err)
 }
+rt := runtime.New(store)
+client := chat.NewClient(rt)
 out, err := client.Run(ctx, "chat-session-123", messages,
     runtime.WithTurnID("turn-1"), // optional but recommended for chat
 )
@@ -219,117 +168,272 @@ Las sesiones se terminan explícitamente (por ejemplo, cuando se elimina una con
 
 ---
 
-## Almacén de memoria vs Almacén de ejecución
+## Memoria del producto y almacenamiento del runtime {#runtime-store}
 
-Los módulos de funciones de Goa-AI proporcionan almacenes complementarios:
+Goa-AI separa dos tipos de datos duraderos porque tienen propietarios distintos:
 
-### Almacén de Memoria (`memory.Store`)
+- **La memoria del producto** contiene la transcripción y los datos de la aplicación derivados de ella. El producto decide qué conserva, muestra, busca o elimina.
+- **El almacenamiento del runtime** contiene el estado que Goa-AI necesita para ejecutar y continuar las ejecuciones: estado de la sesión, metadatos de ejecución, checkpoints privados y registros inmutables.
 
-Persiste el historial de eventos por ejecución:
-- Mensajes de usuario/asistente
-- Llamadas a herramientas y resultados
-- Notas y pensamientos del planificador
+Por ejemplo, un servicio de chat puede guardar la conversación completa, las valoraciones y los campos de búsqueda en su propia base de datos. El almacén del runtime registra que `run-42` comenzó, qué ejecución hija inició, si se solicitó su cancelación y cómo terminó. No se convierte en la base de datos de transcripciones del chat.
+
+### Almacén de memoria (`memory.Store`)
+
+Conserva el historial de eventos de cada ejecución:
+
+- mensajes del usuario y del asistente
+- llamadas a herramientas y sus resultados
+- notas y razonamiento del planificador
+
+Estos eventos se convierten de nuevo en un `model.Transcript` y en los mensajes que recibe el proveedor. El producto es propietario de esta información visible para el modelo.
+
+Los resultados completados de las herramientas, los argumentos aceptados, el contenido
+multimedia, las vistas previas renderizadas y las cadenas de paginación cerradas permanecen
+legibles en el historial de la sesión incluso si el esquema de resultado de una herramienta
+cambia posteriormente o si la herramienta se elimina del catálogo activo. Las llamadas a
+herramientas fallidas permanecen en la transcripción sin restaurar el estado de paginación anterior.
+
+### Almacén del runtime (`storage.Store`)
+
+El host proporciona una implementación de `storage.Store`. Esa única implementación es propietaria de todas las escrituras de runtime:
+
+- el alcance de la sesión y si está activa, terminada o eliminada permanentemente
+- la identidad de la ejecución, sus relaciones padre-hijo, etiquetas, decisión inicial y estado actual
+- los bytes privados necesarios para continuar una ejecución suspendida
+- los registros ordenados e inmutables usados para inspección y para identificar las versiones de prompts que influyeron en la ejecución
+
+El runtime requiere esta dependencia:
 
 ```go
-type Store interface {
-    LoadRun(ctx context.Context, agentID, runID string) (memory.Snapshot, error)
-    AppendEvents(ctx context.Context, agentID, runID string, events ...memory.Event) error
-}
+store := newRuntimeStore()
+rt := runtime.New(store, runtime.WithEngine(eng))
 ```
 
-Tipos clave:
-- **`memory.Snapshot`** - vista inmutable del historial almacenado de una ejecución (`AgentID`, `RunID`, `Events []memory.Event`)
-- `memory.Event`** - entrada única persistente con `Type` (`user_message`, `assistant_message`, `tool_call`, `tool_result`, `planner_note`, `thinking`), `Timestamp`, `Data` y `Labels`)
-
-### Run Log (`runlog.Store`)
-
-Persiste el **log canónico, append-only** de eventos de ejecución. El runtime añade eventos hook mientras se ejecuta el run, y los consumidores paginan con un cursor opaco para UI y diagnóstico.
-
-```go
-type Store interface {
-    Append(ctx context.Context, e *runlog.Event) error
-    List(ctx context.Context, runID string, cursor string, limit int) (runlog.Page, error)
-}
-```
-
-`runlog.Page` contiene:
-- `Events` (ordenados de más antiguo a más reciente)
-- `NextCursor` (vacío cuando no hay más eventos)
+En una aplicación de un solo proceso, `store` puede ser un adaptador de base de datos local. En una aplicación distribuida, un único servicio debe ser propietario de la base de datos y exponer métodos tipados; los workers implementan `storage.Store` llamando a ese servicio. Servicios distintos no escriben directamente en las mismas colecciones.
 
 ---
 
-## Wiring Stores
+## Cambios de ciclo de vida y registros en una sola operación {#store-lifecycle-changes-and-records-together}
 
-Con las implementaciones respaldadas por MongoDB:
+Cada método de ciclo de vida guarda el estado y el registro que lo demuestra en la misma operación:
 
-```go
-import (
-    memorymongo "goa.design/goa-ai/features/memory/mongo"
-    memorymongoclient "goa.design/goa-ai/features/memory/mongo/clients/mongo"
-    runlogmongo "goa.design/goa-ai/features/runlog/mongo"
-    runlogmongoclient "goa.design/goa-ai/features/runlog/mongo/clients/mongo"
-    "goa.design/goa-ai/runtime/agent/runtime"
-)
+- `StartRootRun` guarda los metadatos de una ejecución raíz y su primer registro.
+- `StartChildRun` guarda el vínculo con el padre, los metadatos del hijo y su primer registro. Un hijo nuevo requiere un padre activo; un reintento exacto ya aceptado sigue siendo válido después de que el padre se detenga.
+- `StartOneShotRun` guarda una ejecución sin sesión y su primer registro.
+- `StartOneShotChildRun` guarda juntos el vínculo con el padre sin sesión y el inicio del hijo. Aplica la misma regla de padre activo y reintento exacto.
+- `RecordRunCancellation` guarda el primer motivo de cancelación y su registro.
+- `RecordRunSuspension` guarda el checkpoint privado, el estado suspendido y su registro.
+- `RecordRunTerminal` guarda el estado final y su registro.
 
-mongoClient := newMongoClient()
+Así no puede quedar una ejecución marcada como completa sin su registro de finalización, ni un checkpoint guardado mientras la ejecución aún aparece activa.
 
-memClient, err := memorymongoclient.New(memorymongoclient.Options{
-    Client:   mongoClient,
-    Database: "goa_ai",
-})
-if err != nil {
-    log.Fatal(err)
-}
+Los registros ordinarios que no cambian el ciclo de vida usan `AppendRunRecord`. `ListRunRecords` y `ListSessionRunRecords` los leen. El cursor es una posición creada por el almacén que el cliente devuelve sin modificar para obtener la página siguiente.
 
-memStore, err := memorymongo.NewStore(memClient)
-if err != nil {
-    log.Fatal(err)
-}
+### Reintentos exactos
 
-runlogClient, err := runlogmongoclient.New(runlogmongoclient.Options{
-    Client:   mongoClient,
-    Database: "goa_ai",
-})
-if err != nil {
-    log.Fatal(err)
-}
+Las activities de un workflow pueden ejecutarse más de una vez. Por eso, una repetición exacta tiene éxito y devuelve el identificador del registro original. Debe repetir exactamente identidad, fecha, etiquetas, clave y payload del evento, checkpoint, estado y motivo de cancelación.
 
-runEventStore, err := runlogmongo.NewStore(runlogClient)
-if err != nil {
-    log.Fatal(err)
-}
+Para cada inicio, cancelación, suspensión y finalización, el almacén también
+recuerda el registro exacto elegido por la primera escritura correcta. Repetir
+el cambio de ciclo de vida con otro registro produce un conflicto, aunque
+coincidan el estado y los demás campos del ciclo de vida.
 
-rt := runtime.New(
-    runtime.WithMemoryStore(memStore),
-    runtime.WithRunEventStore(runEventStore),
-)
-```
+Si cambia cualquier valor fijado por la primera escritura, el almacén devuelve un conflicto. No adivina qué valor es más reciente ni sobrescribe el primero. El primer motivo de cancelación también es permanente: una repetición exacta tiene éxito y un motivo diferente produce un conflicto.
 
-Una vez configurado:
-- Los suscriptores predeterminados persisten la memoria y los eventos de ejecución automáticamente
-- Puede reconstruir transcripciones de `memory.Store` en cualquier momento para volver a llamar modelos, potenciar interfaces de usuario o ejecutar análisis sin conexión
+### JSON de eventos duraderos {#durable-event-json}
+
+El runtime decodifica los payloads de `RunStarted`, `RunSuspended`,
+`RunCompleted` y `ChildRunLinked` como un único valor JSON tipado. Rechaza los
+campos desconocidos y cualquier valor JSON adicional. Los registros existentes
+deben ajustarse exactamente a estas formas para que el runtime pueda
+reproducirlos o entregarlos; los datos guardados que no sean compatibles nunca
+se ignoran.
+
+### Procedencia de la cancelación {#cancellation-provenance}
+
+El almacén del runtime distingue una solicitud de cancelación del motivo por
+el que terminó una ejecución:
+
+- Cuando un workflow activo acepta una llamada explícita a `CancelRun`, guarda
+  en una sola operación el primer motivo en los metadatos de la ejecución y un
+  registro del tipo `storage.CancellationRecordType`
+  (`runtime.cancellation_intent`) con el mismo motivo. El registro
+  `RunCompleted` cancelado que se escriba después debe contener ese mismo
+  motivo.
+- Si `StartRootRun` o `StartChildRun` encuentra que la sesión ya terminó, la
+  operación de inicio guarda `session_ended` en los metadatos junto con
+  `RunStarted` y el `RunCompleted` cancelado. No guarda un registro
+  `storage.CancellationRecordType` porque no hubo una solicitud de cancelación
+  separada.
+- Si el motor de workflows cancela una ejecución sin una solicitud registrada
+  previamente, el motivo de cancelación de los metadatos queda vacío y no hay
+  ningún registro `storage.CancellationRecordType`. El `RunCompleted` cancelado
+  contiene `engine_canceled`. En este caso, el campo vacío tiene un significado
+  preciso; no indica que falten datos.
+
+Estas son las tres combinaciones válidas entre los metadatos de la ejecución y
+los registros de cancelación. Un almacén duradero debe conservar cada una sin
+cambios.
+
+### Inicio de una continuación
+
+Una nueva continuación requiere una ejecución predecesora existente con estado
+`suspended` y `SuspensionResolution` sin resolver. El sucesor debe repetir la
+misma sesión, el mismo agente y la misma ejecución padre. El almacén comprueba
+estos requisitos dentro de la misma transacción que crearía el sucesor. Si
+alguno no coincide, rechaza la operación antes de escribir el inicio del
+sucesor o un vínculo con el padre.
+
+### Resolver suspensiones guardadas {#suspension-resolution}
+
+`RunMeta.SuspensionResolution` guarda una decisión permanente separada del
+resultado suspendido original:
+
+- `nil`: la suspensión sigue sin resolver.
+- `session.ContinuedSuspension{RunID}`: un sucesor real fue admitido para heredar
+  el trabajo. `StartRootRun` o `StartChildRun` guarda esta decisión junto con el
+  sucesor y sus primeros registros en una operación atómica.
+- `session.RelinquishedSuspension{Reason, ResolvedAt}`: la continuación de una
+  ejecución raíz se cerró permanentemente. El almacén fija la hora.
+
+Ninguna variante cambia el estado suspendido, el resultado, los bytes del
+checkpoint ni los registros históricos del predecesor. El `RunStarted` del
+sucesor sigue guardando `PredecessorRunID` para reconstruir el historial.
+
+`Runtime.CancelRun` puede cerrar directamente una raíz sin resolver solo tras
+decodificar su checkpoint actual exacto y comprobar que no conserva una Task,
+un hijo suspendido ni una operación remota. Una pregunta que solo espera la
+respuesta del usuario puede cerrarse sin iniciar otro workflow. Los checkpoints
+no compatibles o corruptos se rechazan antes del cierre. El trabajo retenido
+sigue usando el proceso duradero de cancelación; cada padre conserva la
+responsabilidad de sus hijos.
+
+`Store.RelinquishRunSuspension` comprueba el ID de la suspensión y decide entre
+cierre y continuación atómicamente con los inicios. Si gana una respuesta,
+devuelve el sucesor admitido incluso si el predecesor tiene un motivo de
+cancelación anterior. El runtime sigue ese sucesor, que posee el trabajo y su
+motivo de cancelación actual. Si gana el cierre, un inicio posterior devuelve
+`session.ErrRunConflict` antes de escribir una ejecución o vínculo padre.
+La intención de cancelación sin resolver y el cierre directo en el almacén
+rechazan otro motivo; los reintentos exactos conservan el motivo y la hora.
+Los conflictos de contrato son errores permanentes de activity, no fallos
+transitorios que se deban reintentar.
+
+`CancelRun` sobre una raíz ya cerrada tiene éxito sin volver a decodificar ni
+preparar la ejecución, incluso si se solicita después eliminar la Session con
+otro motivo. Leer metadatos históricos resueltos no autoriza ejecutar el trabajo.
+Terminar una Session no permite `PurgeSession` mientras existan ejecuciones
+activas o suspensiones sin resolver.
+
+### Actualizar el almacenamiento de suspensiones {#upgrading-suspension-storage}
+
+Este cambio rompe la interfaz Go y cambia los metadatos persistidos. Actualice
+juntos todos los `storage.Store` personalizados, sus clientes generados y los
+consumidores del runtime: implemente `RelinquishRunSuspension` y sustituya
+`SuccessorRunID` por `SuspensionResolution`. Convierta cada ID de sucesor real
+a `session.ContinuedSuspension`, conserve todos los bytes históricos y deje
+sin resolver las suspensiones existentes que aún lo estén. El framework no
+incluye migración automática ni decodificador antiguo. Los escritores antiguos
+y nuevos no pueden coexistir. Una reversión debe conservar cada cierre
+permanente e impedir que un escritor antiguo admita después un sucesor.
+No se añade ninguna herramienta del modelo ni un paso de reintento del cliente.
+
+### Orden de inicio
+
+Para las ejecuciones raíz, el motor acepta el workflow antes de escribir en el
+almacenamiento del runtime. No se crea un registro `pending` antes de que el
+motor lo acepte. La primera activity duradera del workflow llama a
+`StartRootRun`:
+
+- si la sesión está activa, el almacén escribe `RunStarted`, marca la ejecución
+  como activa y el workflow continúa;
+- si la sesión terminó después de que el motor aceptara el workflow, el almacén
+  escribe igualmente `RunStarted`, lo sigue de inmediato con un `RunCompleted`
+  cancelado y el workflow se detiene antes de ejecutar el planificador o una
+  herramienta.
+
+Los workflows hijos usan `StartChildRun`. El almacén escribe `ChildRunLinked`
+en el padre y después `RunStarted` en el hijo. Si la sesión ha terminado,
+también escribe el `RunCompleted` cancelado del hijo. Por tanto, cada workflow
+aceptado por el motor tiene un registro `RunStarted`, incluso si se detuvo
+porque su sesión había terminado. Un hijo nuevo requiere un padre activo. Un
+reintento exacto de un inicio de hijo que el almacén ya aceptó sigue siendo
+válido después de que el padre se detenga; un reintento modificado o un hijo
+nuevo se rechazan. Temporal termina un workflow hijo si su workflow padre se
+cierra primero.
+
+El trabajo raíz sin sesión usa `StartOneShotRun`: recibe los metadatos normales
+de la ejecución y `RunStarted`, pero no crea ni se une a una sesión. Un agente
+invocado como herramienta desde esa ejecución usa `StartOneShotChildRun`. En la
+primera llamada, el padre debe existir, no tener sesión y seguir activo. El
+almacén escribe `ChildRunLinked` en el padre y `RunStarted` en el hijo sin sesión
+en una sola operación.
+
+Un reintento exacto de `StartOneShotChildRun` tiene éxito aunque el padre haya
+terminado después de la primera escritura, porque la relación con el hijo ya
+fue aceptada. El reintento debe repetir la misma identidad del hijo y las claves
+y contenidos de ambos registros. Un reintento modificado produce un conflicto,
+y no se puede añadir un hijo nuevo después de que el padre haya terminado.
+
+El resultado del inicio informa de la decisión original, no del estado actual
+de la ejecución. Repetir un inicio después de que la ejecución haya terminado
+devuelve por tanto la misma decisión tomada en la primera escritura.
 
 ---
 
-## Almacenes personalizados
+## Ciclo de vida y eliminación de sesiones
 
-Implementar las interfaces `memory.Store` y `runlog.Store` para backends personalizados:
+La administración de sesiones pertenece a la aplicación host, no a los workers. El host crea la sesión antes de enviar trabajo con sesión, la termina cuando ya no debe empezar trabajo nuevo y la elimina permanentemente solo cuando todas sus ejecuciones han llegado a un estado final.
 
-```go
-// Memory store
-type Store interface {
-    LoadRun(ctx context.Context, agentID, runID string) (memory.Snapshot, error)
-    AppendEvents(ctx context.Context, agentID, runID string, events ...memory.Event) error
-}
+Terminar y eliminar son operaciones distintas:
 
-// Run log store
-type Store interface {
-    Append(ctx context.Context, e *runlog.Event) error
-    List(ctx context.Context, runID string, cursor string, limit int) (runlog.Page, error)
-}
-```
+- **Terminar** impide nuevo trabajo de planificador o herramientas, pero permite que las ejecuciones existentes guarden sus registros finales.
+- **Purgar** elimina la sesión, ejecuciones, checkpoints y registros cuando todas han terminado. El identificador eliminado no se puede reutilizar, para que un reintento tardío no recree datos antiguos.
+
+La implementación en memoria de `runtime/agent/storage/inmem` ofrece `CreateSession`, `EndSession` y `PurgeSession` para ejemplos y pruebas. En producción, estas operaciones las implementa el servicio propietario de la base de datos del runtime.
+
+Las versiones de prompts se derivan de los registros `prompt_rendered` y de vínculo padre-hijo. El almacén no mantiene otra lista de referencias o identificadores hijos que pueda contradecir el historial.
 
 ---
+
+## Migración desde almacenes separados
+
+Este contrato rompe la API anterior. Se eliminan:
+
+- `session.Store` y `runlog.Store`
+- `runtime.WithSessionStore` y `runtime.WithRunEventStore`
+- los métodos de administración de sesiones del runtime, como `CreateSession`, `EndSession` y `PurgeSession`
+- los paquetes integrados `features/session/mongo` y `features/runlog/mongo`
+
+Implementa un único `storage.Store` del paquete
+`goa.design/goa-ai/runtime/agent/storage` y pásalo como primer argumento de
+`runtime.New`. Mueve la creación, finalización y eliminación de sesiones al
+servicio host propietario de los datos. Si los workers viven en otros
+servicios, deben llamar al propietario mediante una API tipada y no importar
+su adaptador de base de datos.
+
+Antes de que el nuevo runtime escriba, los datos existentes deben cumplir el
+contrato del almacenamiento integrado. Los metadatos, checkpoints y registros
+deben admitir las operaciones de ciclo de vida anteriores, y los escritores
+antiguos de almacenes separados no deben solaparse con los nuevos. La aplicación
+host elige el procedimiento de conversión y recuperación para su base de datos y
+su entorno, y despliega juntos al propietario y a todos sus workers.
+
+Los comandos de entrega de finalización no requieren una migración del esquema
+de la base de datos ni cambian un formato público. Sí cambian el contrato de
+código Go. Actualiza el runtime y su implementación del almacén a la vez:
+
+- sustituye cada llamada a `Runtime.RepairRunCompletion` por
+  `Runtime.EnsureRunCompletion`;
+- implementa `LoadSessionStatus` en cada `storage.Store` personalizado;
+- configura `Runtime.WithStream` antes de llamar a cualquiera de los comandos
+  de garantía para una sesión activa; y
+- espera que el inicio de un hijo nuevo falle después de que su padre se
+  detenga. Un reintento exacto de un inicio que el almacén ya aceptó sigue
+  siendo válido.
+
+Además, los registros duraderos existentes deben cumplir el contrato JSON
+exacto descrito arriba.
 
 ## Patrones comunes
 
@@ -337,17 +441,18 @@ type Store interface {
 
 - Utilizar un `SessionID` por sesión de chat
 - Iniciar una nueva ejecución por turno de usuario o por "tarea"
-- Persistir transcripciones por ejecución; utilizar metadatos de sesión para coser la conversación
+- Mantener la transcripción del producto en el servicio de chat; usar los registros del runtime para el estado, la continuación y la inspección
 
 ### Flujos de trabajo de larga duración
 
-- Utilizar una única ejecución por flujo de trabajo lógico (potencialmente con pausa/reanudación)
+- Usar una ejecución por cada workflow aceptado por el motor
+- Cuando una ejecución solicita entrada externa, su workflow termina; la respuesta inicia una nueva ejecución en la misma sesión a partir del checkpoint guardado
 - Utilizar `SessionID` para agrupar flujos de trabajo relacionados (por ejemplo, por ticket o incidente)
 - Confíe en los eventos `run.Phase` y `RunCompleted` para el seguimiento del estado
 
 ### Búsqueda y cuadros de mando
 
-- Paginar `runlog.Store` por `RunID` para UI de auditoría/debug
+- Paginar `storage.Store` por `RunID` para UI de auditoría/debug
 - Carga de transcripciones de `memory.Store` a petición para ejecuciones seleccionadas
 
 ---
@@ -358,7 +463,7 @@ type Store interface {
 
 - **Utilizar esquemas sólidos y descriptivos**: Los tipos, descripciones y ejemplos `Args` / `Return` en el diseño de Goa producen cargas útiles/resultados más claros en la transcripción
 
-- **Deje que el tiempo de ejecución posea el estado**: Evite mantener matrices paralelas de "historial de herramientas" o rebanadas de "mensajes anteriores" en su planificador. Lea desde `PlanInput.Messages` / `PlanResumeInput.Messages` y confíe en el tiempo de ejecución para añadir nuevas partes
+- **Deje que el runtime gestione el estado**: Evite mantener arrays paralelos de "historial de herramientas" o slices de "mensajes anteriores" en su planificador. Lea `Messages` desde la entrada del planificador y confíe en el runtime para añadir nuevas partes a la transcripción guardada.
 
 - **Persiste las transcripciones una vez, reutilízalas en todas partes**: Sea cual sea el almacén que elija, trate la transcripción como infraestructura reutilizable: la misma transcripción respalda las llamadas al modelo, la interfaz de usuario de chat, la interfaz de usuario de depuración y el análisis sin conexión
 

@@ -1,298 +1,22 @@
 ---
-title: "Goa-AI フレームワーク"
+title: "Goa-AI：設計からエージェントへ"
 linkTitle: "Goa-AI"
 weight: 2
-description: "Go でエージェント型・ツール駆動システムを構築するための design-first フレームワーク。"
+description: "型付きツール、MCP サーバー、AI エージェントの契約を Go で設計。スキーマとコーデックを生成し、ローカルのインメモリまたは Temporal 上で永続実行します。"
 llm_optimized: true
-content_scope: "Complete Goa-AI Documentation"
-aliases:
 ---
 
-## 概要
+Goa-AI は、Goa の契約コンパイラを AI エージェント、MCP サーバー、ホスト型ツールレジストリへと拡張します。ツールの引数、戻り値の型、プロンプトテンプレート、実行ポリシーを Go で定義すると、`goa gen` が JSON Schema、境界バリデーション用コーデック、サービスバインディング、および **`AGENTS_QUICKSTART.md`** を生成します。プランナーとドメインハンドラーはアプリケーション側で実装します。
 
-Goa-AI は、Goa の **design-first**（設計を単一の真実の源にする）哲学を、エージェント型システムに拡張します。DSL でエージェント・ツールセット・サービス所有の completion・ポリシーを宣言し、**型付けされたコントラクト**、**耐久性のあるワークフロー**、**ストリーミングイベント**を備えたプロダクション品質の実装を生成します。
+- **ローカルですぐ試す（インメモリエンジン・外部インフラ不要）：** **[最初のエージェントをつくる](quickstart/)**（Go 1.27.3+、別途 Goa サービスを立てなくても単体で動作）
+- **MCP サーバーだけが必要ですか？** **[MCP 統合](mcp-integration/)** へ直接進んでください
+- **コーディングエージェントをお使いですか？** 生成される **`AGENTS_QUICKSTART.md`** と **[コーディングエージェントとの開発手順](../ai-development/)** を組み合わせてください
 
----
+{{< anchors "概要" "コーディングエージェントと開発する" "プロダクトにエージェントを組み込む" >}}
 
-## なぜ Goa-AI なのか？
+## 1 つの契約から稼働するエージェントまで
 
-### Design-First Agents {#design-first-agents}
-
-**壊れやすいエージェントコードを書くのをやめ、コントラクトから始めましょう。**
-
-多くのエージェントフレームワークでは、プロンプト、ツール、API 呼び出しを命令的につなぎ合わせます。壊れたとき (そして壊れます) には、明確な真実の情報源がない散在したコードをデバッグすることになります。
-
-Goa-AI はこれを反転します。**エージェントの能力を型付き DSL で定義**し、実装を生成します。設計がそのままドキュメントになり、コントラクトがそのまま検証になります。変更は自動的に反映されます。
-
-```go
-Agent("assistant", "A helpful coding assistant", func() {
-    Use("code_tools", func() {
-        Tool("analyze", "Analyze code for issues", func() {
-            Args(func() {
-                Attribute("code", String, "Source code to analyze", func() {
-                    MinLength(1)           // Can't be empty
-                    MaxLength(100000)      // Reasonable size limit
-                })
-                Attribute("language", String, "Programming language", func() {
-                    Enum("go", "python", "javascript", "typescript", "rust", "java")
-                })
-                Required("code", "language")
-            })
-            Return(AnalysisResult)
-        })
-    })
-})
-```
-
-プランナーがこのツールを不正な引数で呼び出した場合、たとえば `code` が空文字だったり `language: "cobol"` だったりすると、Goa-AI は型付き境界で呼び出しを拒否し、構造化された retry hint を返します。プランナーはその hint を使って、正確な追加質問をしたり、修正した引数で再試行したりできます。手作業の文字列パースや、手で保守する JSON schema は不要です。
-
-**メリット:**
-- **単一の真実の情報源** — DSL が振る舞い、型、ドキュメントを定義
-- **コンパイル時の安全性** — 実行前に payload の不整合を検出
-- **自動生成クライアント** — 手配線なしで型安全なツール呼び出し
-- **一貫したパターン** — すべてのエージェントが同じ構造に従う
-- **修復可能なツール呼び出し** — 検証エラーが feedback 付きの構造化 retry hint を生成
-
-→ 詳細は [DSL Reference](dsl-reference/) と [Quickstart](quickstart/) を参照してください。
-
----
-
-### 型付き直接 Completion {#typed-direct-completions}
-
-**構造化されたやり取りのすべてがツール呼び出しである必要はありません。**
-
-適切なコントラクトが、型付きの最終アシスタント応答であることもあります。ツール呼び出しも、手書き JSON パースも、プロンプト文に隠した並行スキーマ定義も不要です。
-
-Goa-AI はそれをサービス上の `Completion(...)` として明示的にモデル化します:
-
-```go
-var TaskDraft = Type("TaskDraft", func() {
-    Attribute("name", String, "Task name")
-    Attribute("goal", String, "Outcome-style goal")
-    Required("name", "goal")
-})
-
-var _ = Service("tasks", func() {
-    Completion("draft_from_transcript", "Produce a task draft directly", func() {
-        Return(TaskDraft)
-    })
-})
-```
-
-completion 名は structured-output contract の一部です。1-64 文字の ASCII で、英字、数字、`_`、`-` を使え、先頭は英字または数字でなければなりません。
-
-codegen は `gen/<service>/completions/` に JSON schema、型付き codec、provider-enforced structured output を要求して最終アシスタント応答を生成 codec で decode する helper を出力します。streaming helper は raw `model.Streamer` surface に留まります。`completion_delta` chunk は preview 専用で、正規なのは最後の 1 つの `completion` chunk だけです。生成 `Decode<Name>Chunk(...)` helper はその最終 payload だけを decode します。structured output を実装しない provider は `model.ErrStructuredOutputUnsupported` で明示的に失敗します。
-
-**メリット:**
-- **1 つの契約面** — 直接 assistant output にも Goa 型、validation、`OneOf` を再利用
-- **手書き JSON パース不要** — 生成 codec が encode/decode/validation を所有
-- **provider-neutral structured output** — helper が provider wiring を型付き API の背後に隠す
-
-→ 詳細は [DSL Reference](dsl-reference/) と [Runtime](runtime/) を参照してください。
-
----
-
-### Run Trees {#run-trees-composition}
-
-**単純で観測可能な部品から、複雑なシステムを組み立てます。**
-
-現実の AI アプリケーションは、単一エージェントで完結しません。エージェントが別のエージェントへ委譲し、ツールがサブタスクを生成し、全体を追跡できることが求められます。
-
-Goa-AI の **ランツリー（run tree）モデル**は、完全な可観測性を備えた階層実行を提供します。各ランは一意の ID を持ち、子ランは親にリンクされ、イベントはリアルタイムでストリーミングされます。失敗時はツリーを辿って原因に到達できます。
-
-{{< figure src="/images/diagrams/RunTree.svg" alt="Hierarchical agent execution with run trees showing parent-child relationships" class="img-fluid" >}}
-
-**メリット:**
-- **Agent-as-tool** — 任意のエージェントを別エージェントからツールとして呼び出せる
-- **階層トレーシング** — エージェント境界を跨いだ実行を追跡できる
-- **失敗の分離** — 子ランの失敗は独立し、親はリトライや回復を選べる
-- **ストリーミング・トポロジ** — UI のためにツリーを遡ってイベントを流せる
-
-→ 詳細は [Agent Composition](agent-composition/) と [Runtime](runtime/) を参照してください。
-
----
-
-### Structured Streaming {#structured-streaming}
-
-**エージェントの意思決定をリアルタイムで可視化します。**
-
-ブラックボックスなエージェントはリスクです。ツール呼び出し、思考の開始、エラーの発生を *今すぐ* 知る必要があります（タイムアウト後では遅い）。
-
-Goa-AI は実行中に **型付けされたイベント**を発行します。たとえば、ストリーミングテキストの `assistant_reply`、ツールのライフサイクルを表す `tool_start`/`tool_end`、推論の可視化のための `planner_thought`、トークン消費の `usage` などです。イベントはシンプルな **Sink** インターフェースを介して任意のトランスポートへ流せます。プロダクションでは UI は **セッション所有ストリーム**（`session/<session_id>`）を 1 本購読し、アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了します。
-
-```go
-// Wire a sink at startup — all events from all runs flow through it
-rt := runtime.New(runtime.WithStream(mySink))
-```
-
-**Stream profiles** は消費者ごとにイベントをフィルタします。エンドユーザ UI 用の `UserChatProfile()`、開発者向けの `AgentDebugProfile()`、観測基盤向けの `MetricsProfile()` など。Pulse（Redis Streams）用の組み込み sink により、サービス間で分散ストリーミングできます。
-
-**メリット:**
-- **トランスポート非依存** — WebSocket / SSE / Pulse / 独自バックエンドで同一イベントを利用
-- **型付きコントラクト** — 文字列パースなし。ドキュメント化された強い型
-- **選択的配信** — プロファイルで消費者ごとに必要なイベントだけを配信
-- **マルチテナント対応** — `RunID` と `SessionID` によりルーティング・フィルタが可能
-
-→ 実装詳細は [Production Streaming](production/#streaming-ui) を参照してください。
-
----
-
-### Temporal Durability {#temporal-durability}
-
-**クラッシュ、再起動、ネットワーク障害に耐えるエージェント実行。**
-
-耐久性がないと、プロセスのクラッシュで進捗が消えます。レートリミットでラン全体が失敗します。ツール実行中のネットワーク瞬断で、高価な推論をやり直すことになります。
-
-Goa-AI は **Temporal** による耐久実行を採用します。エージェントランはワークフローになり、ツール呼び出しはリトライ設定可能なアクティビティになります。すべての状態遷移が永続化され、ツールがクラッシュしても **LLM 呼び出しを再実行することなく** 自動的にリトライできます。
-
-```go
-// Development: in-memory (no dependencies)
-rt := runtime.New()
-
-// Production: Temporal for durability
-eng, _ := temporal.NewWorker(temporal.Options{
-    ClientOptions: &client.Options{HostPort: "localhost:7233"},
-    WorkerOptions: temporal.WorkerOptions{TaskQueue: "my-agents"},
-})
-rt := runtime.New(runtime.WithEngine(eng))
-```
-
-**メリット:**
-- **推論の無駄を削減** — ツール失敗は LLM を再呼び出しせずにリトライ
-- **クラッシュリカバリ** — ワーカーを再起動しても最後のチェックポイントから再開
-- **レート制限耐性** — 指数バックオフで API スロットリングを吸収
-- **安全なデプロイ** — ローリングデプロイでも進行中の作業を失わない
-
-→ セットアップとリトライ設定は [Production](production/#temporal-setup) を参照してください。
-
----
-
-### Tool Registries {#tool-registries}
-
-**どこからでもツールを発見し、利用できます（クラスタ内でもパブリッククラウドでも）。**
-
-AI エコシステムが拡大すると、ツールはあらゆる場所に散らばります。社内サービス、サードパーティ API、公開 MCP レジストリ。ツール定義をハードコードする方法はスケールしません。動的ディスカバリが必要です。
-
-Goa-AI は、自社ツールセット向けの **クラスタ対応の内部レジストリ**と、Anthropic の MCP カタログのような外部レジストリと連携する **フェデレーション**を提供します。一度定義すれば、どこからでも発見できます。
-
-```go
-// Connect to public registries
-var AnthropicRegistry = Registry("anthropic", func() {
-    Description("Anthropic MCP Registry")
-    URL("https://registry.anthropic.com/v1")
-    Security(AnthropicOAuth)
-    Federation(func() {
-        Include("web-search", "code-execution", "filesystem")
-        Exclude("experimental/*")
-    })
-    SyncInterval("1h")
-    CacheTTL("24h")
-})
-
-// Or run your own clustered registry
-var CorpRegistry = Registry("corp", func() {
-    Description("Internal tool registry")
-    URL("https://registry.corp.internal")
-    Security(CorpAPIKey)
-    SyncInterval("5m")
-})
-```
-
-**内部レジストリのクラスタリング:**
-
-同じ名前の複数ノードは、Redis を介して自動的にクラスタを形成します。共有状態、協調ヘルスチェック、水平スケール——すべて自動です。
-
-{{< figure src="/images/diagrams/RegistryCluster.svg" alt="Agent-registry-provider topology showing gRPC and Pulse Streams connections" class="img-fluid" >}}
-
-**メリット:**
-- **動的ディスカバリ** — コンパイル時ではなく実行時にツールを発見
-- **マルチクラスタ・スケール** — ノードが Redis 経由で自動協調
-- **公開レジストリ連携** — Anthropic/OpenAI など、任意の MCP レジストリからインポート
-- **ヘルス監視** — しきい値を持つ ping/pong の自動チェック
-- **選択的インポート** — include/exclude パターンで粒度の細かい制御
-
-→ 詳細は [MCP Integration](mcp-integration/) と [Production](production/) を参照してください。
-
----
-
-## 機能概要
-
-| 機能 | 得られるもの |
-|---------|--------------|
-| [Design-First Agents](#design-first-agents) | DSL でエージェントを定義し、型安全なコードを生成 |
-| [MCP Integration](mcp-integration/) | Model Context Protocol のネイティブサポート |
-| [Tool Registries](#tool-registries) | クラスタ対応のディスカバリ + 公開レジストリのフェデレーション |
-| [Run Trees](#run-trees-composition) | エージェントがエージェントを呼ぶ構成を完全に追跡 |
-| [Structured Streaming](#structured-streaming) | UI と観測のためのリアルタイム型付きイベント |
-| [Temporal Durability](#temporal-durability) | 障害に強い、耐久実行 |
-| [Typed Contracts](dsl-reference/) | ツール操作のエンドツーエンド型安全性 |
-| [Typed Direct Completions](#typed-direct-completions) | 生成 codec と helper を備えた構造化された最終アシスタント応答 |
-| [Bounded Results & Server Data](toolsets/#server-data) | token 効率のよいモデル結果と、UI/監査向けの server-only data |
-| [Human-in-the-Loop](runtime/#pause--resume) | pause、resume、外部ツール結果、runtime-enforced confirmation |
-| [Bookkeeping & Terminal Tools](dsl-reference/#bookkeeping) | retrieval budget を消費しない progress/status tool と、run を原子的に終端できる tool |
-| [Prompt Overrides](production/#prompt-overrides-with-mongo-store) | baseline prompt spec と scoped Mongo-backed override/provenance |
-
-## ドキュメントガイド
-
-| ガイド | 説明 | ~Tokens |
-|-------|-------------|---------|
-| [Quickstart](quickstart/) | インストールと最初のエージェント | ~2,700 |
-| [DSL Reference](dsl-reference/) | 完全な DSL: agents / toolsets / policies / MCP | ~3,600 |
-| [Runtime](runtime/) | ランタイム構造、plan/execute ループ、エンジン | ~2,400 |
-| [Toolsets](toolsets/) | ツールセット種別、実行モデル、トランスフォーム | ~2,300 |
-| [Agent Composition](agent-composition/) | agent-as-tool、ランツリー、ストリーミングトポロジ | ~1,400 |
-| [MCP Integration](mcp-integration/) | MCP サーバ、トランスポート、生成ラッパ | ~1,200 |
-| [Memory & Sessions](memory-sessions/) | トランスクリプト、メモリストア、セッション、ラン | ~1,600 |
-| [Production](production/) | Temporal セットアップ、ストリーミング UI、モデル統合 | ~2,200 |
-| [Testing & Troubleshooting](testing/) | エージェント/プランナー/ツールのテスト、典型的なエラー | ~2,000 |
-
-**Total Section:** ~21,400 tokens
-
-## アーキテクチャ
-
-Goa-AI は、宣言的な設計をプロダクション品質のエージェントシステムへ変換する **define → generate → execute** パイプラインに従います。
-
-{{< figure src="/images/goa-ai-architecture.svg" alt="Goa-AI Architecture" class="img-fluid" >}}
-
-**レイヤ概要:**
-
-| レイヤ | 目的 |
-|-------|---------|
-| **DSL** | バージョン管理された Go コードで、エージェント・ツール・ポリシー・外部統合を宣言 |
-| **Codegen** | 型安全な spec/codec/workflow 定義/レジストリクライアントを生成（`gen/` は編集しない） |
-| **Runtime** | ポリシー適用、メモリ永続化、イベントストリーミングを伴う plan/execute ループの実行 |
-| **Engine** | 実行バックエンドを交換（開発は in-memory、本番は Temporal） |
-| **Features** | モデルプロバイダ（OpenAI/Anthropic/AWS Bedrock/Google Vertex AI）、永続化（Mongo）、ストリーミング（Pulse）、レジストリなどをプラグイン |
-
-**主要な統合ポイント:**
-
-- **Model Clients** — LLM プロバイダを統一インターフェースの裏に抽象化し、OpenAI/Anthropic/Bedrock/Vertex AI（Gemini または Claude-on-Vertex）を設計変更なしに差し替え
-- **Registry** — プロセス境界を跨いでツールセットを発見・呼び出し。Redis でクラスタ化し水平スケール
-- **Pulse Streaming** — UI 更新、観測パイプライン、サービス間通信のためのリアルタイムイベントバス
-- **Temporal Engine** — 自動リトライ、リプレイ、クラッシュリカバリを備えた耐久ワークフロー実行
-
-### モデルプロバイダと拡張性 {#model-providers}
-
-Goa-AI は 4 つの LLM プロバイダ向けにファーストクラスのアダプタを提供します。
-
-- **OpenAI** (`features/model/openai`)
-- **Anthropic Claude** (`features/model/anthropic`)
-- **AWS Bedrock** (`features/model/bedrock`)
-- **Google Vertex AI** (`features/model/vertex`) — ネイティブの Gemini アダプタに加え、Vertex 上でホストされる Claude モデル向けの純粋なコンストラクタヘルパーを提供（翻訳とエラー分類は `features/model/anthropic` に委譲）
-
-4 つはいずれも、プランナーが利用する同一の `model.Client` インターフェースを実装します。アプリケーションは `rt.RegisterModel("provider-id", client)` でモデルクライアントを登録し、プランナーや生成されたエージェント設定から ID で参照します。プロバイダ差し替えは設計変更ではなく設定変更になります。
-
-Gemini 3 世代のモデルは、ツール呼び出し（`functionCall`）パートに、その呼び出しを生んだ推論を認証する不透明な thought signature を付与します。ランタイムはこのシグネチャの捕捉と再付与を完全にランタイム側で行い、プランナー向けの型には一切公開しません。そのため、設定されたモデルがこの機能を使うかどうかにかかわらず、プランナーコードは同一です。詳細は [Runtime → LLM 統合](./runtime/#llm-統合) を参照してください。
-
-新しいプロバイダを追加する手順も同様です。
-
-1. プロバイダ SDK の型を `model.Request` / `model.Response` / ストリーミング `model.Chunk` にマッピングして `model.Client` を実装する。
-2. 必要に応じて共有ミドルウェア（例: `features/model/middleware.NewAdaptiveRateLimiter`）でレート制限とメトリクスを付与する。
-3. エージェント登録前に `rt.RegisterModel("my-provider", client)` を呼び出し、プランナーやエージェント設定から `"my-provider"` を参照する。
-
-プランナーとランタイムは `model.Client` のみに依存するため、新しいプロバイダは Goa の設計や生成コードの変更なしに追加できます。
-
-## クイック例
+### 1. サービス、バインドされたツール、実行ポリシーを宣言する（`design/catalog.go`）
 
 ```go
 package design
@@ -302,50 +26,220 @@ import (
     . "goa.design/goa-ai/dsl"
 )
 
-var _ = Service("calculator", func() {
-    Description("Calculator service with an AI assistant")
+var _ = API("catalog", func() {})
 
-    // Define a service method that the tool will bind to
-    Method("add", func() {
-        Description("Add two numbers")
-        Payload(func() {
-            Attribute("a", Int, "First number")
-            Attribute("b", Int, "Second number")
-            Required("a", "b")
-        })
-        Result(Int)
+var LookupPayload = Type("LookupPayload", func() {
+    Field(1, "tenant_id", String, "Caller tenant ID")
+    Field(2, "sku", String, "Product SKU", func() {
+        Pattern("^[A-Z0-9-]+$")
+        Example("BOOK-1")
+    })
+    Required("tenant_id", "sku")
+})
+
+var Product = Type("Product", func() {
+    Field(1, "sku", String, "Product SKU", func() {
+        Example("BOOK-1")
+    })
+    Field(2, "name", String, "Display name", func() {
+        Example("The Go Book")
+    })
+    Field(3, "price_cents", Int, "Price in cents", func() {
+        Example(3800)
+    })
+    Required("sku", "name", "price_cents")
+})
+
+var _ = Service("catalog", func() {
+    Method("lookup", func() {
+        Payload(LookupPayload)
+        Result(Product)
     })
 
-    // Define the agent within the service
-    Agent("assistant", "A helpful assistant agent", func() {
-        // Use a toolset with tools bound to service methods
-        Use("calculator", func() {
-            Tool("add", "Add two numbers", func() {
-                Args(func() {
-                    Attribute("a", Int, "First number")
-                    Attribute("b", Int, "Second number")
-                    Required("a", "b")
-                })
-                Return(Int)
-                BindTo("add")  // Bind to the service method
-            })
-        })
-
-        // Configure the agent's run policy
+    Agent("assistant", "Answer product questions", func() {
         RunPolicy(func() {
-            DefaultCaps(MaxToolCalls(10))
-            TimeBudget("5m")
+            DefaultCaps(MaxToolCalls(6))
+        })
+        Use("catalog", func() {
+            // Required tenant_id is hidden from the LLM JSON schema
+            Tool("lookup", "Find a product by SKU", func() {
+                BindTo("lookup")
+                Inject("tenant_id")
+            })
         })
     })
 })
 ```
 
-## はじめに
+### 2. スキーマ、バインディング、`AGENTS_QUICKSTART.md` を生成する
 
-まずは [Quickstart](quickstart/) を参照し、Goa-AI をインストールして最初のエージェントを構築してください。
+上の `design/catalog.go` を保存してから、モジュールを初期化してジェネレーターを実行します：
 
-DSL の全体像は [DSL Reference](dsl-reference/) を参照してください。
+```bash
+go mod init example.com/catalog
+go get goa.design/goa-ai@v0.91.0
+go mod tidy
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa example example.com/catalog/design
+go mod tidy
+```
 
-ランタイムアーキテクチャは [Runtime](runtime/) を参照してください。
+`go run` 経由で `goa` を実行すると、`go.mod` に固定されたジェネレーターのバージョンがそのまま使われます（Node.js や API キーは不要）。`goa example` は認証情報不要のスタブプランナーを組み込んだ `cmd/catalog/main.go` を生成します。`cmd/catalog/main.go` 内の `client.Run(...)` に `runtime.WithLabels(map[string]string{"tenant_id": "acme"})` を渡して `go run ./cmd/catalog` を実行すると、次のように出力されます。
 
+```text
+RunID: demo-assistant-run
+Assistant: Hello from example planner.
+```
 
+`Inject("tenant_id")` により、モデル向けの `gen/catalog/agents/assistant/specs/tool_schemas.json` からは `tenant_id` が除外され、`sku` の正規表現ルールだけが公開されます。
+
+```json
+{
+  "id": "catalog.lookup",
+  "payload": {
+    "schema": {
+      "properties": {
+        "sku": { "type": "string", "pattern": "^[A-Z0-9-]+$" }
+      },
+      "required": ["sku"]
+    }
+  },
+  "hidden_fields": ["tenant_id"]
+}
+```
+
+### 3. モデル連携プランナーを配線して実行する（インメモリまたは Temporal）
+
+本番モデル（`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、Bedrock、Vertex AI）に接続する場合は、`planner.Planner`（`PlanStart` と `PlanResume`）を実装し、`model.Request` に `Model`（または `ModelClass`）を設定します。
+
+```go
+type CatalogPlanner struct{}
+
+func (p *CatalogPlanner) PlanStart(
+    ctx context.Context, in *planner.PlanInput,
+) (*planner.PlanResult, error) {
+    return p.next(ctx, in.Agent, in.Messages)
+}
+
+func (p *CatalogPlanner) PlanResume(
+    ctx context.Context, in *planner.PlanResumeInput,
+) (*planner.PlanResult, error) {
+    return p.next(ctx, in.Agent, in.Messages)
+}
+
+func (p *CatalogPlanner) next(
+    ctx context.Context,
+    agent planner.PlannerContext,
+    msgs []*model.Message,
+) (*planner.PlanResult, error) {
+    mc, ok := agent.PlannerModelClient("default")
+    if !ok {
+        return nil, errors.New(`model "default" is not registered`)
+    }
+    res, err := mc.Stream(ctx, &model.Request{
+        Model:    "gpt-5-mini",
+        Messages: msgs,
+        Tools:    agent.AdvertisedToolDefinitions(),
+        Stream:   true,
+    })
+    if err != nil {
+        return nil, err
+    }
+    if len(res.ToolCalls) > 0 {
+        return &planner.PlanResult{ToolCalls: res.ToolCalls}, nil
+    }
+    return &planner.PlanResult{FinalResponse: res.FinalResponse()}, nil
+}
+```
+
+`runtime/agent/storage/inmem`（`inmem.New()`、ローカルでは既定のインメモリ実行エンジン、本番では `runtime.WithEngine(temporalEng)` と併用）で明示的にセッションを作成し、一意な `runtime.WithRunID` と `runtime.WithLabels` を渡して実行します。
+
+```go
+store := inmem.New()
+if _, err := store.CreateSession(ctx, "session-1", time.Now().UTC()); err != nil {
+    return err
+}
+rt := runtime.New(store)
+modelClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
+    APIKey: os.Getenv("OPENAI_API_KEY"), DefaultModel: "gpt-5-mini",
+})
+if err != nil {
+    return err
+}
+if err := rt.RegisterModel("default", modelClient); err != nil {
+    return err
+}
+if err := assistant.RegisterAssistantAgent(ctx, rt,
+    assistant.AssistantAgentConfig{Planner: &CatalogPlanner{}},
+); err != nil {
+    return err
+}
+// catalogClient is catalog.NewClient(...) wrapping your Goa endpoints
+exec := assistantcatalog.NewAssistantCatalogExec(
+    assistantcatalog.WithClient(catalogClient),
+)
+if err := assistant.RegisterUsedToolsets(
+    ctx, rt, assistant.WithCatalogExecutor(exec),
+); err != nil {
+    return err
+}
+
+client := assistant.NewClient(rt)
+msg := &model.Message{
+    Role: model.ConversationRoleUser,
+    Parts: []model.Part{
+        model.TextPart{Text: "What does BOOK-1 cost?"},
+    },
+}
+out, err := client.Run(ctx, "session-1", []*model.Message{msg},
+    runtime.WithRunID("run-1"),
+    runtime.WithLabels(map[string]string{"tenant_id": "acme"}),
+)
+```
+
+```text
+tool_start: catalog.lookup {"sku":"BOOK-1"}  # tenant_id="acme" injected
+tool_end:   {"sku":"BOOK-1","name":"The Go Book","price_cents":3800}
+assistant:  BOOK-1 ("The Go Book") costs $38.00.
+```
+
+## 主な機能
+
+### 型付きツール契約と境界制御 {#design-first-agents}
+
+Goa のバリデーションでツールの入出力を定義し、モデルから隠蔽してサーバー側で束縛するコンテキスト項目には `Inject("tenant_id")`、カーソルページネーションの上限には `BoundedResult`、重要な操作の実行前に人間の承認を挟むゲートには `Confirmation` を使います。[ツールセット](toolsets/)と[ツールペイロードのデフォルト値](tool-payload-defaults/)を参照してください。
+
+### 構造化された直接出力 {#typed-direct-completions}
+
+マルチターンのツールループを使わずに、スキーマ検証済みの型付きレスポンスをモデルから直接取得したい場合は `Completion(...)` を宣言します。生成された Unary / ストリーミング用ヘルパーが出力をデコード・検証します。[DSL リファレンス](dsl-reference/)と[ランタイム](runtime/)を参照してください。
+
+### MCP サーバーとホスト型ツールレジストリ {#tool-registries}
+
+- **MCP サーバー（`MCP(...)`）**：エージェントランタイムを動かさずに、Goa のサービスメソッドを HTTP 経由の MCP ツール、リソース、プロンプトテンプレートとして公開します。[MCP 統合](mcp-integration/)を参照してください。
+- **ツールレジストリと検索**：同梱の Redis / [Pulse](../3-ecosystem/pulse/) ベースのレジストリゲートウェイを運用することで、全ツールのスキーマを毎回のプロンプトに詰め込む代わりに、サービス横断でスキーマを動的に検索・取得できます。[レジストリ](registry/)と[ツール検索](tool-search/)を参照してください。
+
+### エージェントの合成と実行ツリー {#run-trees-composition}
+
+あるエージェントを親エージェントから呼び出せるツールとして公開できます（`Export` / `Use`）。子実行は独立した Run ID、予算、および親スパンに紐づくテレメトリスパンを保持します。[エージェントの連携](agent-composition/)を参照してください。
+
+### 型付きストリーミングイベント {#structured-streaming}
+
+型付きランタイムイベント（`AssistantReply`、`ToolStart`、`ToolEnd`、`AwaitConfirmation`、`RunCompleted`）を SSE や WebSocket 経由で Web UI にストリーミング配信できます。[UI ストリーミング](production/#ui-ストリーミング)を参照してください。
+
+### ローカル実行から Temporal による永続化まで {#temporal-durability}
+
+開発とテストは外部依存ゼロのインメモリエンジンで行い、本番環境では Temporal エンジンに切り替えることで、クラッシュ復旧、永続的な `Confirmation` 一時停止、アクティビティのリトライを実現します（外部への副作用には冪等キーを組み合わせてください）。[プロダクション](production/)を参照してください。
+
+### 評価スイート {#generated-evaluations}
+
+エージェントと並べて評価シナリオスイートを宣言し、スクリプト化されたモデルダブルまたは較正済みの意味評価ジャッジを使って、ツール呼び出し軌跡の決定論的なアサーションを実行できます。[評価](evaluations/)と[テスト](testing/)を参照してください。
+
+### モデルプロバイダーとセッション状態 {#model-providers}
+
+**OpenAI**、**Anthropic**、**AWS Bedrock**、**Google Vertex AI** 向けの組み込みモデルアダプターを提供しています。セッショントランスクリプト、認可、ドメインメモリはアプリケーション側で管理します。[メモリとセッション](memory-sessions/)および[プロバイダー運用](provider-operations/)を参照してください。
+
+{{< anchors "ガイド" >}}
+
+## アーキテクチャ
+
+{{< figure src="/images/goa-ai-architecture.svg" alt="Goa-AI アーキテクチャ：Design DSL から型付きパッケージを生成し、インメモリまたは Temporal エンジンとモデル／ツールアダプター上で Runtime が実行する構成" >}}

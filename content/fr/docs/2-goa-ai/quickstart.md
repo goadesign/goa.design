@@ -1,8 +1,9 @@
 ---
+nav_group: start
 title: "Démarrage rapide"
 linkTitle: "Démarrage rapide"
-weight: 1
-description: "Build a working AI agent in 10 minutes. Start with a stub, add streaming, validation, then connect a real LLM."
+weight: 10
+description: "Générez et exécutez un agent IA local, puis ajoutez planificateur, outils typés et intégration du modèle."
 llm_optimized: true
 aliases:
 ---
@@ -23,16 +24,13 @@ Vous construirez :
 ## 1. Créez un module
 
 ```bash
-go install goa.design/goa/v3/cmd/goa@latest
-
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa/v3@latest goa.design/goa-ai@latest
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-Goa-AI cible actuellement le Go moderne. Utilisez la version Go déclarée par le
-Module `goa.design/goa-ai` ou plus récent.
+Ce guide utilise Goa-AI `v0.91.0` et nécessite Go 1.27.3 ou une version ultérieure. Exécutez le générateur avec `go run` pour utiliser la version de Goa sélectionnée par votre module.
 
 ---
 
@@ -65,6 +63,7 @@ var Answer = Type("Answer", func() {
 var TaskDraft = Type("TaskDraft", func() {
 	Attribute("name", String, "Task name")
 	Attribute("goal", String, "Outcome-style goal")
+	Example(map[string]any{"name": "Prepare launch checklist", "goal": "Confirm the service is ready to launch."})
 	Required("name", "goal")
 })
 
@@ -81,7 +80,7 @@ var _ = Service("orchestrator", func() {
 			})
 		})
 		RunPolicy(func() {
-			DefaultCaps(MaxToolCalls(2), MaxConsecutiveFailedToolCalls(1))
+			DefaultCaps(MaxToolCalls(2), MaxRecoveryTurns(1))
 			TimeBudget("15s")
 		})
 	})
@@ -97,26 +96,33 @@ et les contrats d'exécution sont générés à partir de cette conception.
 ## 3. Générer du code et un exemple
 
 ```bash
-goa gen example.com/quickstart/design
-goa example example.com/quickstart/design
+go mod tidy
+go run goa.design/goa/v3/cmd/goa gen example.com/quickstart/design
+go run goa.design/goa/v3/cmd/goa example example.com/quickstart/design
+go mod tidy
 go run ./cmd/orchestrator
 ```
 
 Forme attendue :
 
 ```text
-RunID: orchestrator-chat-...
-Assistant: Hello from example planner.
-Completion draft_task: ...
-Completion stream draft_task: ...
+RunID: demo-chat-run
+Assistant: Tool helpers.answer returned {"text":"Tokyo is the capital of Japan."}
+Completion draft_task: &{Name:Prepare launch checklist Goal:Confirm the service is ready to launch.}
+Completion delta draft_task: {"goal":"Confirm the ser
+Completion stream draft_task: &{Name:Prepare launch checklist Goal:Confirm the service is ready to launch.}
 ```
+
+La ligne `Completion delta` est un préfixe JSON transmis en streaming. Son point
+de coupure exact peut varier, mais la valeur finale transmise est complète et
+correspond à l'exemple déclaré.
 
 `goa gen` crée des contrats générés. `goa example` crée des applications appartenant
 échafaudage :
 
 - `gen/` : code généré. Ne modifiez pas ce répertoire à la main.
 - `cmd/orchestrator/main.go` : exemple de point d’entrée exécutable.
-- `internal/agents/bootstrap/bootstrap.go` : construction du runtime et enregistrement des agents.
+- `internal/agents/orchestrator/bootstrap/bootstrap.go` : construction du runtime et enregistrement des agents.
 - `internal/agents/chat/planner/planner.go` : planificateur de stub à remplacer.
 - `gen/orchestrator/completions/` : assistants de saisie semi-automatique typés.
 
@@ -129,7 +135,7 @@ mises à jour, puis conservez les modifications de l'application dans `cmd/` et 
 
 **La boucle planifier/exécuter :**
 
-1. `PlanStart` reçoit les messages utilisateur initiaux.
+1. `PlanStart` reçoit la conversation enregistrée dans `in.Messages`.
 2. Le planificateur renvoie un `FinalResponse`, des appels d'outils ou une demande d'attente.
 3. Le runtime valide et exécute les appels d'outils admis à l'aide des spécifications générées et des exécuteurs enregistrés.
 4. `PlanResume` reçoit les sorties d'outils visibles par le planificateur.
@@ -141,9 +147,14 @@ runtime n'exécute que des outils `TerminalRun()` dans ce chemin
 (`TerminalRun()` implique la comptabilité) et exige leur succès avant de
 considérer l'exécution comme fermée.
 
-L'exemple généré commence par un planificateur de stub afin que ce flux soit visible avant
-vous connectez un modèle. Un vrai planificateur suit le même contrat ; ça délègue simplement
-la décision à un client modèle.
+L'exemple généré commence avec un planificateur factice afin de montrer ce flux
+avant la connexion d'un modèle. Lorsqu'un outil possède un exemple de charge
+utile, `PlanStart` construit l'appel avec
+`planner.NewToolRequest(gentool.<Tool>Tool(), args)`. `PlanResume` examine
+`ToolOutput.Failure` et transforme le JSON canonique d'un résultat réussi en
+message final de l'assistant. Un outil sans résultat réussit avec un résultat
+vide. Un vrai planificateur suit le même contrat et délègue la décision
+sémantique à un client de modèle.
 
 ---
 
@@ -153,15 +164,16 @@ Les packages d'agent générés exposent les clients typés. Les exécutions de 
 séance explicite ; Les exécutions ponctuelles sont intentionnellement sans session.
 
 ```go
-rt, cleanup, err := bootstrap.New(ctx)
+store := storageinmem.New()
+if _, err := store.CreateSession(ctx, "session-1", time.Now().UTC()); err != nil {
+	log.Fatal(err)
+}
+
+rt, cleanup, err := bootstrap.New(ctx, store)
 if err != nil {
 	log.Fatal(err)
 }
 defer cleanup()
-
-if _, err := rt.CreateSession(ctx, "session-1"); err != nil {
-	log.Fatal(err)
-}
 
 client := chat.NewClient(rt)
 out, err := client.Run(ctx, "session-1", []*model.Message{{
@@ -183,13 +195,20 @@ Utilisez `Run` ou `Start` pour le travail conversationnel/sessionnel. Utilisez `
 `StartOneShot` pour les tâches de demande/réponse qui doivent être observables par `RunID`
 mais ne doit pas appartenir à une session.
 
+
+Le projet local généré accepte un `storage.Store` et la commande d’exemple utilise `runtime/agent/storage/inmem`. En production, l’application fournit un adaptateur vers le service propriétaire de la base de données du runtime. Ce service, et non un worker d’agent, crée et termine les sessions.
+
 ---
 
 ## 6. Implémenter un exécuteur d'outils
 
-Les packages d'agents générés incluent un assistant `RegisterUsedToolsets` pour les
-ensembles d'outils. Les exécuteurs reçoivent des métadonnées d'exécution explicites et renvoient un fichier appartenant au runtime
-résultat de l'exécution :
+Les packages d'agents générés incluent une fonction `RegisterUsedToolsets` pour
+les ensembles d'outils locaux. Les exécuteurs reçoivent des métadonnées
+d'exécution explicites et renvoient un résultat possédé par le runtime. Chaque
+package de spécifications expose aussi un descripteur typé par outil — ici
+`helpers.AnswerTool` — qui associe l'identifiant aux codecs générés de charge
+utile et de résultat. Le décodage est ainsi vérifié à la compilation, sans
+assertion de type ni association nom-codec répétée à la main :
 
 ```go
 type HelpersExecutor struct{}
@@ -197,16 +216,13 @@ type HelpersExecutor struct{}
 func (e *HelpersExecutor) Execute(
 	ctx context.Context,
 	meta *runtime.ToolCallMeta,
-	call *planner.ToolRequest,
+	call *runtime.ToolCall,
 ) (*runtime.ToolExecutionResult, error) {
 	switch call.Name {
 	case helpers.Answer:
-		args, err := helpers.UnmarshalAnswerPayload(call.Payload)
+		args, err := helpers.AnswerTool().Payload.FromJSON(call.Payload)
 		if err != nil {
-			return runtime.Executed(&planner.ToolResult{
-				Name:  call.Name,
-				Error: planner.NewToolError("invalid answer payload"),
-			}), nil
+			return nil, fmt.Errorf("decode admitted %s payload: %w", call.Name, err)
 		}
 		return runtime.Executed(&planner.ToolResult{
 			Name:   call.Name,
@@ -214,8 +230,12 @@ func (e *HelpersExecutor) Execute(
 		}), nil
 	default:
 		return runtime.Executed(&planner.ToolResult{
-			Name:  call.Name,
-			Error: planner.NewToolError("unknown tool"),
+			Name: call.Name,
+			Failure: &planner.ToolFailure{
+				Kind:     planner.FailureInvalidCall,
+				Error:    planner.NewToolError("unknown tool"),
+				Recovery: planner.RecoveryDirective{Action: planner.RecoveryReplan},
+			},
 		}), nil
 	}
 }
@@ -236,7 +256,7 @@ encode les résultats réussis avec les codecs de résultat générés, enregist
 Enregistrez les clients du fournisseur auprès du runtime, puis accédez-y à partir des planificateurs par ID.
 Pour les planificateurs de streaming, préférez `PlannerModelClient` ; il possède un assistant/réfléchissant
 et l'émission d'événements d'utilisation. Cet exemple utilise OpenAI ; voir
-[Runtime → Intégration LLM](./runtime/#intégration-llm) pour les équivalents
+[Runtime → Intégration LLM](../runtime/#intégration-llm) pour les équivalents
 AWS Bedrock et Google Vertex AI (Gemini et Claude-on-Vertex).
 
 ```go
@@ -262,7 +282,6 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if !ok {
 		return nil, errors.New("model client default is not registered")
 	}
-
 	summary, err := mc.Stream(ctx, &model.Request{
 		Messages: in.Messages,
 		Tools:    in.Agent.AdvertisedToolDefinitions(),
@@ -274,27 +293,32 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if len(summary.ToolCalls) > 0 {
 		return &planner.PlanResult{ToolCalls: summary.ToolCalls}, nil
 	}
-	return &planner.PlanResult{
-		FinalResponse: &planner.FinalResponse{
-			Message: &model.Message{
-				Role:  model.ConversationRoleAssistant,
-				Parts: []model.Part{model.TextPart{Text: summary.Text}},
-			},
-		},
-		Streamed: true,
-	}, nil
+	final := summary.FinalResponse()
+	if final == nil {
+		return nil, errors.New("model stream ended without a canonical response")
+	}
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
-Utilisez `in.Agent.ModelClient("default")` lorsque vous avez besoin d'un contrôle de flux brut et d'une association
-avec `planner.ConsumeStream`. Choisissez un propriétaire de flux par tour de planificateur.
+`in.Messages` contient la conversation enregistrée. Traitez-la en lecture
+seule. Quand le planificateur appelle `Complete` ou `Stream` via un client de
+modèle du runtime, le runtime applique la politique d’historique à cette
+requête. Consultez le
+[contrat de préparation](../runtime/#preparing-conversation-messages).
+
+Utilisez `in.Agent.ModelClient("default")` lorsque vous devez lire vous-même le
+flux validé avec `planner.ConsumeStream(ctx, stream)`. Choisissez un seul
+propriétaire du flux par tour du planificateur. Les constructeurs de
+fournisseurs renvoient des clients opaques dont les réponses sont validées
+avant d'atteindre le planificateur.
 
 ---
 
 ## 8. Ajouter du streaming
 
 Goa-AI émet des événements de flux typés pour le texte de l'assistant, les démarrages/fins d'outils, le flux de travail
-statut, attentes, utilisation et liens d'exécution enfants. Câblez n’importe quel `stream.Sink` :
+statut, attentes, utilisation et liens d'exécution enfants. Configurez un `stream.Sink` et un profil sur l’hôte de confiance.
 
 ```go
 type ConsoleSink struct{}
@@ -315,12 +339,14 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
-Pour la production UIs, publiez sur Pulse et abonnez-vous au flux de session
-(`session/<session_id>`). Fermez la connexion utilisateur lorsque vous observez
-`run_stream_end` pour l'exécution active.
+Pour les interfaces en production, publiez sur Pulse et abonnez-vous au flux
+de session (`session/<session_id>`) depuis l’hôte de confiance. Transformez les
+champs dont l’interface a besoin en événements applicatifs avant de les envoyer
+au navigateur. Fermez la connexion utilisateur à la réception de
+`run_stream_end` pour l’exécution active.
 
 ---
 
@@ -371,8 +397,7 @@ Agent("coordinator", "Delegates specialist work", func() {
 })
 ```
 
-Chaque agent conserve son propre planificateur, ses propres outils, sa politique et son journal d'exécution. Le parent voit un
-résultat d'outil normal avec un `RunLink` à l'exécution enfant.
+Chaque agent conserve son propre planificateur, ses outils et sa politique. Le stockage du runtime fourni par l’application enregistre chaque exécution racine et enfant, y compris le lien vers le parent. Le parent reçoit un résultat d’outil normal avec un `RunLink` vers l’exécution enfant.
 
 ---
 
@@ -384,9 +409,7 @@ résultat d'outil normal avec un `RunLink` à l'exécution enfant.
 - Un client d'exécution généré avec une exécution par session et en une seule fois.
 - Un chemin vers la planification basée sur un modèle, le streaming UIs et la composition des agents.
 
-Pour la production, ajoutez le moteur Temporal pour la durabilité, les magasins soutenus par Mongo pour
-journaux de mémoire/session/exécution, Pulse pour le streaming distribué et middleware de modèle
-pour les limites de tarifs des fournisseurs. La conception Goa reste la source de vérité.
+Pour la production, ajoutez le moteur Temporal pour la durabilité, un stockage unique du runtime appartenant à l’application, un stockage de mémoire appartenant au produit si nécessaire, Pulse pour le streaming distribué et le middleware de modèle pour les limites de débit du fournisseur. La conception Goa reste la source de vérité.
 
 ---
 
@@ -394,8 +417,11 @@ pour les limites de tarifs des fournisseurs. La conception Goa reste la source d
 
 | Guide | Ce que vous apprendrez |
 |-------|-------------------|
-| [Référence DSL](dsl-reference/) | Toutes les fonctions DSL : politiques, MCP, registres |
-| [Exécution](runtime/) | Boucle de planification/exécution, moteurs, magasins de mémoire |
-| [Jeux d'outils](toolsets/) | Outils, transformations, exécuteurs basés sur des services |
-| [Composition d'agent](agent-composition/) | Analyse approfondie des modèles d'agent en tant qu'outil |
-| [Production](production/) | Configuration Temporal, streaming vers UIs, limitation de débit |
+| [Référence DSL](../dsl-reference/) | Toutes les fonctions DSL : politiques, MCP, registres |
+| [Exécution](../runtime/) | Boucle de planification/exécution, moteurs, magasins de mémoire |
+| [Jeux d'outils](../toolsets/) | Outils, transformations, exécuteurs basés sur des services |
+| [Composition d'agent](../agent-composition/) | Analyse approfondie des modèles d'agent en tant qu'outil |
+| [Production](../production/) | Configuration Temporal, streaming vers UIs, limitation de débit |
+
+
+Consultez [Recherche d’outils et catalogues dynamiques](../tool-search/) pour la résolution actuelle, les contrats générés, les fournisseurs et la migration.

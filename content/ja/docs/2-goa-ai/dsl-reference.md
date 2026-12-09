@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: DSLリファレンス
-weight: 2
-description: "Goa-AI の DSL 関数（エージェント、ツールセット、ポリシー、MCP 連携）を網羅した完全リファレンス。"
+weight: 90
+description: "Goa-AI の Go DSL リファレンス：Agent、Toolset、BindTo、BoundedResult、Confirmation、RunPolicy、Completion、MCP 宣言。"
 llm_optimized: true
 aliases:
 ---
@@ -33,7 +34,6 @@ completion 名はコントラクトの一部であり、1-64 文字の ASCII、
 | `Use` | Agent | ツールセットの利用（消費）を宣言する |
 | `Export` | Agent, Service | 他エージェント向けにツールセットを公開する |
 | `AgentToolset` | Use 引数 | 他エージェントが公開したツールセットを参照する |
-| `UseAgentToolset` | Agent | `AgentToolset` + `Use` のエイリアス |
 | `Passthrough` | Tool（Export 内） | 決定論的にサービスメソッドへフォワードする |
 | `DisableAgentDocs` | API | `AGENTS_QUICKSTART.md` の生成を無効にする |
 | **ツールセット関数** | | |
@@ -51,9 +51,9 @@ completion 名はコントラクトの一部であり、1-64 文字の ASCII、
 | `AudienceInternal` | ServerData | server-data を internal composition attachment としてマークする |
 | `AudienceEvidence` | ServerData | server-data を provenance または audit evidence としてマークする |
 | `BoundedResult` | Tool | 結果を「境界付きビュー」としてマークし、bounds フィールドの標準形を適用する（任意で cursor 設定のサブ DSL を指定可能） |
-| `Cursor` | BoundedResult | runtime continuation reference を格納する payload フィールド名を指定する（任意） |
-| `NextCursor` | BoundedResult | 次ページ continuation reference を格納する result フィールド名を指定する（任意） |
-| `Idempotent` | Tool | run transcript 内で idempotent な tool としてマークし、同一呼び出しの de-duplication を可能にする |
+| `Cursor` | BoundedResult | 次ページの opaque cursor を格納する payload フィールド名を指定する（任意） |
+| `ContinueWith` | BoundedResult | 機械的な pagination を runtime が cursor を bind する sibling action に委譲する |
+| `NextCursor` | BoundedResult | 次ページ cursor を格納する result フィールド名を指定する（任意） |
 | `Tags` | Tool, Toolset | メタデータラベルを付与する |
 | `Meta` | Tool | `ToolSpec.Meta` に出力される、名前付きで不活性な設計メタデータを付与する |
 | `BindTo` | Tool | ツールをサービスメソッドにバインドする |
@@ -68,7 +68,7 @@ completion 名はコントラクトの一部であり、1-64 文字の ASCII、
 | `RunPolicy` | Agent | 実行制約を設定する |
 | `DefaultCaps` | RunPolicy | リソース制限を設定する |
 | `MaxToolCalls` | DefaultCaps | 最大ツール呼び出し回数 |
-| `MaxConsecutiveFailedToolCalls` | DefaultCaps | 最大連続失敗回数 |
+| `MaxRecoveryTurns` | DefaultCaps | 拒否された出力の後にプランナーを再実行できる最大回数 |
 | `TimeBudget` | RunPolicy | 単純なウォールクロック制限 |
 | `Timing` | RunPolicy | 詳細なタイムアウト設定 |
 | `Budget` | Timing | 実行全体の予算 |
@@ -87,17 +87,11 @@ completion 名はコントラクトの一部であり、1-64 文字の ASCII、
 | `OnMissingFields` | RunPolicy | 必須フィールド欠落時の扱い |
 | **MCP Functions** | | |
 | `MCP` | Service | MCP を有効化する |
-| `ProtocolVersion` | MCP option | MCP プロトコルバージョンを設定する |
 | `Tool` | Method | MCP が有効なサービス内でメソッドを MCP ツールとして扱う |
 | `Toolset(FromMCP(...))` | Top-level | Goa バックエンドの MCP 由来ツールセットを宣言する |
 | `Toolset("name", FromExternalMCP(...), func() { ... })` | Top-level | インラインスキーマ付きの外部 MCP ツールセットを宣言する |
 | `Resource` | Method | メソッドを MCP リソースとして扱う |
-| `WatchableResource` | Method | メソッドを購読可能リソースとして扱う |
 | `StaticPrompt` | Service | 静的プロンプトテンプレートを追加する |
-| `DynamicPrompt` | Method | メソッドをプロンプト生成器として扱う |
-| `Notification` | Method | メソッドを通知送信器として扱う |
-| `Subscription` | Method | メソッドをサブスクリプションハンドラとして扱う |
-| `SubscriptionMonitor` | Method | サブスクリプション監視（SSE）を提供する |
 | **レジストリ関数** | | |
 | `Registry` | トップレベル | レジストリソースを宣言する |
 | `URL` | Registry | エンドポイントを設定する |
@@ -115,15 +109,17 @@ completion 名はコントラクトの一部であり、1-64 文字の ASCII、
 | `Attribute` | Args, Return, ServerData | スキーマフィールドを定義する（一般） |
 | `Field` | Args, Return, ServerData | proto フィールド番号付きで定義する（gRPC） |
 | `Required` | Schema | 必須フィールドを指定する |
-| `Example` | Schema | 明示的な例を付与する。authored top-level tool payload example は provider-native example と retry hint になる |
+| `Example` | Schema | 明示的な例を付与する。authored top-level tool payload example は provider-native example と構造化された修正情報になる |
 
 ### 評価 DSL
 
-`goa.design/goa-ai/eval/dsl` は独立した top-level DSL です。`Suite` が生成
-scenario と calibration を所有し、`Scenario`、`Description`、`Input`、`Tags`、
-`Timeout` が immutable case data を定義します。`Calibration`、`Answer`、`Claim`、
-`Want` は semantic judge を検証します。hook と runtime contract は
-[生成型評価](evaluations/)を参照してください。
+`goa.design/goa-ai/eval/dsl` は application の Goa v3 design に評価 suite を追加
+します。`Suite` は design のトップレベルまたは `Agent` 内で suite を宣言し、
+`Scenario` は 1 つの case を、`Input` は生成 hook に渡される型付き値を宣言しま
+す。Goa v3 の `Description` と `Timeout`、Goa-AI の `Tags` が各 case を完成させ
+ます。runner は ID と tag の選択、同時実行数
+の制限、回答を評価する前の 4 例による semantic judge の検証を担当します。
+hook と実行 contract は[生成型評価](evaluations/)を参照してください。
 
 ### ツール payload の例
 
@@ -139,15 +135,26 @@ Bedrock Claude は schema-without-root-example projection と native
 Anthropic field を `additionalModelRequestFields` 経由で渡します。生成または
 合成された example は top-level provider example には昇格しません。
 
-## Prompt 管理（v1 統合パス）
+## プロンプト {#prompt-管理v1-統合パス}
 
-Goa-AI v1 では、専用の Prompt DSL（`Prompt(...)`, `Prompts(...)`）は **不要** です。
-現在の Prompt 管理はランタイム主導で行います。
+設計で prompt を宣言すると、`goa gen` が各テンプレートを引数と照合し、型付き描画関数を生成します。ランタイムでの override、スコープ、リセット、リクエストごとの prompt 記録の仕組みと[バージョン要件](../prompt-management/#version-prerequisite)は[プロンプト管理](../prompt-management/)を参照してください。
+
+| 関数 | コンテキスト | 用途 |
+| --- | --- | --- |
+| `SystemPrompt(args ...any)` | `Agent` 内 | エージェントのベースライン system prompt（`<service>.<agent>.system`、ロール `"system"`）を静的文字列、テンプレート文字列＋DSL クロージャ、または DSL クロージャで宣言する |
+| `Prompt(name, args ...any)` | `Agent` または `Service` 内 | 合成可能な prompt（`<service>.<agent>.<name>` または `<service>.<name>`）を宣言する。MCP 有効な `Method` 内では、`Prompt(name, description)` が MCP `prompts/get` 機能を公開する |
+| `Template(source)` | `Prompt` または `SystemPrompt` 内 | 宣言された `Args` に対してコンパイル時とランタイムに検証される Go `text/template` ソースを設定する（`{{ render "<prompt-id>" . }}` を含む） |
+| `Role(role)` | `Prompt` 内 | prompt のロール（`"system"`、`"user"`、`"tool"`、`"synthesis"`。デフォルトは `"user"`）を設定する |
+| `Args(dsl)` | `Prompt` または `SystemPrompt` 内 | テンプレートフィールドの検証と `<Name>PromptArgs` の生成に使われる構造化入力引数（`Attribute`、`Field`、`Required`）を宣言する |
+
+prompt を宣言する各エージェントには、`goa gen` が `gen/<service>/agents/<agent>/prompts.go` に `SystemPromptID` / `Prompt<Name>ID`、`SystemPromptArgs` / `<Name>PromptArgs`、`PromptSpecSystem()` / `PromptSpec<Name>()`、`PromptSpecs()`、`RegisterPrompts(reg)`、`RenderSystemPrompt` / `Render<Name>Prompt`、`RenderSystemPromptWithRegistry` / `Render<Name>PromptWithRegistry` を出力します。サービスレベルの prompt には、`gen/<service>/prompts/prompts.go` に同じヘルパーが出力されます。
+
+`runtime.PromptRegistry` に手動で登録する prompt も引き続き動作します。
 
 - ベースラインの prompt spec を `runtime.PromptRegistry` に登録する
 - スコープ付き override を `runtime.WithPromptStore(...)` で有効化する
 - プランナーから `PlannerContext.RenderPrompt(...)` で prompt を解決・描画する
-- 描画した prompt の provenance を `model.Request.PromptRefs` に付与する
+- 描画で使われたすべての prompt バージョン `content.Refs` を、そのテキストを送る `model.Request` に設定する
 
 agent-as-tool フローでは、agent-tool 登録時に `runtime.WithPromptSpec(...)` などの
 ランタイムオプションを使い、tool ID と prompt ID を対応付けます。
@@ -223,7 +230,9 @@ import (
 - plan/execute/resume ループ用のアクティビティハンドラ
 - デザインをランタイムに配線する登録ヘルパー
 
-`DisableAgentDocs()` で無効化しない限り、モジュールルートにコンテキスト付きの `AGENTS_QUICKSTART.md` が書き出されます。
+`DisableAgentDocs()` で無効化しない限り、モジュールルートのコンテキスト付き `AGENTS_QUICKSTART.md` は再生成されます。
+
+`goa example` は別の処理です。実行可能な `cmd/`、bootstrap、planner、example-executor の各ファイルを、まだ存在しない場合にだけ作成します。これらは application 所有で、後の実行でも上書きされません。`gen/` 配下の生成ファイルと `AGENTS_QUICKSTART.md` は、引き続き design から更新されます。
 
 ### クイックスタート例
 
@@ -274,7 +283,7 @@ var _ = Service("orchestrator", func() {
         RunPolicy(func() {
             DefaultCaps(
                 MaxToolCalls(8),
-                MaxConsecutiveFailedToolCalls(3),
+                MaxRecoveryTurns(3),
             )
             TimeBudget("2m")
         })
@@ -290,21 +299,21 @@ var _ = Service("orchestrator", func() {
 - `gen/orchestrator/agents/chat/exports/<export>`: エクスポートされたツールセット（agent-as-tool）パッケージ
 - `Toolset(FromMCP(...))` が `Use` で参照された場合の MCP 対応登録ヘルパー
 
-### 型付きツール識別子
+### 型付きツール descriptor
 
-ツールセットごとの specs パッケージは、生成されるすべてのツールについて型付きのツール識別子（`tools.Ident`）を定義します:
+ツールセットごとの specs package は、型付き identifier と、その identifier を生成済み payload/result codec に対応付ける `<Tool>Tool()` descriptor を定義します:
 
 ```go
 const (
     Search tools.Ident = "orchestrator.search.search"
 )
 
-var Specs = []tools.ToolSpec{
-    { Name: Search, /* ... */ },
+func SearchTool() tools.TypedTool[*SearchPayload, *SearchResult] {
+    // Returns fresh generated specs and codecs.
 }
 ```
 
-ツールを参照する必要がある場所では、これらの定数を使用してください。
+プランナーが call を作る場合は `planner.NewToolRequest(SearchTool(), payload)` を使います。生成 accessor は毎回新しい copy を返すため、返された schema や example を変更しても、後の model request には影響しません。
 
 ### サービス所有の型付き Completion
 
@@ -328,15 +337,15 @@ completion 名は structured-output contract の一部です。1-64 文字の AS
 
 `goa gen` は `gen/<service>/completions` 配下に次を出力します:
 
-- 生成 result schema と型付き Go type
-- 生成 JSON codec と validation helper
-- 型付き `completion.Spec` 値
-- 生成 `Complete<Name>(ctx, client, req)` helper
-- 生成 `StreamComplete<Name>(ctx, client, req)` と `Decode<Name>Chunk(...)` helper
+- 型付き result 型と union 型
+- 非公開 schema と生成 codec
+- 公開 `Complete<Name>(ctx, client, req)` helper
+- 型付き `StreamComplete<Name>(ctx, client, req)` helper
+- root result に authored `Example(...)` がある場合の `<Name>Example()`
 
-unary helper は最終 assistant response を直接 decode します。streaming helper は raw `model.Streamer` surface に留まります。`completion_delta` chunk は preview 専用で、正規なのは最後の 1 つの `completion` chunk だけです。`Decode<Name>Chunk(...)` はその最終 payload だけを decode します。
+unary helper は受理された assistant response を直接 decode し、正確な provider response を `Response.ModelResponse` として公開します。streaming helper は `completion.Streamer[T]` を返します。`Recv` は preview fragment を返し、`Value()` は stream が正常終了して検証を通った後だけ利用できます。未検証 chunk 用の公開 decoder はありません。
 
-生成 completion helper は tool-enabled request と caller-supplied `StructuredOutput` を拒否します。structured output を実装しない provider は `model.ErrStructuredOutputUnsupported` で明示的に失敗します。生成 schema は正規の service contract のままです。model adapter は provider-specific constrained decoding のために normalize できますが、宣言された contract を表現できない provider は拒否しなければなりません。
+生成 completion helper は tool-enabled request と caller-supplied `StructuredOutput` を拒否します。structured output を実装しない provider は `model.ErrStructuredOutputUnsupported` で明示的に失敗します。不正な unary または streaming output は、correction model request を行わず、再試行不能な `planner.OutputContractError` を返します。生成 schema は正規の service contract のままです。model adapter は provider-specific constrained decoding のために normalize できますが、宣言された contract を表現できない provider は拒否しなければなりません。
 
 ### クロスプロセスのインライン合成
 
@@ -457,15 +466,6 @@ Agent("planner", func() {
 // Agent B uses Agent A's tools
 Agent("orchestrator", func() {
     Use(AgentToolset("service", "planner", "planning.tools"))
-})
-```
-
-**エイリアス**: `UseAgentToolset(service, agent, toolset)` は、`AgentToolset` と `Use` を 1 回の呼び出しにまとめたエイリアスです。新しいデザインでは `AgentToolset` を優先してください。エイリアスは、一部のコードベースでの可読性のために存在します。
-
-```go
-// Equivalent to Use(AgentToolset("service", "planner", "planning.tools"))
-Agent("orchestrator", func() {
-    UseAgentToolset("service", "planner", "planning.tools")
 })
 ```
 
@@ -606,6 +606,8 @@ Tool("search", "Search documentation", func() {
 })
 ```
 
+`Return` は、service method に result がない method-backed tool では省略できます。その場合 code generation は空の result `TypeSpec`、つまり result schema も result codec もない spec を生成します。executor は JSON 値を捏造せず、`&planner.ToolResult{Name: call.Name}` で成功を報告します。
+
 **型の再利用:**
 
 ```go
@@ -632,7 +634,7 @@ timeline server-data は、model-facing result を bounded で token 効率よ�
 
 **パラメータ:**
 
-- `kind`: server-data kind の文字列識別子 (例: `"atlas.time_series"`, `"atlas.control_narrative"`, `"aura.evidence"`)。consumer が異なる server-data projection を識別して扱えるようにします。
+- `kind`: server-data kind の文字列識別子 (例: `"metrics.time_series"`, `"control.narrative"`, `"audit.evidence"`)。consumer が異なる server-data projection を識別して扱えるようにします。
 - `val`: `Args` と `Return` と同じ pattern に従う schema 定義。`Attribute()` を持つ関数、Goa user type、primitive type のいずれかです。
 
 **Audience routing (`Audience`*):**
@@ -646,12 +648,12 @@ timeline server-data は、model-facing result を bounded で token 効率よ�
 `ServerData` DSL block 内で audience を設定します:
 
 ```go
-ServerData("atlas.time_series.chart_points", TimeSeriesServerData, func() {
+ServerData("metrics.time_series.chart_points", TimeSeriesServerData, func() {
     AudienceInternal()
     FromMethodResultField("chart_sidecar")
 })
 
-ServerData("aura.evidence", ArrayOf(Evidence), func() {
+ServerData("audit.evidence", ArrayOf(Evidence), func() {
     AudienceEvidence()
     FromMethodResultField("evidence")
 })
@@ -678,7 +680,7 @@ Tool("get_time_series", "Get time series data", func() {
         Attribute("max_value", Float64, "Maximum value in range")
         Required("summary", "count")
     })
-    ServerData("atlas.time_series", func() {
+    ServerData("metrics.time_series", func() {
         Attribute("data_points", ArrayOf(TimeSeriesPoint), "Full time series data")
         Attribute("metadata", MapOf(String, String), "Additional metadata")
         Required("data_points")
@@ -706,7 +708,7 @@ Tool("get_metrics", "Get device metrics", func() {
         Attribute("point_count", Int, "Number of data points")
         Required("summary", "point_count")
     })
-    ServerData("atlas.metrics", TimeSeriesServerData)
+    ServerData("metrics.query", TimeSeriesServerData)
 })
 ```
 
@@ -735,7 +737,7 @@ func handleToolResult(result *planner.ToolResult) {
 - `truncated` (required, `Boolean`)
 - `total` (optional, `Int`)
 - `refinement_hint` (optional, `String`)
-- `next_cursor` (optional, `NextCursor(...)` で宣言した場合は `String`): runtime continuation reference であり、provider cursor そのものではありません
+- `next_cursor` (direct `Cursor` contract が `NextCursor(...)` を公開する場合は optional `String`)
 
 `BoundedResult` はこの contract の single source of truth です:
 
@@ -743,13 +745,14 @@ func handleToolResult(result *planner.ToolResult) {
 - codegen は生成 JSON result schema へ正規 bounded field を project します
 - successful bounded execution は `planner.ToolResult.Bounds` を設定する必要があります
 - runtime は provider-owned bounds を encoded `tool_result` JSON、result-hint template data、hook、stream event へ project します
-- cursor-paged tool では、model-visible な `next_cursor` は run、session、tool に束縛された短い reference です。provider cursor は runtime history 内の private state として残ります
+- `ContinueWith` は cursor を model contract から除外し、一意な live chain head が続行可能な間だけ引数なし action を公開します。正確な cursor lineage によって連続 page を進めます。source call は並列実行できますが、複数の live head がある間は引数なし action を公開しません。エクスポートされたエージェントツールの場合は、`ContinueWith` は初期クエリと後続ページの両方を処理する1つの合成された操作を公開します（直接の呼び出し元は宣言されたページ引数を渡し、エージェント側は正確なクエリに紐づく一時的な引数なしアクションを受け取ります。また、呼び出し/結果ヒントテンプレートは `.Args` を介してクエリまたはページの分岐を選択します）
+- direct `Cursor` は provider の opaque cursor を `next_cursor` に公開します
 
 ```go
 Tool("list_devices", "List devices with pagination", func() {
     Args(func() {
         Attribute("site_id", String, "Site identifier")
-        Attribute("cursor", String, "Runtime continuation reference returned by the previous page")
+        Attribute("cursor", String, "前ページが返した次ページ用の opaque cursor")
         Required("site_id")
     })
     Return(func() {
@@ -800,12 +803,14 @@ result := &planner.ToolResult{
 }
 ```
 
+`agent.Bounds.NextCursor` の型は `*string` です。生成 tool spec が paging を宣言し、`Truncated` が true で、pointer の指す cursor が空でない場合だけ設定します。完全な result と paging しない bounded tool では nil のままにしてください。runtime はこの規則に違反する bounds を拒否します。
+
 bounded tool が実行されると:
 
 1. runtime は successful bounded tool が `planner.ToolResult.Bounds` を返したことを検証します。
 2. runtime は `BoundedResult(...)` の field name を使い、emitted JSON に bounds を merge します。
-   `Bounds.NextCursor` がある場合、emitted `next_cursor` は短い continuation reference です。
-3. 次の call はその reference だけを含みます。runtime は freshness と scope を検証し、元の argument を復元して private provider cursor を inject します。provider cursor は private runtime state のままで、planner、hook、stream、UI は model-visible bounds を受け取ります。
+3. `ContinueWith` では cursor は runtime 所有のままで、空の action は一意な live chain head に対してのみ公開されます。
+4. direct `Cursor` では `Bounds.NextCursor` が `next_cursor` に出力され、model がその opaque value を次の call に指定します。
 
 tool は標準 `Title()` DSL function を使って display title を持てます:
 
@@ -816,31 +821,13 @@ Tool("web_search", "Search the web", func() {
 })
 ```
 
-### Idempotent
-
-`Idempotent()` は現在の tool が *run transcript 内で* idempotent であることを示します。設定されると、runtime/planner は同一引数の重複 tool call を冗長とみなし、transcript 内に successful result がすでにある場合は実行を避けられます。
-
-**コンテキスト**: `Tool` の内部
-
-**使う場面**
-
-run transcript の存続中、その tool result が引数の純粋関数である場合にだけ `Idempotent()` を使います。たとえば、stable identifier による documentation section の取得です。
-
-**使わない場面**
-
-result が変化する外部状態に依存し、tool payload に time/version parameter がない場合は idempotent にしないでください。たとえば `as_of` input のない “get current mode” や “get current status” snapshot です。
-
-**コード生成**
-
-`Idempotent()` でマークされた tool では、codegen は生成 `tools.ToolSpec.Tags` に tag `goa-ai.idempotency=transcript` を emit します。この tag は transcript-aware de-duplication を実装する runtime/planner が消費します。
-
 ### Confirmation
 
 `Confirmation(dsl)` は、ツール実行前に明示的な帯域外承認が必要であることを宣言します。これは **オペレータセンシティブ** なツール（書き込み、削除、コマンド）向けです。
 
 **コンテキスト**: `Tool` の内部
 
-生成時に Goa-AI は確認ポリシーを生成されたツールスペックに記録します。実行時にはワークフローが `AwaitConfirmation` を通じて確認要求を出し、明示的な承認が与えられた後にのみツールを実行します。
+生成時に Goa-AI は確認ポリシーを生成されたツールスペックに記録します。実行時には、確認要求を最初の pending item に含む `RunSuspension` でワークフローが終了します。呼び出し側が `AgentClient.Continue` で明示的な承認を送信した場合にのみ、継続ワークフローがツールを実行します。
 
 最小例:
 
@@ -850,15 +837,15 @@ Tool("dangerous_write", "Write a stateful change", func() {
     Return(DangerousWriteResult)
     Confirmation(func() {
         Title("Confirm change")
-        PromptTemplate(`Approve write: set {{ .Key }} to {{ .Value }}`)
-        DeniedResultTemplate(`{"summary":"Cancelled","key":"{{ .Key }}"}`)
+        PromptTemplate(`Approve write: set {{ .key }} to {{ json .value }}`)
+        DeniedResultTemplate(`{"summary":"Cancelled","key":{{ json .key }}}`)
     })
 })
 ```
 
 注記:
 
-- 確認の要求方法はランタイムが所有します。組み込みの確認プロトコルは専用の await（`AwaitConfirmation`）と決定 API（`ProvideConfirmation`）を使用します。期待される payload と実行フローはランタイムガイドを参照してください。
+- 確認の要求方法はランタイムが所有します。最初の pending item の kind が `confirmation` の場合に表示し、`api.PendingInputResponse{Confirmation: ...}` を `AgentClient.Continue` に渡します。期待される payload と実行フローはランタイムガイドを参照してください。
 - `PromptTemplate` と `DeniedResultTemplate` は Go の `text/template` 文字列であり、`missingkey=error` で実行されます。標準のテンプレート関数（例: `printf`）に加えて、Goa-AI は次を提供します:
   - `json v` → `v` を JSON エンコード（任意のポインタフィールドや構造化値の埋め込みに有用）
   - `quote s` → Go エスケープ済みの引用文字列を返す（`fmt.Sprintf("%q", s)` と同等）
@@ -867,6 +854,8 @@ Tool("dangerous_write", "Write a stateful change", func() {
 ### CallHintTemplate と ResultHintTemplate
 
 `CallHintTemplate(template)` と `ResultHintTemplate(template)` は、ツール呼び出し/結果の表示テンプレート（ヒント）を設定します。テンプレートは Go の `text/template` 文字列で、ツールの型付き payload/result 構造体に対して評価され、実行中および実行後に表示される簡潔なヒントを生成します。
+
+生成されたユニオンでは、`Kind` で分岐を選択し、`Value` で型付きの値を読み取ります: `{{if eq .Choice.Kind "complete"}}{{with .Choice.Value}}{{.Reference}}{{end}}{{end}}`。無効な選択はテンプレートの実行を停止します。`Value` は空文字列、ゼロ、false を保持するため、選択された分岐の判定には `Kind` を使います。型付きの `AsX` メソッドは Go コードに `(value, bool)` を返すので、Go テンプレートからは呼び出せません。
 
 **コンテキスト**: `Tool` の内部
 
@@ -1051,7 +1040,14 @@ Tool("get_alerts", "Get active alerts", func() {
 func (p *MyPlanner) PlanResume(ctx context.Context, input *planner.PlanResumeInput) (*planner.PlanResult, error) {
     // Add a dynamic reminder based on tool results
     for _, tr := range input.ToolOutputs {
-        if tr.Name == "get_time_series" && hasAnomalies(tr.Result) {
+        if tr.Name != specs.GetTimeSeries || tr.Failure != nil {
+            continue
+        }
+        result, err := specs.UnmarshalGetTimeSeriesResult(tr.Result)
+        if err != nil {
+            return nil, err
+        }
+        if hasAnomalies(result) {
             input.Agent.AddReminder(reminder.Reminder{
                 ID:   "anomaly_detected",
                 Text: "Anomalies were detected in the time series. Highlight these to the user.",
@@ -1107,7 +1103,7 @@ Goa-AI のスケジューリング、可視性、予算、リトライ、終端�
 
 - 汎用的な許可・拒否と能力フィルタリングには `Tags` を使用する
 - 計上と終端動作には `Bookkeeping` と `TerminalRun` を使用する
-- 結果ごとの失敗処理には `RetryHint` を使用する
+- 結果ごとの失敗処理には `ToolFailure` とその `Recovery` action を使用する
 - バッチごとの遷移には `SynthesizeAfterTools` などのプランナーフィールドを使用する
 
 ### BindTo
@@ -1236,7 +1232,7 @@ Tool("set_step_status", "ステップのステータスを更新", func() {
 - bookkeeping 呼び出しの `MaxToolCalls` コストはゼロで、連続失敗カウンタも変更しません。
 - モデルが生成した各 tool-call batch は原子的です。予算対象の全呼び出しが収まる場合は batch 全体を受け入れ、収まらない場合は batch 全体を拒否します。provider response から個々の呼び出しを除去することはありません。
 - 呼び出しと結果は durable な stream/run-log event として、また provider transcript 内に残ります。成功した bookkeeping 結果だけが、将来の compact な `ToolOutputs` から除外されます。
-- 失敗した bookkeeping 結果は、`RetryHint.AllowsRetry()` が true を返す場合にのみ修復ターンへ進みます。
+- 失敗した bookkeeping 結果は `ToolFailure.Recovery` に従って次の planner turn へ進みます。同じ call を修正する、その tool を使わずに replan する、または終了します。
 - 未知のツールは予算対象として扱われます。DSL で `Bookkeeping()` として宣言された（またはランタイムの `ToolSpec` で bookkeeping としてマークされた）ツールのみが免除されます。
 - bookkeeping だけのターンは、同一ターン内で解決する必要があります（`TerminalRun()`、`FinalResponse`、`FinalToolResult`、await/pause）。
 
@@ -1277,7 +1273,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         TimeBudget("2m")
         InterruptsAllowed(true)
@@ -1290,6 +1286,25 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+`RunPolicy` に `Thinking` を宣言し、`PlannerModelClient` を使う呼び出しの
+既定値を設定します。`Effort` は一度だけ指定します。読みやすい推論の要約を
+要求する場合は `Summaries()` を追加し、`none` 以外の対応する強度を選びます。
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+`Request.Thinking` が nil でない場合はポリシーより優先されます。
+選択できる強度と数値予算からの移行については、[推論の強度](../runtime/#thinking-effort)
+を参照してください。
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` は、暴走ループを防止し実行制限を強制するためのケイパビリティ上限を適用します。
@@ -1300,14 +1315,14 @@ Agent("chat", "Conversational runner", func() {
 RunPolicy(func() {
     DefaultCaps(
         MaxToolCalls(8),
-        MaxConsecutiveFailedToolCalls(3),
+        MaxRecoveryTurns(3),
     )
 })
 ```
 
 **MaxToolCalls(n)**: *予算対象のツール* について許可する最大呼び出し回数。超過した場合、ランタイムは中断します。DSL で `Bookkeeping()` として宣言されたツールはこの上限から免除され、`RemainingToolCalls` を消費しません。そのため、構造化されたステータス更新、進捗マーカー、終端コミットツールは常に実行可能です。
 
-**MaxConsecutiveFailedToolCalls(n)**: アボートするまでの最大連続失敗回数。無限の再試行ループを防ぎます。
+**MaxRecoveryTurns(n)**: ツール結果またはモデル回答が拒否された後に、プランナーを再実行できる最大回数を設定します。予算対象ツールが成功すると、この回数はリセットされます。上限到達後の最終処理呼び出しは `n` に含まれません。
 
 ### TimeBudget
 
@@ -1448,7 +1463,10 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### History
 
-`History(dsl)` は、各プランナー呼び出しの前にランタイムが会話履歴をどのように管理するかを定義します。履歴ポリシーは次を保持しつつ、メッセージ履歴を変換します:
+`History(dsl)` では、モデルリクエストごとの履歴の準備方法を定義します。
+モデルを呼ばずにメッセージを読む場合はポリシーが実行されません。
+詳細は[メッセージの準備](../runtime/#preparing-conversation-messages)を参照してください。
+履歴ポリシーは次を保持します。
 
 - 会話先頭のシステムプロンプト
 - 論理的なターン境界（ユーザー + アシスタント + ツール呼び出し/結果を 1 単位とする）
@@ -1481,7 +1499,7 @@ RunPolicy(func() {
 - `CompressAtTurns(n)` と `CompressAtMaxInputTokens(n)` は、いつ要約を実行するかを決めます。両方を設定した場合、どちらか一方の条件で圧縮が開始されます。
 - `KeepMaxTurns(n)` と `KeepMaxInputTokens(n)` は、要約後にどの最新の完全なターンを正確に残すかを決めます。両方を設定した場合、両方の上限が適用されます。
 
-トークン予算は、モデルごとに tokenization が異なるため、設定された履歴モデルで実行時に数えます。`KeepMaxInputTokens` はターンを切り詰めません。ランタイムは最新ターンから後ろ向きにたどり、予算に収まる完全なターンだけを保持します。
+token budget は tokenization が model 固有であるため、設定済み history model を通じて runtime が数えます。1 回の count には、保持する system message、候補となる完全な turn、現在 advertised されている tool が含まれます。`CompressAtMaxInputTokens` は exclusive です。request が threshold と同じなら収まり、それを超えると compression を開始します。`KeepMaxInputTokens` は turn を途中で切りません。runtime は最新 turn から逆向きに走査し、budget に収まる完全な turn だけを保持します。
 
 ```go
 RunPolicy(func() {
@@ -1503,7 +1521,7 @@ RunPolicy(func() {
 
 **HistoryModel の要件:**
 
-圧縮を使う場合、生成されるエージェント設定の `HistoryModel` フィールドに `model.Client` を渡す必要があります。ランタイムはこのクライアントを `ModelClassSmall` とともに使用して古いターンを要約し、トークン予算が設定されている場合は provider-visible request のトークン数も数えます。トークン予算による圧縮には、履歴モデルが exact count を返す `model.TokenCounter` を実装している必要があります。Bedrock アダプターは Bedrock の native `CountTokens` API でこれを実装しています:
+圧縮を使う場合、生成されるエージェント設定の `HistoryModel` field に `model.Client` を渡す必要があります。runtime はこの client を `ModelClassSmall` とともに使い、古い turn を要約し、token budget が設定されている場合は provider-visible request を count します。token-budget compression には正確な `model.TokenCounter` 対応が必要です。Bedrock は利用可能な場合 Runtime `CountTokens` を使いますが、structured-output request と Claude Opus 4.7、Sonnet 5、Mythos 5 では `model.ErrTokenCountingUnsupported` を返します。これらは AWS の別の Mantle endpoint を必要とします:
 
 ```go
 cfg := chat.ChatAgentConfig{
@@ -1586,7 +1604,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         Timing(func() {
             Budget("5m")
@@ -1612,7 +1630,7 @@ Goa-AI は、Goa サービス内で Model Context Protocol（MCP）サーバを�
 
 ### MCP
 
-`MCP(name, version, opts...)` は現在のサービスで MCP を有効化します。MCP プロトコルを通じてツール、リソース、プロンプトを公開するようサービスを構成します。
+`MCP(name, version)` は現在のサービスで MCP を有効化します。MCP プロトコルを通じてツール、リソース、プロンプトを公開するようサービスを構成します。
 
 
 **コンテキスト**: `Service` の内部
@@ -1622,7 +1640,10 @@ Service("calculator", func() {
     Description("Calculator MCP server")
 
     // MCP を使う例
-    MCP("calc", "1.0.0", ProtocolVersion("2025-06-18"))
+    MCP("calc", "1.0.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
 
     Method("add", func() {
         Payload(func() {
@@ -1639,18 +1660,11 @@ Service("calculator", func() {
 })
 ```
 
+URL 値には Goa 標準の `Param("payload_field:url_name")` マッピングを使います。ツールやプロンプトの引数に含めず、各メソッドの型と検証を維持します。[URL 値と属性のマッピング](../mcp-integration/#url-値と属性のマッピング)を参照してください。
+
 ### ProtocolVersion
 
-`ProtocolVersion(version)` は、サーバがサポートする MCP プロトコルバージョンを設定します。`MCP` に渡す設定関数を返します。
-
-**コンテキスト**: `MCP` へのオプション引数
-
-```go
-Service("calculator", func() {
-    // Specify protocol version as an option
-    MCP("calc", "1.0.0", ProtocolVersion("2025-06-18"))
-})
-```
+Goa-AI は一つのプロトコル改訂を実装します。`MCP(name, version)` はフレームワークの既定値を使い、`version` はサービス自身のバージョンを表します。DSL の `ProtocolVersion` オプションは削除されました。更新時はクライアントとサーバーを合わせて再生成してください。
 
 ### Tool (in Method Context)
 
@@ -1667,7 +1681,6 @@ Method("search", func() {
     })
     Result(func() {
         Attribute("results", ArrayOf(String), "Search results")
-        Required("results")
     })
     Tool("search", "Search documents by query")
 })
@@ -1708,11 +1721,9 @@ Agent("helper", "", func() {
 })
 ```
 
-### Resource と WatchableResource
+### Resource
 
 `Resource(name, uri, mimeType)` は、メソッドを MCP リソースプロバイダとしてマークします。
-
-`WatchableResource(name, uri, mimeType)` は、メソッドを購読可能リソースとしてマークします。
 
 **コンテキスト**: `Method` の内部（サービスは MCP が有効である必要があります）
 
@@ -1721,107 +1732,68 @@ Method("readme", func() {
     Result(String)
     Resource("readme", "file:///docs/README.md", "text/markdown")
 })
-
-Method("system_status", func() {
-    Result(func() {
-        Attribute("status", String, "Current system status")
-        Attribute("uptime", Int, "Uptime in seconds")
-        Required("status", "uptime")
-    })
-    WatchableResource("status", "status://system", "application/json")
-})
 ```
 
-### StaticPrompt と DynamicPrompt
+### ResourceTemplate, Prompt, ResourceCompletion, PromptCompletion, ToolContent
+
+`ResourceTemplate` は URI テンプレートを型付き読み取りメソッドに対応付けます。`Prompt` はメッセージを返すメソッドに対応付けます。`ResourceCompletion` と `PromptCompletion` は型付き引数候補を提供します。`ToolContent` は構造化結果と別に返すリッチコンテンツのフィールドを指定します。いずれも通常のサービスメソッドと同じ Goa 設計・生成の手順を使います。
+
+### SubscriptionSource と動的カタログ {#resourcesubscription}
+
+`SubscriptionSource()` は認可されたリソース、Task、カタログの変更を送るサーバーストリーミングメソッドを選びます。受け付けた選択を確認してから、終了まで変更を送ります。認証情報、scope、マップされた URL フィールド、ミドルウェアは通常の Goa の動作を保持します。生成コードは設定した監視メソッドからジョブを取得し、共有トランスポートが順序と対応を管理します。`ResourceSubscription()` を置き換え、互換エイリアスはありません。
+
+`ToolCatalog()` と `PromptCatalog()` は宣言された名前の認可済みページ、`ResourceCatalog()` と `ResourceTemplateCatalog()` は型付き記述子を返します。任意のカーソルでページングします。共通通知元は一覧変更を配信できますが固定カタログには通知を追加しません。`ResourceReader()` は一覧とは独立して正確な URI を読みます。
+
+### InputExchange
+
+`InputExchange(continuationField, outcomeField)` は任意の継続情報と必須の完了／入力要求ユニオンを結びます。Goa はフォームと回答デコーダーを生成し、完了分岐のみをツール結果にします。サービスは各ラウンドで整合性と認可を確認します。状態と回答はモデル引数に含めません。`BindTo` とレジストリでも利用できます。[追加入力](../mcp-integration/#additional-input-and-asynchronous-tasks)と[完全な宣言](https://github.com/goadesign/goa-ai/blob/main/docs/dsl.md#additional-input-from-mcp-methods)を参照してください。
+
+### TaskExchange
+
+`TaskExchange(read, answer, cancel)` は既存メソッドを永続ジョブのライフサイクルに結びます。作成は ID を返す前に処理を引き受け、取得は状態を示し、回答とキャンセルは意図を受理します。効果は後続の取得で確認します。生成器はメタデータと型変換を提供し、サービスと設定済みエンジンが完了を担当します。完了結果のみ履歴に追加します。[非同期 Task](../mcp-integration/#additional-input-and-asynchronous-tasks)と[ネイティブジョブ](https://github.com/goadesign/goa-ai/blob/main/docs/dsl.md#native-job-tools)を参照してください。
+
+### ToolUI、ToolVisibility、ToolMetadata
+
+`ToolUI(uri)` は同じサーバーの `ui://` HTML リソースを指定し、メディア型は `text/html;profile=mcp-app` です。`ToolVisibility("model")`、`ToolVisibility("app")`、または両方で caller を選び、省略時は両方を許可します。app 専用ツールはモデルのカタログに含めません。`ToolMetadata(field)` は完了結果の型付きホストデータをモデル出力から分離します。フレームワークがサーバー識別情報を付け、それを置き換えるフィールドを拒否します。ホストが権限と隔離を担当します。[Apps](../mcp-integration/#mcp-apps)を参照してください。
+
+### SkillCatalog、SkillLookup、ResourceDirectory
+
+`SkillCatalog()` と `SkillLookup()` は完全なページと正確な URI 検索を通常メソッドに結び、`ResourceReader()` が必要です。エントリーは URI、全 JSON frontmatter、安定マニフェストまたは文字列 `dynamic` のネイティブなタグなしユニオンを持ちます。安定ファイルは URI、SHA-256、生バイト数を宣言します。アダプターはファイルを取得せず公開前に検証します。
+
+任意の `ResourceDirectory()` は URI とカーソルで直下の子を列挙します。宣言された場合のみ機能を公開し、一覧はホストが保持するマニフェストを拡張しません。不明な URI は `invalid_params` を使います。ホストは出所とエントリーをコンテキストとともに保存し、`mcp.VerifySkillFile` で取得済み・キャッシュ済みファイルを検証し、有効化と実行の同意を管理します。検出はツール権限を与えません。[Skills](../mcp-integration/#mcp-skills)と[完全な契約](https://github.com/goadesign/goa-ai/blob/main/docs/mcp_skills.md)を参照してください。
+
+### StaticPrompt
 
 `StaticPrompt(name, description, messages...)` は静的プロンプトテンプレートを追加します。
 
-`DynamicPrompt(name, description)` は、メソッドを動的プロンプト生成器としてマークします。
-
-**コンテキスト**: `Service`（静的）または `Method`（動的）
+**コンテキスト**: `Service` の内部
 
 ```go
 Service("assistant", func() {
     MCP("assistant", "1.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
 
-    // Static prompt
     StaticPrompt("greeting", "Friendly greeting",
-        "system", "You are a helpful assistant",
+        "user", "You are a helpful assistant",
         "user", "Hello!")
-
-    // Dynamic prompt
-    Method("code_review", func() {
-        Payload(func() {
-            Attribute("language", String, "Programming language")
-            Attribute("code", String, "Code to review")
-            Required("language", "code")
-        })
-        Result(ArrayOf(Message))
-        DynamicPrompt("code_review", "Generate code review prompt")
-    })
 })
 ```
-
-### Notification と Subscription
-
-`Notification(name, description)` は、メソッドを MCP 通知送信者としてマークします。
-
-`Subscription(resourceName)` は、購読可能リソースのサブスクリプションハンドラとしてメソッドをマークします。
-
-**コンテキスト**: `Method` の内部（サービスは MCP が有効である必要があります）
-
-```go
-Method("progress_update", func() {
-    Payload(func() {
-        Attribute("task_id", String, "Task identifier")
-        Attribute("progress", Int, "Progress percentage (0-100)")
-        Required("task_id", "progress")
-    })
-    Notification("progress", "Task progress notification")
-})
-
-Method("subscribe_status", func() {
-    Payload(func() {
-        Attribute("uri", String, "Resource URI to subscribe to")
-        Required("uri")
-    })
-    Result(String)
-    Subscription("status") // Links to WatchableResource named "status"
-})
-```
-
-### SubscriptionMonitor
-
-`SubscriptionMonitor(name)` は、現在のメソッドをサブスクリプション更新の server-sent events（SSE）モニターとしてマークします。メソッドは購読変更イベントを接続クライアントへストリーミングします。
-
-**コンテキスト**: `Method` の内部（サービスは MCP が有効である必要があります）
-
-```go
-Method("watch_subscriptions", func() {
-    StreamingResult(func() {
-        Attribute("resource", String, "Resource URI that changed")
-        Attribute("event", String, "Event type (created, updated, deleted)")
-        Required("resource", "event")
-    })
-    SubscriptionMonitor("subscriptions")
-})
-```
-
-**SubscriptionMonitor を使う場面:**
-- クライアントがサブスクリプション変更のリアルタイム更新を必要とする
-- サブスクリプションイベントをプッシュする SSE エンドポイントを実装したい
-- リソース変更に反応するリアクティブ UI を構築したい
 
 ### 完全な MCP サーバ例
 
 ```go
 var _ = Service("assistant", func() {
-    Description("Full-featured MCP server example")
+    Description("MCP server example")
 
-    MCP("assistant", "1.0.0", ProtocolVersion("2025-06-18"))
+    MCP("assistant", "1.0.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
 
     StaticPrompt("greeting", "Friendly greeting",
-        "system", "You are a helpful assistant",
+        "user", "You are a helpful assistant",
         "user", "Hello!")
 
     Method("search", func() {
@@ -1832,7 +1804,6 @@ var _ = Service("assistant", func() {
         })
         Result(func() {
             Attribute("results", ArrayOf(String), "Search results")
-            Required("results")
         })
         Tool("search", "Search documents by query")
     })
@@ -1842,38 +1813,6 @@ var _ = Service("assistant", func() {
         Resource("readme", "file:///README.md", "text/markdown")
     })
 
-    Method("get_status", func() {
-        Result(func() {
-            Attribute("status", String)
-            Attribute("updated_at", String)
-        })
-        WatchableResource("status", "status://system", "application/json")
-    })
-
-    Method("subscribe_status", func() {
-        Payload(func() { Attribute("uri", String) })
-        Result(String)
-        Subscription("status")
-    })
-
-    Method("review_code", func() {
-        Payload(func() {
-            Attribute("language", String)
-            Attribute("code", String)
-            Required("language", "code")
-        })
-        Result(ArrayOf(Message))
-        DynamicPrompt("code_review", "Generate code review prompt")
-    })
-
-    Method("notify_progress", func() {
-        Payload(func() {
-            Attribute("task_id", String)
-            Attribute("progress", Int)
-            Required("task_id", "progress")
-        })
-        Notification("progress", "Task progress update")
-    })
 })
 ```
 
@@ -1973,7 +1912,6 @@ var MyTools = Toolset("my-tools", FromRegistry(CorpRegistry, "data-tools"))
 // With additional configuration
 var ConfiguredTools = Toolset(FromRegistry(CorpRegistry, "data-tools"), func() {
     Version("1.2.3")
-    Tags("data", "etl")
 })
 ```
 
@@ -1988,6 +1926,12 @@ var PinnedTools = Toolset("stable-tools", FromRegistry(CorpRegistry, "data-tools
     Version("1.2.3")
 })
 ```
+
+名前付き `Toolset(FromRegistry(...))` を `Use` で利用するか、`Registry` 全体を直接利用できます。`Use` 内に `Deferred()` を追加するとネイティブ検索を使います。生成済みエージェントは各計画アクティビティで現在の契約を1回解決します。構築済みの分散レジストリと Pulse クライアントを `rt.RegisterRegistry` で接続します。`Definition()` と `NewClient(rt)` にカタログ引数はありません。
+
+プロバイダーは確認、ページネーション、フィールド情報、サーバー専用データを含む `ToolSchemas()` を公開します。動的なサービスツールは保存済み契約を使い、エージェント・制御連携はコンパイル済みのままです。名前付きソースは存在し、指定版と一致する必要があります。レジストリ全体は空でも有効です。重複・重なりのある利用やレジストリ参照内のインライン・エクスポート宣言は拒否されます。
+
+現在のソース解決、生成済み契約、プロバイダー動作、移行については[ツール検索と動的カタログ](../tool-search/)を参照してください。
 
 ### PublishTo
 

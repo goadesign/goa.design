@@ -67,17 +67,17 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 	var RegistryClusterSystem = SoftwareSystem("Registry Cluster", "Multi-node registry cluster", func() {
 		Container("Registry 1", "gRPC server handling discovery and invocation", "Registry", func() {
 			Tag("goa")
-			Uses("Shared State", "Pulse streams, replicated maps")
+			Uses("Shared State", "Pulse streams, catalog state")
 		})
 
 		Container("Registry 2", "gRPC server handling discovery and invocation", "Registry", func() {
 			Tag("goa")
-			Uses("Shared State", "Pulse streams, replicated maps")
+			Uses("Shared State", "Pulse streams, catalog state")
 		})
 
 		Container("Registry N", "gRPC server handling discovery and invocation", "Registry", func() {
 			Tag("goa")
-			Uses("Shared State", "Pulse streams, replicated maps")
+			Uses("Shared State", "Pulse streams, catalog state")
 		})
 
 		Container("Shared State", "Toolset registrations, health, streams", "Redis", func() {
@@ -217,6 +217,95 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 	})
 
 	// =========================================================================
+	// Chorus Architecture Diagram - Multi-agent coordination over MCP and Pulse
+	// =========================================================================
+
+	var _ = SoftwareSystem("Coding Agents", "Coding sessions that share channels and send direct messages", func() {
+		External()
+		Tag("Application")
+		Uses("Chorus/Chorus Server", "Calls who, join, leave, send, and read")
+		Uses("Chorus/Chorus CLI", "Starts watches and receives printed messages")
+	})
+
+	var _ = SoftwareSystem("Browser & Local Tools", "People and local apps following work in the swarm", func() {
+		External()
+		Tag("Application")
+		Uses("Chorus/Chorus Server", "Reads activity, posts messages, and marks history seen")
+	})
+
+	var _ = SoftwareSystem("Herdr Core", "Runs local agent terminals and reports their status", func() {
+		External()
+		Tag("Application")
+	})
+
+	var ChorusArchSystem = SoftwareSystem("Chorus", "Multi-agent coordination over MCP and Pulse", func() {
+		Container("Chorus CLI", "Waits for unread messages in the background and prints them", "Go", func() {
+			Tag("Application")
+			Uses("Chorus/Chorus Server", "Collects unread messages and confirms them after printing")
+		})
+
+		Container("Chorus Server", "Serves MCP tools, watch requests, and the dashboard", "Goa-AI & Pulse", func() {
+			Tag("Application")
+			Uses("Herdr Core", "Labels terminals, checks running programs, and wakes idle agents", func() { Tag("async") })
+			Uses("Swarm Control Plane", "Shares presence, subscriptions, pins, and read positions", func() { Tag("async") })
+			Uses("Message Streams", "Stores posts and reads unread messages")
+			Uses("Publication Lock", "Orders posts, watch confirmations, and dashboard acknowledgements")
+		})
+
+		Container("Swarm Control Plane", "Replicates swarm state, including agent and dashboard read positions", "Redis & Pulse rmap", func() {
+			Tag("Storage")
+		})
+
+		Container("Message Streams", "Retains recent channel and direct messages", "Redis Streams & Pulse streaming", func() {
+			Tag("Stream")
+		})
+
+		Container("Publication Lock", "One lease per channel or direct-message inbox", "Redis & Pulse semaphore", func() {
+			Tag("Storage")
+		})
+	})
+
+	// =========================================================================
+	// Highbay Architecture Diagram - Contract-driven multi-agent control plane
+	// =========================================================================
+
+	var HighbayArchSystem = SoftwareSystem("Highbay", "Agentic control plane for Goa and Goa-AI services", func() {
+		Container("Architect", "Drafts outcomes, Story flows, C4 model, contracts, and design doc", "MCP Client", func() {
+			Tag("highbay")
+			Uses("Highbay Server", "init_project, update_draft, refresh_story, propose_change", func() { Tag("highbay-sync") })
+		})
+
+		Container("Skeptic", "Reviews proposals independently without editing the design", "MCP Client", func() {
+			Tag("highbay")
+			Uses("Highbay Server", "get_studio_snapshot, submit_design_review", func() { Tag("highbay-sync") })
+		})
+
+		Container("Browser Workspace", "Person writes requests, settles Decisions, walks flows, and merges", "/views UI", func() {
+			Tag("highbay")
+			Uses("Highbay Server", "request, answer, agree, approve, merge", func() { Tag("highbay-sync") })
+		})
+
+		Container("Highbay Server", "Role-scoped control plane, code generator, and build coordinator", "Goa-AI MCP & HTTP", func() {
+			Tag("highbay")
+			Uses("Tester", "Flow test assignment & suite check (.highbay-tests)", func() { Tag("highbay-async") })
+			Uses("Builders", "Agreed base commit, generate_code & Docker check (.highbay-build)", func() { Tag("highbay-async") })
+			Uses("Verifier", "Runs accepted eval/ suite against candidate binaries", func() { Tag("highbay-sync") })
+		})
+
+		Container("Tester", "Authors scenario checks in eval/ without touching service code", "MCP Client", func() {
+			Tag("highbay")
+		})
+
+		Container("Builders", "Implement service handlers against locked Goa contracts", "MCP Clients", func() {
+			Tag("highbay")
+		})
+
+		Container("Verifier", "Compiles digest-pinned binaries and executes Goa-AI eval suite", "Process Group", func() {
+			Tag("highbay-verifier")
+		})
+	})
+
+	// =========================================================================
 	// Views
 	// =========================================================================
 
@@ -287,6 +376,47 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 			AutoLayout(RankLeftRight)
 		})
 
+		ContainerView(ChorusArchSystem, "ChorusArchitecture", "How agents and people use Chorus and how it stores messages and read positions", func() {
+			Add("Coding Agents")
+			Add("Browser & Local Tools")
+			Add("Herdr Core")
+			Add("Chorus CLI")
+			Add("Chorus Server")
+			Add("Swarm Control Plane")
+			Add("Message Streams")
+			Add("Publication Lock")
+			SystemBoundariesVisible()
+			AutoLayout(RankLeftRight)
+		})
+
+		ContainerView(HighbayArchSystem, "HighbayArchitecture", "Highbay contract-driven control plane and independent verification", func() {
+			Add("Architect")
+			Add("Skeptic")
+			Add("Browser Workspace")
+			Add("Highbay Server")
+			Add("Tester")
+			Add("Builders")
+			Add("Verifier")
+			AutoLayout(RankLeftRight)
+		})
+
 		ApplyGoaStyles()
+		Styles(func() {
+			// Give the diagram readable colors when it is opened as its own SVG.
+			ElementStyle("Application", func() {
+				Background("#24509a")
+				Color("#ffffff")
+			})
+			ElementStyle("Storage", func() {
+				Background("#58418a")
+				Color("#ffffff")
+				Shape(ShapeCylinder)
+			})
+			ElementStyle("Stream", func() {
+				Background("#126366")
+				Color("#ffffff")
+				Shape(ShapePipe)
+			})
+		})
 	})
 })

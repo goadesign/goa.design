@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: Referencia DSL
-weight: 2
-description: "Referencia completa de las funciones DSL de Goa-AI: agentes, toolsets, políticas e integración MCP."
+weight: 90
+description: "Referencia del DSL en Go de Goa-AI: Agents, Toolsets, BindTo, BoundedResult, Confirmation, RunPolicy, Completions y MCP."
 llm_optimized: true
 aliases:
 ---
@@ -19,7 +20,6 @@ Este documento proporciona una referencia completa de las funciones DSL de Goa-A
 | `Use`                                                   | Agent                    | Declara el consumo de un toolset                                                                                   |
 | `Export`                                                | Agent, Service           | Expone toolsets a otros agentes                                                                                    |
 | `AgentToolset`                                          | Argumento de Use         | Referencia a un toolset de otro agente                                                                             |
-| `UseAgentToolset`                                       | Agent                    | Alias de AgentToolset + Use                                                                                        |
 | `Passthrough`                                           | Tool (dentro de Export)  | Reenvío determinista al método del servicio                                                                        |
 | `DisableAgentDocs`                                      | API                      | Desactiva la generación de AGENTS_QUICKSTART.md                                                                    |
 | **Funciones de Toolset**                                |                          |                                                                                                                    |
@@ -37,9 +37,9 @@ Este documento proporciona una referencia completa de las funciones DSL de Goa-A
 | `AudienceInternal`                                      | ServerData               | Marca los datos de servidor como adjunto de composición interna                                                    |
 | `AudienceEvidence`                                      | ServerData               | Marca los datos de servidor como procedencia o evidencia de auditoría                                              |
 | `BoundedResult`                                         | Tool                     | Declara un contrato de resultado acotado propiedad del runtime; un sub-DSL opcional puede declarar los campos de cursor de paginación |
-| `Cursor`                                                | BoundedResult            | Declara qué campo del payload lleva la referencia de continuación del runtime (opcional)                           |
-| `NextCursor`                                            | BoundedResult            | Declara el nombre del campo de resultado proyectado para la referencia de continuación de la siguiente página (opcional) |
-| `Idempotent`                                            | Tool                     | Marca la herramienta como idempotente dentro de una transcripción de ejecución; habilita la de-duplicación segura entre transcripciones para llamadas idénticas |
+| `Cursor`                                                | BoundedResult            | Declara qué campo del payload lleva el cursor opaco de la página siguiente (opcional)                              |
+| `ContinueWith`                                          | BoundedResult            | Delega la paginación mecánica a una acción hermana cuyo cursor enlaza el runtime                                    |
+| `NextCursor`                                            | BoundedResult            | Declara el nombre del campo de resultado proyectado para el cursor de la página siguiente (opcional)               |
 | `Tags`                                                  | Tool, Toolset            | Adjunta etiquetas de metadatos                                                                                     |
 | `Meta`                                                  | Tool                     | Adjunta metadatos de diseño inertes y con nombre, emitidos en `ToolSpec.Meta`                                      |
 | `BindTo`                                                | Tool                     | Vincula la herramienta a un método del servicio                                                                    |
@@ -54,7 +54,7 @@ Este documento proporciona una referencia completa de las funciones DSL de Goa-A
 | `RunPolicy`                                             | Agent                    | Configura las restricciones de ejecución                                                                           |
 | `DefaultCaps`                                           | RunPolicy                | Establece los límites de recursos                                                                                  |
 | `MaxToolCalls`                                          | DefaultCaps              | Número máximo de invocaciones de herramienta                                                                       |
-| `MaxConsecutiveFailedToolCalls`                         | DefaultCaps              | Número máximo de fallos consecutivos                                                                               |
+| `MaxRecoveryTurns`                                     | DefaultCaps              | Máximo de nuevas llamadas al planificador después de una salida rechazada                                           |
 | `TimeBudget`                                            | RunPolicy                | Límite simple de tiempo real                                                                                       |
 | `Timing`                                                | RunPolicy                | Configuración fina de timeouts                                                                                     |
 | `Budget`                                                | Timing                   | Presupuesto global de la ejecución                                                                                 |
@@ -73,17 +73,11 @@ Este documento proporciona una referencia completa de las funciones DSL de Goa-A
 | `OnMissingFields`                                       | RunPolicy                | Comportamiento de validación                                                                                       |
 | **Funciones MCP**                                       |                          |                                                                                                                    |
 | `MCP`                                                   | Service                  | Habilita el soporte MCP                                                                                            |
-| `ProtocolVersion`                                       | Opción de MCP            | Establece la versión del protocolo MCP                                                                             |
 | `Tool`                                                  | Method                   | Marca un método como herramienta MCP en un servicio con MCP habilitado                                             |
 | `Toolset(FromMCP(...))`                                 | Top-level                | Declara un toolset derivado de MCP respaldado por Goa                                                              |
 | `Toolset("name", FromExternalMCP(...), func() { ... })` | Top-level                | Declara un toolset MCP externo con esquemas en línea                                                               |
 | `Resource`                                              | Method                   | Marca el método como recurso MCP                                                                                   |
-| `WatchableResource`                                     | Method                   | Marca el método como recurso suscribible                                                                           |
 | `StaticPrompt`                                          | Service                  | Añade una plantilla de prompt estática                                                                             |
-| `DynamicPrompt`                                         | Method                   | Marca el método como generador de prompts                                                                          |
-| `Notification`                                          | Method                   | Marca el método como emisor de notificaciones                                                                      |
-| `Subscription`                                          | Method                   | Marca el método como manejador de suscripciones                                                                    |
-| `SubscriptionMonitor`                                   | Method                   | Monitor SSE para suscripciones                                                                                     |
 | **Funciones de Registry**                               |                          |                                                                                                                    |
 | `Registry`                                              | Top-level                | Declara una fuente de registry                                                                                     |
 | `URL`                                                   | Registry                 | Establece el endpoint del registry                                                                                 |
@@ -101,15 +95,18 @@ Este documento proporciona una referencia completa de las funciones DSL de Goa-A
 | `Attribute`                                             | Args, Return, ServerData | Define un campo del esquema (uso general)                                                                          |
 | `Field`                                                 | Args, Return, ServerData | Define un campo proto numerado (gRPC)                                                                              |
 | `Required`                                              | Esquema                  | Marca los campos como obligatorios                                                                                 |
-| `Example`                                               | Esquema                  | Adjunta un ejemplo explícito; los ejemplos raíz de payload de herramienta declarados se convierten en ejemplos nativos del proveedor y pistas de reintento |
+| `Example`                                               | Esquema                  | Adjunta un ejemplo explícito; los ejemplos raíz de payload de herramienta declarados se convierten en ejemplos nativos del proveedor y evidencia estructurada de corrección |
 
 ### DSL de evaluaciones
 
-`goa.design/goa-ai/eval/dsl` es un DSL de nivel superior independiente.
-`Suite` contiene escenarios y calibraciones; `Scenario`, `Description`,
-`Input`, `Tags` y `Timeout` definen casos inmutables; `Calibration`, `Answer`,
-`Claim` y `Want` prueban el juez semántico. Consulta [Evaluaciones generadas](evaluations/)
-para los contratos de hooks y runtime.
+`goa.design/goa-ai/eval/dsl` añade suites de evaluación al diseño Goa v3 de
+una aplicación. `Suite` declara una suite en el nivel superior del diseño o
+dentro de `Agent`; `Scenario` declara un caso; `Input` declara el valor tipado
+que recibe el hook generado. `Description` y `Timeout` de Goa v3 junto con
+`Tags` de Goa-AI completan cada caso. El runner se
+encarga de seleccionar IDs y etiquetas, limitar la concurrencia y verificar el
+juez semántico con cuatro ejemplos antes de evaluar respuestas. Consulta
+[Evaluaciones generadas](evaluations/) para los contratos de hooks y ejecución.
 
 ### Ejemplos de payload de herramientas
 
@@ -127,15 +124,32 @@ raíz; Bedrock transmite los campos de Anthropic mediante
 generados o sintetizados nunca se promocionan a ejemplos de proveedor de nivel
 superior.
 
-## Gestión de prompts (ruta de integración v1)
+## Prompts {#gestión-de-prompts-ruta-de-integración-v1}
 
-Goa-AI v1 **no** requiere un DSL dedicado para prompts (`Prompt(...)`, `Prompts(...)`).
-La gestión de prompts se impulsa actualmente desde el runtime:
+Declara los prompts en el diseño para que `goa gen` compruebe cada plantilla con
+sus argumentos y genere funciones de renderizado tipadas. Consulta
+[Gestión de prompts](../prompt-management/) (y su
+[requisito de versión](../prompt-management/#version-prerequisite)) para ver
+cómo funcionan los overrides, los scopes, el restablecimiento y los registros de
+prompt por solicitud en runtime.
+
+| Función | Contexto | Propósito |
+| --- | --- | --- |
+| `SystemPrompt(args ...any)` | Dentro de `Agent` | Declara el prompt de sistema base del agente (`<service>.<agent>.system`, rol `"system"`) como cadena estática, plantilla con clausura DSL o clausura DSL |
+| `Prompt(name, args ...any)` | Dentro de `Agent` o `Service` | Declara un prompt componible (`<service>.<agent>.<name>` o `<service>.<name>`); dentro de un `Method` con MCP habilitado, `Prompt(name, description)` expone una capacidad MCP `prompts/get` |
+| `Template(source)` | Dentro de `Prompt` o `SystemPrompt` | Define la plantilla Go `text/template` validada contra `Args` en tiempo de compilación y en runtime (incluyendo `{{ render "<prompt-id>" . }}`) |
+| `Role(role)` | Dentro de `Prompt` | Define el rol del prompt (`"system"`, `"user"`, `"tool"` o `"synthesis"`; por defecto `"user"`) |
+| `Args(dsl)` | Dentro de `Prompt` o `SystemPrompt` | Declara los argumentos de entrada estructurados (`Attribute`, `Field`, `Required`) usados para validar los campos de la plantilla y generar `<Name>PromptArgs` |
+
+Para cada agente que declara prompts, `goa gen` genera `gen/<service>/agents/<agent>/prompts.go` con `SystemPromptID` / `Prompt<Name>ID`, `SystemPromptArgs` / `<Name>PromptArgs`, `PromptSpecSystem()` / `PromptSpec<Name>()`, `PromptSpecs()`, `RegisterPrompts(reg)`, `RenderSystemPrompt` / `Render<Name>Prompt` y `RenderSystemPromptWithRegistry` / `Render<Name>PromptWithRegistry`. Para prompts a nivel de servicio, `goa gen` genera los mismos helpers en `gen/<service>/prompts/prompts.go`.
+
+Los prompts registrados a mano en `runtime.PromptRegistry` siguen funcionando:
 
 - Registra las specs de prompt base en `runtime.PromptRegistry`.
 - Configura sobrescrituras con alcance mediante `runtime.WithPromptStore(...)`.
 - Renderiza prompts desde los planners usando `PlannerContext.RenderPrompt(...)`.
-- Adjunta la procedencia del prompt renderizado a las llamadas al modelo con `model.Request.PromptRefs`.
+- Pon todas las versiones de prompt que usó un renderizado, `content.Refs`, en la
+  `model.Request` que usa el texto.
 
 Para los flujos agent-as-tool, mapea los IDs de herramientas a IDs de prompt usando opciones del runtime como
 `runtime.WithPromptSpec(...)` en los registros agent-tool.
@@ -265,7 +279,7 @@ var _ = Service("orchestrator", func() {
         RunPolicy(func() {
             DefaultCaps(
                 MaxToolCalls(8),
-                MaxConsecutiveFailedToolCalls(3),
+                MaxRecoveryTurns(3),
             )
             TimeBudget("2m")
         })
@@ -323,21 +337,25 @@ comenzar con una letra o un dígito.
 
 `goa gen` emite un paquete en `gen/<service>/completions` con:
 
-- esquemas de resultado generados y tipos Go tipados
-- codecs JSON generados y helpers de validación
-- valores tipados `completion.Spec`
-- helpers `Complete<Name>(ctx, client, req)` generados
-- helpers `StreamComplete<Name>(ctx, client, req)` y `Decode<Name>Chunk(...)`
-generados
+- tipos de resultado y de unión tipados
+- esquemas privados y codecs generados
+- helpers públicos `Complete<Name>(ctx, client, req)`
+- helpers tipados `StreamComplete<Name>(ctx, client, req)`
+- `<Name>Example()` cuando el resultado raíz tiene un `Example(...)` escrito
 
-Los helpers unary decodifican la respuesta final del asistente directamente. Los helpers
-de streaming se mantienen sobre la superficie cruda `model.Streamer`: los chunks
-`completion_delta` son solo vista previa, exactamente un chunk final `completion` es
-canónico, y `Decode<Name>Chunk(...)` decodifica solo ese payload final.
+Los helpers unarios decodifican directamente la respuesta aceptada del asistente
+y exponen la respuesta exacta del proveedor mediante `Response.ModelResponse`.
+Los helpers de streaming devuelven `completion.Streamer[T]`: `Recv` entrega
+fragmentos de previsualización y `Value()` solo está disponible después de que
+el stream termine correctamente y se valide. No hay un decodificador público
+para chunks sin comprobar.
 
 Los helpers de completion generados rechazan las solicitudes con herramientas habilitadas y
 las `StructuredOutput` suministradas por el llamador. Los proveedores que no implementan
 salida estructurada fallan explícitamente con `model.ErrStructuredOutputUnsupported`.
+Una salida unaria o en streaming no válida devuelve un
+`planner.OutputContractError` no reintentable sin realizar una petición de
+corrección al modelo.
 El esquema generado sigue siendo el contrato de servicio canónico; los adaptadores de modelo
 pueden normalizarlo para la decodificación restringida específica del proveedor, pero deben rechazar
 los proveedores que no puedan representar el contrato declarado.
@@ -463,15 +481,6 @@ Agent("planner", func() {
 // Agent B uses Agent A's tools
 Agent("orchestrator", func() {
     Use(AgentToolset("service", "planner", "planning.tools"))
-})
-```
-
-**Alias**: `UseAgentToolset(service, agent, toolset)` es un alias que combina `AgentToolset` con `Use` en una sola llamada. Prefiere `AgentToolset` en diseños nuevos; el alias existe para mejorar la legibilidad en algunas bases de código.
-
-```go
-// Equivalent to Use(AgentToolset("service", "planner", "planning.tools"))
-Agent("orchestrator", func() {
-    UseAgentToolset("service", "planner", "planning.tools")
 })
 ```
 
@@ -640,7 +649,7 @@ Los server-data tipo timeline suelen proyectarse en tarjetas, gráficos, tablas 
 
 **Parámetros:**
 
-- `kind`: Un identificador de cadena para el tipo de server-data (p. ej., `"atlas.time_series"`, `"atlas.control_narrative"`, `"aura.evidence"`). Esto permite a los consumidores identificar y manejar distintas proyecciones de server-data apropiadamente.
+- `kind`: Un identificador de cadena para el tipo de server-data (p. ej., `"metrics.time_series"`, `"control.narrative"`, `"audit.evidence"`). Esto permite a los consumidores identificar y manejar distintas proyecciones de server-data apropiadamente.
 - `val`: La definición del esquema, siguiendo los mismos patrones que `Args` y `Return`: una función con llamadas `Attribute()`, un tipo de usuario de Goa o un tipo primitivo.
 
 **Enrutamiento por audiencia (`Audience`*):**
@@ -654,12 +663,12 @@ Cada entrada `ServerData` declara una audiencia que los consumidores posteriores
 Configura la audiencia dentro del bloque DSL `ServerData`:
 
 ```go
-ServerData("atlas.time_series.chart_points", TimeSeriesServerData, func() {
+ServerData("metrics.time_series.chart_points", TimeSeriesServerData, func() {
     AudienceInternal()
     FromMethodResultField("chart_sidecar")
 })
 
-ServerData("aura.evidence", ArrayOf(Evidence), func() {
+ServerData("audit.evidence", ArrayOf(Evidence), func() {
     AudienceEvidence()
     FromMethodResultField("evidence")
 })
@@ -686,7 +695,7 @@ Tool("get_time_series", "Get time series data", func() {
         Attribute("max_value", Float64, "Maximum value in range")
         Required("summary", "count")
     })
-    ServerData("atlas.time_series", func() {
+    ServerData("metrics.time_series", func() {
         Attribute("data_points", ArrayOf(TimeSeriesPoint), "Full time series data")
         Attribute("metadata", MapOf(String, String), "Additional metadata")
         Required("data_points")
@@ -714,7 +723,7 @@ Tool("get_metrics", "Get device metrics", func() {
         Attribute("point_count", Int, "Number of data points")
         Required("summary", "point_count")
     })
-    ServerData("atlas.metrics", TimeSeriesServerData)
+    ServerData("metrics.query", TimeSeriesServerData)
 })
 ```
 
@@ -747,7 +756,7 @@ Campos canónicos visibles para el modelo:
 - `truncated` (obligatorio, `Boolean`)
 - `total` (opcional, `Int`)
 - `refinement_hint` (opcional, `String`)
-- `next_cursor` (opcional, `String`) cuando se declara mediante `NextCursor(...)`; es una referencia de continuación del runtime, no el cursor del proveedor
+- `next_cursor` (opcional, `String`) cuando `NextCursor(...)` se expone mediante un contrato `Cursor` directo
 
 `BoundedResult` es la única fuente de verdad para ese contrato:
 
@@ -756,13 +765,14 @@ Campos canónicos visibles para el modelo:
 - las ejecuciones acotadas exitosas deben establecer `planner.ToolResult.Bounds`
 - el runtime proyecta bounds propiedad del proveedor en el JSON `tool_result` codificado, los datos de plantilla de result-hint,
 los hooks y los eventos de stream
-- para herramientas paginadas por cursor, el `next_cursor` visible para el modelo es una referencia corta ligada al run, la sesión y la herramienta; el cursor del proveedor permanece privado en el historial del runtime
+- `ContinueWith` mantiene el cursor fuera del contrato del modelo y ofrece una acción sin argumentos solo mientras una única cabeza activa de la cadena pueda continuar; la correspondencia exacta del cursor avanza las páginas secuenciales. Las llamadas fuente en paralelo siguen siendo válidas, pero varias cabezas activas hacen que la continuación sin argumentos no esté disponible. Para herramientas de agentes exportadas, `ContinueWith` publica una única operación compuesta tanto para la consulta inicial como para las páginas siguientes (los callers directos proporcionan los argumentos de página declarados, mientras que los agentes reciben acciones temporales sin argumentos vinculadas a la consulta exacta, y las plantillas de pistas de llamada/resultado seleccionan la rama de consulta o de página mediante `.Args`)
+- `Cursor` directo expone el cursor opaco del proveedor en `next_cursor`
 
 ```go
 Tool("list_devices", "List devices with pagination", func() {
     Args(func() {
         Attribute("site_id", String, "Site identifier")
-        Attribute("cursor", String, "Runtime continuation reference returned by the previous page")
+        Attribute("cursor", String, "Cursor opaco de la página siguiente devuelto por la página anterior")
         Required("site_id")
     })
     Return(func() {
@@ -823,9 +833,8 @@ Cuando se ejecuta una herramienta acotada:
 
 1. El runtime valida que una herramienta acotada exitosa devolvió `planner.ToolResult.Bounds`.
 2. El runtime fusiona esos bounds en el JSON emitido utilizando los nombres JSON visibles para el modelo generados desde `BoundedResult(...)`.
-   Cuando `Bounds.NextCursor` está presente, el `next_cursor` emitido es una referencia corta de continuación.
-3. La llamada siguiente contiene únicamente esa referencia. El runtime verifica su vigencia y alcance, restaura los argumentos originales e inyecta el cursor privado del proveedor. El cursor permanece como estado privado del runtime; planners, hooks,
-  streams y UIs reciben los bounds visibles para el modelo.
+3. Con `ContinueWith`, el cursor permanece en el runtime y la acción vacía se ofrece solo para una cabeza activa inequívoca de la cadena.
+4. Con `Cursor` directo, `Bounds.NextCursor` se emite en `next_cursor` y el modelo proporciona ese valor opaco en la siguiente llamada.
 
 Las herramientas pueden incluir un título de visualización usando la función estándar del DSL `Title()`:
 
@@ -836,33 +845,6 @@ Tool("web_search", "Search the web", func() {
 })
 ```
 
-### Idempotent
-
-`Idempotent()` marca la herramienta actual como idempotente *dentro de una transcripción de ejecución*.
-Cuando se establece, los runtimes/planners pueden tratar las llamadas repetidas a la herramienta con argumentos idénticos
-como redundantes y evitar ejecutarlas una vez que ya exista un resultado exitoso en
-la transcripción.
-
-**Contexto**: Dentro de `Tool`
-
-**Cuándo usar**
-
-Usa `Idempotent()` solo cuando el resultado de la herramienta sea una función pura de sus argumentos
-durante el tiempo de vida de una transcripción de ejecución (por ejemplo, recuperar una sección de documentación
-por identificador estable).
-
-**Cuándo no usar**
-
-No marques herramientas como idempotentes cuando su resultado dependa de un estado externo cambiante
-pero el payload de la herramienta no lleve un parámetro de tiempo/versión (por ejemplo,
-"obtener modo actual" u "obtener estado actual" sin una entrada `as_of`).
-
-**Generación de código**
-
-Cuando una herramienta se marca como `Idempotent()`, codegen emite la etiqueta
-`goa-ai.idempotency=transcript` en las `tools.ToolSpec.Tags` generadas. Esta
-etiqueta es consumida por los runtimes/planners que implementan de-duplicación consciente de la transcripción.
-
 ### Confirmation
 
 `Confirmation(dsl)` declara que una herramienta debe ser aprobada explícitamente fuera de banda antes de
@@ -870,9 +852,11 @@ ejecutarse. Está destinada a herramientas **sensibles para el operador** (escri
 
 **Contexto**: Dentro de `Tool`
 
-En tiempo de generación, Goa-AI registra la política de confirmación en la tool spec generada. En tiempo de ejecución, el
-workflow emite una solicitud de confirmación usando `AwaitConfirmation` y ejecuta la herramienta solo después de que se
-proporcione una aprobación explícita.
+En tiempo de generación, Goa-AI registra la política de confirmación en la tool
+spec generada. En tiempo de ejecución, el workflow termina con un
+`RunSuspension` cuyo primer elemento pendiente contiene la solicitud. El
+workflow de continuación ejecuta la herramienta solo después de que el llamador
+envíe una aprobación explícita mediante `AgentClient.Continue`.
 
 Ejemplo mínimo:
 
@@ -882,17 +866,19 @@ Tool("dangerous_write", "Write a stateful change", func() {
     Return(DangerousWriteResult)
     Confirmation(func() {
         Title("Confirm change")
-        PromptTemplate(`Approve write: set {{ .Key }} to {{ .Value }}`)
-        DeniedResultTemplate(`{"summary":"Cancelled","key":"{{ .Key }}"}`)
+        PromptTemplate(`Approve write: set {{ .key }} to {{ json .value }}`)
+        DeniedResultTemplate(`{"summary":"Cancelled","key":{{ json .key }}}`)
     })
 })
 ```
 
 Notas:
 
-- El runtime posee cómo se solicita la confirmación. El protocolo de confirmación integrado utiliza un
-`AwaitConfirmation` dedicado y una llamada de decisión `ProvideConfirmation`. Consulta la guía de Runtime para los
-payloads esperados y el flujo de ejecución.
+- El runtime posee cómo se solicita la confirmación. Muestra el primer elemento
+  pendiente cuando su tipo sea `confirmation` y pasa un
+  `api.PendingInputResponse{Confirmation: ...}` a `AgentClient.Continue`.
+  Consulta la guía de Runtime para los payloads esperados y el flujo de
+  ejecución.
 - Las plantillas de confirmación (`PromptTemplate` y `DeniedResultTemplate`) son cadenas de `text/template` de Go
 ejecutadas con `missingkey=error`. Además de las funciones de plantilla estándar (p. ej., `printf`),
 Goa-AI provee:
@@ -904,6 +890,8 @@ Goa-AI provee:
 ### CallHintTemplate y ResultHintTemplate
 
 `CallHintTemplate(template)` y `ResultHintTemplate(template)` configuran plantillas de visualización para las invocaciones y resultados de las herramientas. Las plantillas son cadenas de Go text/template renderizadas con valores Go tipados para producir pistas concisas mostradas durante y tras la ejecución.
+
+Para una unión generada, selecciona la rama con `Kind` y lee su valor tipado con `Value`: `{{if eq .Choice.Kind "complete"}}{{with .Choice.Value}}{{.Reference}}{{end}}{{end}}`. Una selección no válida detiene la plantilla. `Value` conserva las cadenas vacías, cero y false; usa `Kind` para determinar qué rama está presente. Los métodos tipados `AsX` devuelven `(value, bool)` al código Go y no pueden llamarse desde plantillas Go.
 
 **Contexto**: Dentro de `Tool`
 
@@ -1098,7 +1086,7 @@ Para recordatorios que dependen de condiciones en tiempo de ejecución, usa la A
 func (p *MyPlanner) PlanResume(ctx context.Context, input *planner.PlanResumeInput) (*planner.PlanResult, error) {
     // Add a dynamic reminder based on tool results
     for _, tr := range input.ToolOutputs {
-        if tr.Name != "get_time_series" || tr.Error != nil {
+        if tr.Name != "get_time_series" || tr.Failure != nil {
             continue
         }
         result, err := specs.UnmarshalGetTimeSeriesResult(tr.Result)
@@ -1162,7 +1150,7 @@ Mantén canónicos los contratos integrados:
 
 - usa `Tags` para filtrado genérico de allow/deny y capacidades,
 - usa `Bookkeeping` y `TerminalRun` para contabilidad y comportamiento terminal,
-- usa `RetryHint` para el tratamiento de fallos por resultado,
+- usa `ToolFailure` y su acción `Recovery` para tratar cada resultado fallido,
 - usa campos del planner como `SynthesizeAfterTools` para transiciones por lote.
 
 ### BindTo
@@ -1284,7 +1272,9 @@ Tool("set_step_status", "Update step status", func() {
 - Las llamadas de bookkeeping aportan coste cero a `MaxToolCalls` y no cambian el contador de fallos consecutivos.
 - Cada lote de llamadas a herramientas creado por el modelo es atómico. El runtime admite el lote completo cuando caben todas las llamadas presupuestadas o rechaza el lote completo cuando no caben. Nunca elimina llamadas individuales de la respuesta del proveedor.
 - Las llamadas y resultados permanecen como eventos duraderos del stream/run log y en la transcripción del proveedor. Los resultados correctos de bookkeeping se omiten únicamente de los `ToolOutputs` compactos futuros.
-- Un resultado de bookkeeping fallido entra en un turno de reparación solo cuando `RetryHint.AllowsRetry()` devuelve true.
+- Un resultado de bookkeeping fallido entra en otro turno del planificador
+  según `ToolFailure.Recovery`: corrige la misma llamada, replanifica sin esa
+  herramienta o finaliza.
 - Las herramientas desconocidas se tratan como presupuestadas; solo las herramientas declaradas `Bookkeeping()` en el DSL (o marcadas como bookkeeping en la `ToolSpec` del runtime) quedan exentas.
 - Un turno solo de bookkeeping debe resolverse en el mismo turno (`TerminalRun()`, `FinalResponse`, `FinalToolResult`, o await/pausa).
 
@@ -1324,7 +1314,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         TimeBudget("2m")
         InterruptsAllowed(true)
@@ -1337,6 +1327,26 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+Declara `Thinking` dentro de `RunPolicy` para fijar el valor predeterminado de
+las llamadas de `PlannerModelClient`. Indica un único `Effort` y añade
+`Summaries()` si quieres un resumen de razonamiento legible. Los resúmenes
+requieren un esfuerzo compatible distinto de `none`.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+Un valor `Request.Thinking` distinto de nil tiene prioridad sobre la política.
+Consulta [esfuerzo de razonamiento](../runtime/#thinking-effort) para ver los
+niveles admitidos y migrar los presupuestos numéricos.
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` aplica topes de capacidad para evitar bucles descontrolados y aplicar límites de ejecución.
@@ -1347,14 +1357,14 @@ Agent("chat", "Conversational runner", func() {
 RunPolicy(func() {
     DefaultCaps(
         MaxToolCalls(8),
-        MaxConsecutiveFailedToolCalls(3),
+        MaxRecoveryTurns(3),
     )
 })
 ```
 
 **MaxToolCalls(n)**: Establece el número máximo de invocaciones de herramientas presupuestadas permitidas por ejecución. Las herramientas declaradas `Bookkeeping()` están exentas de este tope y no cuentan contra `n`. Cuando el presupuesto se agota, el runtime deja de programar llamadas presupuestadas y finaliza la ejecución a través del planner con motivo de terminación `tool_cap`.
 
-**MaxConsecutiveFailedToolCalls(n)**: Establece el número máximo de llamadas a herramienta fallidas consecutivas antes de abortar. Previene bucles infinitos de reintento.
+**MaxRecoveryTurns(n)**: Establece el número máximo de nuevas llamadas al planificador después de rechazar el resultado de una herramienta o una respuesta del modelo. El trabajo correcto de una herramienta con presupuesto reinicia este límite. La llamada final después de agotarlo no cuenta en `n`.
 
 ### TimeBudget
 
@@ -1501,7 +1511,10 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### History
 
-`History(dsl)` define cómo el runtime gestiona el historial de conversación antes de cada invocación al planner. Las políticas de historial transforman el historial de mensajes preservando:
+`History(dsl)` define cómo prepara el runtime el historial en cada solicitud
+al modelo. Consultar los mensajes sin llamar al modelo no ejecuta la política.
+Consulta el [ciclo de vida de los mensajes](../runtime/#preparing-conversation-messages).
+Las políticas de historial preservan:
 
 - Los prompts de sistema al inicio de la conversación
 - Los límites lógicos de turno (usuario + asistente + llamadas/resultados de herramientas como unidades atómicas)
@@ -1644,7 +1657,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         Timing(func() {
             Budget("5m")
@@ -1670,7 +1683,7 @@ Goa-AI provee funciones DSL para declarar servidores Model Context Protocol (MCP
 
 ### MCP
 
-`MCP(name, version, opts...)` habilita el soporte MCP para el servicio actual. Configura el servicio para exponer herramientas, recursos y prompts mediante el protocolo MCP.
+`MCP(name, version)` habilita el soporte MCP para el servicio actual. Configura el servicio para exponer herramientas, recursos y prompts mediante el protocolo MCP.
 
 **Contexto**: Dentro de `Service`
 
@@ -1678,7 +1691,10 @@ Goa-AI provee funciones DSL para declarar servidores Model Context Protocol (MCP
 Service("calculator", func() {
     Description("Calculator MCP server")
     
-    MCP("calc", "1.0.0", ProtocolVersion("2025-06-18"))
+    MCP("calc", "1.0.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
     
     Method("add", func() {
         Payload(func() {
@@ -1695,18 +1711,11 @@ Service("calculator", func() {
 })
 ```
 
+Los valores de URL usan el mapeo nativo `Param("payload_field:url_name")` de Goa. Quedan fuera de los argumentos de herramientas y prompts y conservan los tipos y la validación de cada método. Consulte [Valores de URL y atributos mapeados](../mcp-integration/#valores-de-url-y-atributos-mapeados).
+
 ### ProtocolVersion
 
-`ProtocolVersion(version)` configura la versión del protocolo MCP soportada por el servidor. Devuelve una función de configuración para usar con `MCP`.
-
-**Contexto**: Argumento de opción a `MCP`
-
-```go
-Service("calculator", func() {
-    // Specify protocol version as an option
-    MCP("calc", "1.0.0", ProtocolVersion("2025-06-18"))
-})
-```
+Goa-AI implementa una revisión del protocolo. `MCP(name, version)` usa el valor predeterminado del framework; `version` identifica su servidor. La opción DSL `ProtocolVersion` se ha eliminado. Regenere clientes y servidores juntos al actualizar.
 
 ### Tool (en contexto de Method)
 
@@ -1723,7 +1732,6 @@ Method("search", func() {
     })
     Result(func() {
         Attribute("results", ArrayOf(String), "Search results")
-        Required("results")
     })
     Tool("search", "Search documents by query")
 })
@@ -1768,11 +1776,9 @@ Agent("helper", "", func() {
 `FromExternalMCP` requiere declaraciones `Tool(...)` en línea porque los esquemas del servidor
 externo no provienen del diseño local de Goa.
 
-### Resource y WatchableResource
+### Resource
 
 `Resource(name, uri, mimeType)` marca un método como proveedor de recurso MCP.
-
-`WatchableResource(name, uri, mimeType)` marca un método como recurso suscribible.
 
 **Contexto**: Dentro de `Method` (el servicio debe tener MCP habilitado)
 
@@ -1781,108 +1787,68 @@ Method("readme", func() {
     Result(String)
     Resource("readme", "file:///docs/README.md", "text/markdown")
 })
-
-Method("system_status", func() {
-    Result(func() {
-        Attribute("status", String, "Current system status")
-        Attribute("uptime", Int, "Uptime in seconds")
-        Required("status", "uptime")
-    })
-    WatchableResource("status", "status://system", "application/json")
-})
 ```
 
-### StaticPrompt y DynamicPrompt
+### ResourceTemplate, Prompt, ResourceCompletion, PromptCompletion, ToolContent
+
+`ResourceTemplate` vincula un URI parametrizado a un método de lectura tipado. `Prompt` vincula un método que devuelve mensajes. `ResourceCompletion` y `PromptCompletion` vinculan sugerencias de argumentos tipadas. `ToolContent` selecciona un campo de contenido enriquecido junto al resultado estructurado. Estos contratos siguen el mismo flujo de diseño y generación Goa que los métodos ordinarios.
+
+### SubscriptionSource y catálogos dinámicos {#resourcesubscription}
+
+`SubscriptionSource()` selecciona un método de streaming de servidor para cambios autorizados de recursos, Tasks y catálogos. Primero confirma la selección aceptada, después envía cambios hasta cerrar. Credenciales, scopes, campos URL mapeados y middleware conservan el comportamiento Goa. El generador lee trabajos mediante métodos de observación configurados; el transporte ordena y correlaciona eventos. Sustituye `ResourceSubscription()` sin alias.
+
+`ToolCatalog()` y `PromptCatalog()` devuelven páginas autorizadas de nombres declarados; `ResourceCatalog()` y `ResourceTemplateCatalog()` devuelven descriptores tipados. Cursores opcionales permiten paginación. La fuente común notifica cambios; los catálogos fijos no tienen notificaciones. `ResourceReader()` lee una URI exacta independientemente del catálogo.
+
+### InputExchange
+
+`InputExchange(continuationField, outcomeField)` vincula continuación opcional y unión obligatoria completo/entrada requerida. Goa aporta formularios y decodificadores de respuestas. Solo la rama completa es resultado de la herramienta. El servicio verifica integridad y autorización en cada ronda; estado y respuestas quedan fuera de argumentos del modelo. También funciona con `BindTo` y proveedores del registro. Consulta [entrada adicional](../mcp-integration/#additional-input-and-asynchronous-tasks) y [declaración completa](https://github.com/goadesign/goa-ai/blob/main/docs/dsl.md#additional-input-from-mcp-methods).
+
+### TaskExchange
+
+`TaskExchange(read, answer, cancel)` vincula métodos existentes al ciclo de un trabajo duradero. La creación asume trabajo antes de devolver su ID; lectura expone estado, respuesta y cancelación confirman intenciones. Las lecturas posteriores establecen efectos. El generador aporta metadatos y conversiones; servicio y motor configurado controlan finalización. Solo la salida completa entra en el historial. Consulta [Tasks](../mcp-integration/#additional-input-and-asynchronous-tasks) y [trabajos nativos](https://github.com/goadesign/goa-ai/blob/main/docs/dsl.md#native-job-tools).
+
+### ToolUI, ToolVisibility y ToolMetadata
+
+`ToolUI(uri)` selecciona un recurso HTML `ui://` del mismo servidor, de tipo `text/html;profile=mcp-app`. `ToolVisibility("model")`, `ToolVisibility("app")` o ambos seleccionan callers; omitirlo permite ambos. Las herramientas exclusivas de app no están en el catálogo del modelo. `ToolMetadata(field)` selecciona datos tipados del host en el resultado completo, separados del modelo. El framework aporta identidad del servidor y rechaza campos que la sustituyen. El host controla permisos y aislamiento. Consulta [Apps](../mcp-integration/#mcp-apps).
+
+### SkillCatalog, SkillLookup y ResourceDirectory
+
+`SkillCatalog()` y `SkillLookup()` vinculan páginas completas y búsquedas exactas por URI a métodos ordinarios y requieren `ResourceReader()`. Las entradas tienen URI, frontmatter JSON completo y unión nativa sin etiqueta de manifiesto estable o cadena `dynamic`. Cada archivo estable declara URI, SHA-256 y bytes. Los adaptadores validan antes de publicar sin leer archivos.
+
+`ResourceDirectory()` opcional enumera hijos inmediatos con URI y cursor. Solo una declaración explícita anuncia la capacidad; el listado no amplía el manifiesto retenido. Las URI desconocidas usan `invalid_params`. El host conserva origen y entradas con el contexto, verifica lecturas y caché con `mcp.VerifySkillFile` y controla consentimiento de activación y ejecución. Descubrimiento no concede herramientas. Consulta [Skills](../mcp-integration/#mcp-skills) y [contrato completo](https://github.com/goadesign/goa-ai/blob/main/docs/mcp_skills.md).
+
+### StaticPrompt
 
 `StaticPrompt(name, description, messages...)` añade una plantilla de prompt estática.
 
-`DynamicPrompt(name, description)` marca un método como generador de prompts dinámicos.
-
-**Contexto**: Dentro de `Service` (estático) o `Method` (dinámico)
+**Contexto**: Dentro de `Service`
 
 ```go
 Service("assistant", func() {
     MCP("assistant-mcp", "1.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
     
-    // Static prompt
     StaticPrompt("greeting", "Friendly greeting",
-        "system", "You are a helpful assistant",
+        "user", "You are a helpful assistant",
         "user", "Hello!")
-    
-    // Dynamic prompt
-    Method("code_review", func() {
-        Payload(func() {
-            Attribute("language", String, "Programming language")
-            Attribute("code", String, "Code to review")
-            Required("language", "code")
-        })
-        Result(ArrayOf(Message))
-        DynamicPrompt("code_review", "Generate code review prompt")
-    })
 })
 ```
-
-### Notification y Subscription
-
-`Notification(name, description)` marca un método como emisor de notificaciones MCP.
-
-`Subscription(resourceName)` marca un método como manejador de suscripciones para un recurso watchable.
-
-**Contexto**: Dentro de `Method` (el servicio debe tener MCP habilitado)
-
-```go
-Method("progress_update", func() {
-    Payload(func() {
-        Attribute("task_id", String, "Task identifier")
-        Attribute("progress", Int, "Progress percentage (0-100)")
-        Required("task_id", "progress")
-    })
-    Notification("progress", "Task progress notification")
-})
-
-Method("subscribe_status", func() {
-    Payload(func() {
-        Attribute("uri", String, "Resource URI to subscribe to")
-        Required("uri")
-    })
-    Result(String)
-    Subscription("status") // Links to WatchableResource named "status"
-})
-```
-
-### SubscriptionMonitor
-
-`SubscriptionMonitor(name)` marca el método actual como monitor de server-sent events (SSE) para las actualizaciones de suscripción. El método transmite eventos de cambio de suscripción a los clientes conectados.
-
-**Contexto**: Dentro de `Method` (el servicio debe tener MCP habilitado)
-
-```go
-Method("watch_subscriptions", func() {
-    StreamingResult(func() {
-        Attribute("resource", String, "Resource URI that changed")
-        Attribute("event", String, "Event type (created, updated, deleted)")
-        Required("resource", "event")
-    })
-    SubscriptionMonitor("subscriptions")
-})
-```
-
-**Cuándo usar SubscriptionMonitor:**
-
-- Cuando los clientes necesiten actualizaciones en tiempo real sobre los cambios de suscripción
-- Para implementar endpoints SSE que empujen eventos de suscripción
-- Al construir UIs reactivas que respondan a los cambios de recursos
 
 ### Ejemplo completo de servidor MCP
 
 ```go
 var _ = Service("assistant", func() {
-    Description("Full-featured MCP server example")
+    Description("MCP server example")
     
-    MCP("assistant-mcp", "1.0.0", ProtocolVersion("2025-06-18"))
+    MCP("assistant-mcp", "1.0.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
     
     StaticPrompt("greeting", "Friendly greeting",
-        "system", "You are a helpful assistant",
+        "user", "You are a helpful assistant",
         "user", "Hello!")
     
     Method("search", func() {
@@ -1893,7 +1859,6 @@ var _ = Service("assistant", func() {
         })
         Result(func() {
             Attribute("results", ArrayOf(String), "Search results")
-            Required("results")
         })
         Tool("search", "Search documents by query")
     })
@@ -1903,38 +1868,6 @@ var _ = Service("assistant", func() {
         Resource("readme", "file:///README.md", "text/markdown")
     })
     
-    Method("get_status", func() {
-        Result(func() {
-            Attribute("status", String)
-            Attribute("updated_at", String)
-        })
-        WatchableResource("status", "status://system", "application/json")
-    })
-    
-    Method("subscribe_status", func() {
-        Payload(func() { Attribute("uri", String) })
-        Result(String)
-        Subscription("status")
-    })
-    
-    Method("review_code", func() {
-        Payload(func() {
-            Attribute("language", String)
-            Attribute("code", String)
-            Required("language", "code")
-        })
-        Result(ArrayOf(Message))
-        DynamicPrompt("code_review", "Generate code review prompt")
-    })
-    
-    Method("notify_progress", func() {
-        Payload(func() {
-            Attribute("task_id", String)
-            Attribute("progress", Int)
-            Required("task_id", "progress")
-        })
-        Notification("progress", "Task progress update")
-    })
 })
 ```
 
@@ -2038,7 +1971,6 @@ var MyTools = Toolset("my-tools", FromRegistry(CorpRegistry, "data-tools"))
 // With additional configuration
 var ConfiguredTools = Toolset(FromRegistry(CorpRegistry, "data-tools"), func() {
     Version("1.2.3")
-    Tags("data", "etl")
 })
 ```
 
@@ -2053,6 +1985,12 @@ var PinnedTools = Toolset("stable-tools", FromRegistry(CorpRegistry, "data-tools
     Version("1.2.3")
 })
 ```
+
+Consume un `Toolset(FromRegistry(...))` con nombre mediante `Use`, o un `Registry` completo directamente. Añade `Deferred()` dentro de `Use` para búsqueda nativa. El agente generado resuelve contratos actuales una vez por actividad de planificación. Conecta clientes del registro distribuido y Pulse ya construidos con `rt.RegisterRegistry`; `Definition()` y `NewClient(rt)` no reciben catálogos.
+
+El proveedor publica `ToolSchemas()` con confirmación, paginación, metadatos y datos del servidor. Las herramientas dinámicas de servicio usan esos contratos; agentes y control siguen compilados. Las fuentes con nombre deben existir y coincidir con la versión fijada; el registro completo puede estar vacío. Se rechazan consumos duplicados o solapados y declaraciones de herramientas en línea o exportadas en referencias de registro.
+
+Consulta [Búsqueda de herramientas y catálogos dinámicos](../tool-search/) para la resolución actual, contratos generados, proveedores y migración.
 
 ### PublishTo
 

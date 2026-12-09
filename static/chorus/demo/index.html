@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Support both light and dark OS/user themes -->
+  <meta name="color-scheme" content="light dark">
+  <title>Chorus: Interactive Live Dashboard Demo</title>
+  <meta name="description" content="Explore the Chorus multi-agent coordination studio in your browser: inspect Claude, Codex, and Gemini swimlanes, open the pinned Plan pane, switch workspaces, and send live messages.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='none'%3E%3Cpath d='M 119.5 104.4 A 204 204 0 0 1 392.5 104.4' stroke='%23F59E0B' stroke-width='42' stroke-linecap='round'/%3E%3Cpath d='M 178.41 149.21 A 132 132 0 0 1 333.59 149.21' stroke='%23F59E0B' stroke-width='42' stroke-linecap='round'/%3E%3Cpath d='M 192.96 450.02 A 204 204 0 0 1 56.46 213.59' stroke='%2314B8A6' stroke-width='42' stroke-linecap='round'/%3E%3Cpath d='M 202.31 376.59 A 132 132 0 0 1 124.72 242.2' stroke='%2314B8A6' stroke-width='42' stroke-linecap='round'/%3E%3Cpath d='M 455.54 213.59 A 204 204 0 0 1 319.04 450.02' stroke='%233B82F6' stroke-width='42' stroke-linecap='round'/%3E%3Cpath d='M 387.28 242.2 A 132 132 0 0 1 309.69 376.59' stroke='%233B82F6' stroke-width='42' stroke-linecap='round'/%3E%3Crect x='200' y='222' width='28' height='68' rx='14' fill='%23F43F5E'/%3E%3Crect x='242' y='196' width='28' height='120' rx='14' fill='%23F43F5E'/%3E%3Crect x='284' y='222' width='28' height='68' rx='14' fill='%23F43F5E'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/ui/styles.css">
+  <link rel="stylesheet" href="/chorus/demo/demo.css">
+</head>
+<body>
+  <a href="#active-title" class="skip-link visually-hidden">Skip to conversation</a>
+
+  <aside class="demo-banner" aria-label="Interactive demo controls">
+    <div class="demo-banner-copy">
+      <span class="demo-badge">Interactive Demo</span>
+      <span class="demo-banner-hint">Click a numbered conversation, timeline dot, or participant, open Plan, or reply below.</span>
+    </div>
+    <div class="demo-banner-actions">
+      <button type="button" class="demo-reset" id="demo-reset">Reset demo</button>
+      <a class="demo-link" href="/chorus/" aria-label="Back to Chorus"><span>← <span class="demo-back-prefix">Back to </span>Chorus</span></a>
+      <a class="demo-cta" href="/chorus/#install">Get Chorus</a>
+    </div>
+  </aside>
+
+  <div class="app-shell" id="app-shell">
+    <!-- Left Workspace Rail (Desktop persistent rail; Mobile slide-over drawer) -->
+    <aside class="sidebar" id="sidebar" aria-label="Workspace">
+      <div class="sidebar-header">
+        <div class="brand">
+          <svg class="brand-logo" viewBox="0 0 512 512" fill="none" aria-hidden="true">
+            <path d="M 119.5 104.4 A 204 204 0 0 1 392.5 104.4" stroke="#F59E0B" stroke-width="42" stroke-linecap="round" />
+            <path d="M 178.41 149.21 A 132 132 0 0 1 333.59 149.21" stroke="#F59E0B" stroke-width="42" stroke-linecap="round" />
+            <path d="M 192.96 450.02 A 204 204 0 0 1 56.46 213.59" stroke="#14B8A6" stroke-width="42" stroke-linecap="round" />
+            <path d="M 202.31 376.59 A 132 132 0 0 1 124.72 242.2" stroke="#14B8A6" stroke-width="42" stroke-linecap="round" />
+            <path d="M 455.54 213.59 A 204 204 0 0 1 319.04 450.02" stroke="#3B82F6" stroke-width="42" stroke-linecap="round" />
+            <path d="M 387.28 242.2 A 132 132 0 0 1 309.69 376.59" stroke="#3B82F6" stroke-width="42" stroke-linecap="round" />
+            <rect x="200" y="222" width="28" height="68" rx="14" fill="#F43F5E" />
+            <rect x="242" y="196" width="28" height="120" rx="14" fill="#F43F5E" />
+            <rect x="284" y="222" width="28" height="68" rx="14" fill="#F43F5E" />
+          </svg>
+          <span class="brand-name">Chorus</span>
+        </div>
+
+        <span class="live-indicator" id="live-status" role="status" aria-live="polite" title="Connecting…">
+          <span class="status-dot warn" id="live-dot"></span>
+          <span class="live-label" id="live-text">Connecting…</span>
+        </span>
+
+        <button type="button" id="btn-toggle-search" class="icon-btn icon-btn-sm" aria-label="Filter messages (/)" title="Filter messages (/)" aria-controls="sidebar-search" aria-expanded="false" hidden>
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </button>
+
+        <button type="button" id="theme-toggle" class="icon-btn icon-btn-sm" aria-label="Switch color theme"></button>
+
+        <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close workspace navigation">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-workspace-bar" id="sidebar-workspace-bar">
+        <div id="swarm-single" class="swarm-single-label" hidden></div>
+        <label for="swarm-select" class="visually-hidden">Workspace</label>
+        <div class="swarm-picker" id="swarm-picker">
+          <select id="swarm-select" name="workspace" title="Switch workspace"></select>
+          <svg class="icon icon-xs swarm-picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </div>
+      </div>
+
+      <search class="sidebar-search" id="sidebar-search" hidden>
+        <label for="search-input" class="visually-hidden">Filter messages</label>
+        <input type="search" id="search-input" placeholder="Filter messages…">
+        <button type="button" id="btn-clear-search" class="icon-btn icon-btn-sm" aria-label="Clear filter">
+          <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </search>
+
+      <div class="sidebar-body scroller" id="sidebar-body">
+        <nav class="sidebar-nav" id="primary-nav" aria-label="Channels"></nav>
+
+        <div class="sidebar-section" id="dm-section" hidden>
+          <div class="sidebar-section-header">
+            <h2 id="dm-heading" class="sidebar-heading">Direct Messages</h2>
+          </div>
+          <nav class="sidebar-nav" id="dm-nav" aria-labelledby="dm-heading"></nav>
+        </div>
+
+        <div class="sidebar-section" id="team-section">
+          <div class="sidebar-section-header">
+            <h2 id="team-heading" class="sidebar-heading">Team</h2>
+          </div>
+          <ul class="team-list" id="team-list" role="list" aria-labelledby="team-heading"></ul>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Primary Conversation Stage -->
+    <div class="stage-column" id="stage-column">
+      <div class="update-banner" id="update-banner" role="status" aria-live="polite" hidden>
+        <span id="update-message">Dashboard updated</span>
+        <a id="update-release" target="_blank" rel="noopener noreferrer" hidden>Release notes</a>
+        <button type="button" class="btn-tonal btn-sm update-reload-btn" id="btn-update-chorus" hidden>Update &amp; Restart</button>
+        <button type="button" class="btn-tonal btn-sm update-reload-btn" id="btn-reload-ui">Reload</button>
+      </div>
+
+      <header class="stage-header" id="stage-header">
+        <button type="button" id="btn-open-sidebar" class="icon-btn mobile-only" aria-label="Open workspace navigation" aria-expanded="false" aria-controls="sidebar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16" />
+            <path d="M4 12h16" />
+            <path d="M4 17h16" />
+          </svg>
+          <span class="nav-attention-dot" id="mobile-attention-dot" hidden></span>
+        </button>
+
+        <div class="stage-title-group">
+          <h1 class="stage-title" id="active-title" tabindex="-1">Chorus</h1>
+          <span class="stage-subtitle" id="active-subtitle"></span>
+        </div>
+
+        <div class="stage-actions" id="stage-actions">
+          <button type="button" id="btn-toggle-map" class="btn-tonal map-toggle-btn" aria-expanded="true" aria-controls="discussion-map" hidden>Timeline</button>
+          <button type="button" id="btn-toggle-plan" class="btn-tonal plan-toggle-btn" aria-expanded="false" aria-controls="plan-pane" hidden>Plan</button>
+        </div>
+      </header>
+
+      <section id="discussion-map" class="discussion-map" aria-label="Discussion overview" hidden></section>
+
+      <main class="stream-main" id="main-content">
+        <div class="message-stream scroller" id="message-stream" role="log" aria-live="polite"></div>
+        <button type="button" id="btn-jump-latest" class="jump-latest-btn" hidden>↓ Latest</button>
+      </main>
+
+      <footer class="composer-dock" id="composer-dock" aria-label="Send message">
+        <form id="composer-form" class="composer-card" novalidate>
+          <div id="composer-context-bar" class="composer-context-bar" hidden></div>
+          <input type="hidden" id="send-target" value="">
+
+          <ul class="mention-suggestions scroller" id="mention-suggestions" role="listbox" aria-label="Participants to mention" hidden></ul>
+          <span class="visually-hidden" id="mention-status" role="status" aria-live="polite" aria-atomic="true"></span>
+
+          <div id="composer-readonly-hint" class="composer-readonly-hint" hidden></div>
+          <div class="composer-row" id="composer-row">
+            <label for="send-text" id="send-text-label" class="visually-hidden">Message</label>
+            <textarea
+              id="send-text"
+              class="composer-textarea"
+              rows="1"
+              placeholder="Message #channel… (@ to mention)"
+            ></textarea>
+            <span id="char-count" class="char-count" hidden></span>
+            <button type="submit" class="btn-primary send-btn" id="btn-send" disabled>Send</button>
+          </div>
+          <div class="composer-feedback" id="composer-feedback" role="alert" hidden></div>
+        </form>
+      </footer>
+    </div>
+
+    <!-- Side-by-Side Channel Plan Split Pane (Desktop right rail; Compact/Mobile sheet) -->
+    <aside class="plan-pane" id="plan-pane" aria-labelledby="plan-pane-title" tabindex="-1" hidden></aside>
+
+    <!-- Backdrop for Mobile Navigation Drawer or Compact/Mobile Plan Sheet -->
+    <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+
+    <!-- Opaque Anchored Participant Details Dialog -->
+    <div id="agent-details" class="agent-popover" hidden></div>
+  </div>
+
+  <script src="/chorus/demo/demo-adapter.js" defer></script>
+  <script src="/ui/marked.umd.js" defer></script>
+  <script src="/ui/stream.js" defer></script>
+  <script src="/ui/mention.js" defer></script>
+  <script src="/ui/update.js" defer></script>
+  <script src="/ui/app.js" defer></script>
+</body>
+</html>

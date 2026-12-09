@@ -1,8 +1,9 @@
 ---
+nav_group: start
 title: "クイックスタート"
 linkTitle: "クイックスタート"
-weight: 1
-description: "10 分で動く AI エージェントを作ります。スタブから始め、ストリーミングとバリデーションを追加し、最後に実際の LLM へ接続します。"
+weight: 10
+description: "ローカルでAIエージェントを生成・実行し、プランナー、型付きツール、モデル接続を追加します。"
 llm_optimized: true
 aliases:
 ---
@@ -22,15 +23,13 @@ aliases:
 ## 1. モジュールを作成する
 
 ```bash
-go install goa.design/goa/v3/cmd/goa@latest
-
 mkdir quickstart && cd quickstart
 go mod init example.com/quickstart
-go get goa.design/goa/v3@latest goa.design/goa-ai@latest
+go get goa.design/goa-ai@v0.91.0
 mkdir design
 ```
 
-Goa-AI は現在、モダンな Go を対象にしています。`goa.design/goa-ai` モジュールが宣言している Go バージョン、またはそれ以降を使ってください。
+このガイドでは Goa-AI `v0.91.0` を使用します。Go 1.27.3 以降が必要です。モジュールが選択したバージョンの Goa を使うため、ジェネレーターは `go run` で実行してください。
 
 ---
 
@@ -63,6 +62,7 @@ var Answer = Type("Answer", func() {
 var TaskDraft = Type("TaskDraft", func() {
 	Attribute("name", String, "Task name")
 	Attribute("goal", String, "Outcome-style goal")
+	Example(map[string]any{"name": "Prepare launch checklist", "goal": "Confirm the service is ready to launch."})
 	Required("name", "goal")
 })
 
@@ -79,7 +79,7 @@ var _ = Service("orchestrator", func() {
 			})
 		})
 		RunPolicy(func() {
-			DefaultCaps(MaxToolCalls(2), MaxConsecutiveFailedToolCalls(1))
+			DefaultCaps(MaxToolCalls(2), MaxRecoveryTurns(1))
 			TimeBudget("15s")
 		})
 	})
@@ -93,29 +93,40 @@ var _ = Service("orchestrator", func() {
 ## 3. コードとサンプルを生成する
 
 ```bash
-goa gen example.com/quickstart/design
-goa example example.com/quickstart/design
+go mod tidy
+go run goa.design/goa/v3/cmd/goa gen example.com/quickstart/design
+go run goa.design/goa/v3/cmd/goa example example.com/quickstart/design
+go mod tidy
 go run ./cmd/orchestrator
 ```
 
 期待される出力の形:
 
 ```text
-RunID: orchestrator-chat-...
-Assistant: Hello from example planner.
-Completion draft_task: ...
-Completion stream draft_task: ...
+RunID: demo-chat-run
+Assistant: Tool helpers.answer returned {"text":"Tokyo is the capital of Japan."}
+Completion draft_task: &{Name:Prepare launch checklist Goal:Confirm the service is ready to launch.}
+Completion delta draft_task: {"goal":"Confirm the ser
+Completion stream draft_task: &{Name:Prepare launch checklist Goal:Confirm the service is ready to launch.}
 ```
 
-`goa gen` は生成契約を作成します。`goa example` はアプリケーション所有の scaffold を作成します:
+`Completion delta` の行は、streaming された JSON の prefix です。区切られる位置は
+変わることがありますが、最後に streaming される値は完全で、宣言した example と
+一致します。
+
+デザインに payload example があり、さらに result example があるか result 自体がない場合、scaffold planner はそのツールを実演します。利用可能な example を持つツールがなければ、代わりに greeting を返します。
+
+`goa gen` は生成契約と `AGENTS_QUICKSTART.md`（`DisableAgentDocs()` を設定した場合を除く）を常に更新します。`goa example` は、まだ存在しないアプリケーション所有ファイルだけを作成します:
 
 - `gen/`: 生成コード。このディレクトリを手で編集しないでください。
-- `cmd/orchestrator/main.go`: 実行可能なサンプルのエントリポイント。
-- `internal/agents/bootstrap/bootstrap.go`: ランタイム構築とエージェント登録。
-- `internal/agents/chat/planner/planner.go`: 置き換え用のスタブプランナー。
+- `cmd/orchestrator/main.go`: 実行可能なサンプルのエントリポイント（初回のみ作成）。
+- `internal/agents/orchestrator/bootstrap/bootstrap.go`: ランタイム構築とエージェント登録（初回のみ作成）。
+- `internal/agents/chat/planner/planner.go`: 置き換え用のスタブプランナー（初回のみ作成）。
+- `internal/agents/chat/toolsets/helpers/execute.go`: example executor（初回のみ作成）。
 - `gen/orchestrator/completions/`: 型付き直接 completion の helper。
+- `AGENTS_QUICKSTART.md`: module root に再生成される実装ガイド。
 
-DSL を変更したら再生成してください。scaffold の更新が必要なときは `goa example` を再実行し、アプリケーション側の編集は `cmd/` と `internal/` に置きます。
+初回のみ作成される各ファイルには、その後の編集をアプリケーションが所有することが明記されます。`goa example` を再実行しても上書きされません。scaffold は手作業で更新するか、新しい stub が必要な場合に意図してファイルを削除してから再実行してください。
 
 ---
 
@@ -123,7 +134,7 @@ DSL を変更したら再生成してください。scaffold の更新が必要�
 
 **plan/execute ループ:**
 
-1. `PlanStart` が最初のユーザーメッセージを受け取ります。
+1. `PlanStart` は保存済みの会話を `in.Messages` で受け取ります。
 2. プランナーは `FinalResponse`、ツール呼び出し、または await request を返します。
 3. ランタイムは生成 spec と登録済み executor を使い、許可されたツール呼び出しを検証して実行します。
 4. `PlanResume` がプランナーから見えるツール出力を受け取ります。
@@ -134,7 +145,7 @@ terminal bookkeeping ツールを返して run を閉じることができます
 ランタイムは `TerminalRun()` ツールだけを実行します（`TerminalRun()` は
 bookkeeping を暗黙に含みます）。それらが成功してから run を閉じたものとして扱います。
 
-生成された例はスタブプランナーから始まるため、モデルを接続する前にこの流れを確認できます。実際のプランナーも同じ契約に従い、判断部分をモデルクライアントへ委譲するだけです。
+生成された例はスタブプランナーから始まるため、モデルを接続する前にこの流れを確認できます。ツールに payload example がある場合、`PlanStart` は `planner.NewToolRequest(gentool.<Tool>Tool(), args)` で呼び出しを構築します。`PlanResume` は `ToolOutput.Failure` を確認し、成功時の正規ツール JSON を最終 assistant message に整形します。result のないツールは空の result で成功します。実際のプランナーも同じ契約に従い、意味上の判断をモデルクライアントへ委譲します。
 
 ---
 
@@ -143,15 +154,16 @@ bookkeeping を暗黙に含みます）。それらが成功してから run を
 生成されたエージェントパッケージは型付きクライアントを公開します。セッション付き run には明示的なセッションが必要です。one-shot run は意図的にセッションレスです。
 
 ```go
-rt, cleanup, err := bootstrap.New(ctx)
+store := storageinmem.New()
+if _, err := store.CreateSession(ctx, "session-1", time.Now().UTC()); err != nil {
+	log.Fatal(err)
+}
+
+rt, cleanup, err := bootstrap.New(ctx, store)
 if err != nil {
 	log.Fatal(err)
 }
 defer cleanup()
-
-if _, err := rt.CreateSession(ctx, "session-1"); err != nil {
-	log.Fatal(err)
-}
 
 client := chat.NewClient(rt)
 out, err := client.Run(ctx, "session-1", []*model.Message{{
@@ -171,11 +183,14 @@ out, err = client.OneShotRun(ctx, []*model.Message{{
 
 会話型/セッション付きの作業には `Run` または `Start` を使います。`RunID` で観測したいがセッションには属させたくないリクエスト/レスポンス型のジョブには、`OneShotRun` または `StartOneShot` を使います。
 
+
+生成されたローカル scaffold は `storage.Store` を受け取り、サンプルコマンドでは `runtime/agent/storage/inmem` を使います。プロダクションでは、ランタイムデータベースを所有するサービスへのアダプタを渡します。セッションを作成し終了するのはそのサービスであり、エージェントワーカーではありません。
+
 ---
 
 ## 6. ツール executor を実装する
 
-生成されたエージェントパッケージには、ローカルツールセット用の `RegisterUsedToolsets` helper が含まれます。executor は明示的な run メタデータを受け取り、ランタイム所有の実行結果を返します:
+生成されたエージェントパッケージには、ローカルツールセット用の `RegisterUsedToolsets` helper が含まれます。executor は明示的な run メタデータを受け取り、ランタイム所有の実行結果を返します。各ツールセットの specs package は、ツール識別子と生成済み payload/result codec を組にした型付き descriptor（ここでは `helpers.AnswerTool`）も公開します。これにより decode はコンパイル時に検査され、type assertion や、デザインですでに固定された名前と codec の対応付けを繰り返す必要がありません:
 
 ```go
 type HelpersExecutor struct{}
@@ -183,16 +198,13 @@ type HelpersExecutor struct{}
 func (e *HelpersExecutor) Execute(
 	ctx context.Context,
 	meta *runtime.ToolCallMeta,
-	call *planner.ToolRequest,
+	call *runtime.ToolCall,
 ) (*runtime.ToolExecutionResult, error) {
 	switch call.Name {
 	case helpers.Answer:
-		args, err := helpers.UnmarshalAnswerPayload(call.Payload)
+		args, err := helpers.AnswerTool().Payload.FromJSON(call.Payload)
 		if err != nil {
-			return runtime.Executed(&planner.ToolResult{
-				Name:  call.Name,
-				Error: planner.NewToolError("invalid answer payload"),
-			}), nil
+			return nil, fmt.Errorf("decode admitted %s payload: %w", call.Name, err)
 		}
 		return runtime.Executed(&planner.ToolResult{
 			Name:   call.Name,
@@ -200,8 +212,12 @@ func (e *HelpersExecutor) Execute(
 		}), nil
 	default:
 		return runtime.Executed(&planner.ToolResult{
-			Name:  call.Name,
-			Error: planner.NewToolError("unknown tool"),
+			Name: call.Name,
+			Failure: &planner.ToolFailure{
+				Kind:     planner.FailureInvalidCall,
+				Error:    planner.NewToolError("unknown tool"),
+				Recovery: planner.RecoveryDirective{Action: planner.RecoveryReplan},
+			},
 		}), nil
 	}
 }
@@ -217,7 +233,7 @@ if err := chat.RegisterUsedToolsets(ctx, rt, chat.WithHelpersExecutor(&HelpersEx
 
 ## 7. モデルを接続する
 
-プロバイダークライアントをランタイムへ登録し、プランナーから ID で参照します。ストリーミングプランナーでは、assistant/thinking/usage イベントの発行を所有する `PlannerModelClient` を優先してください。この例では OpenAI を使用します。AWS Bedrock や Google Vertex AI（Gemini / Claude-on-Vertex）の同等な例は [Runtime → LLM 統合](./runtime/#llm-統合) を参照してください。
+プロバイダークライアントをランタイムへ登録し、プランナーから ID で参照します。ストリーミングプランナーでは、assistant/thinking/usage イベントの発行を所有する `PlannerModelClient` を優先してください。この例では OpenAI を使用します。AWS Bedrock や Google Vertex AI（Gemini / Claude-on-Vertex）の同等な例は [Runtime → LLM 統合](../runtime/#llm-統合) を参照してください。
 
 ```go
 modelClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
@@ -234,7 +250,10 @@ if err := rt.RegisterModel("default", modelClient); err != nil {
 }
 ```
 
-プランナーのスケッチ:
+`in.Messages` には保存済みの会話が入っています。読み取り専用として扱ってください。
+プランナーがランタイムのモデルクライアント経由で `Complete` や `Stream` を
+呼び出すと、ランタイムはそのリクエストに履歴ポリシーを適用します。
+詳細は[メッセージの準備](../runtime/#preparing-conversation-messages)を参照してください。
 
 ```go
 func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planner.PlanResult, error) {
@@ -242,7 +261,6 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if !ok {
 		return nil, errors.New("model client default is not registered")
 	}
-
 	summary, err := mc.Stream(ctx, &model.Request{
 		Messages: in.Messages,
 		Tools:    in.Agent.AdvertisedToolDefinitions(),
@@ -254,25 +272,21 @@ func (p *Planner) PlanStart(ctx context.Context, in *planner.PlanInput) (*planne
 	if len(summary.ToolCalls) > 0 {
 		return &planner.PlanResult{ToolCalls: summary.ToolCalls}, nil
 	}
-	return &planner.PlanResult{
-		FinalResponse: &planner.FinalResponse{
-			Message: &model.Message{
-				Role:  model.ConversationRoleAssistant,
-				Parts: []model.Part{model.TextPart{Text: summary.Text}},
-			},
-		},
-		Streamed: true,
-	}, nil
+	final := summary.FinalResponse()
+	if final == nil {
+		return nil, errors.New("model stream ended without a canonical response")
+	}
+	return &planner.PlanResult{FinalResponse: final}, nil
 }
 ```
 
-生のストリーム制御が必要な場合は `in.Agent.ModelClient("default")` を使い、`planner.ConsumeStream` と組み合わせます。プランナーターンごとにストリームの所有者は 1 つだけにしてください。
+検証済み stream を自分で drain する必要がある場合は `in.Agent.ModelClient("default")` を使い、`planner.ConsumeStream(ctx, stream)` と組み合わせます。プランナーターンごとにストリームの所有者は 1 つだけにしてください。provider constructor は不透明な client を返し、その response は planner code が受け取る前に検証されます。
 
 ---
 
 ## 8. ストリーミングを追加する
 
-Goa-AI は、assistant text、tool start/end、workflow status、await、usage、child run link のための型付きストリームイベントを発行します。任意の `stream.Sink` を配線できます:
+Goa-AI は、assistant text、tool start/end、workflow status、await、usage、child run link のための型付きストリームイベントを発行します。信頼できるホスト上で `stream.Sink` とプロファイルを指定します。
 
 ```go
 type ConsoleSink struct{}
@@ -282,24 +296,21 @@ func (s *ConsoleSink) Send(ctx context.Context, event stream.Event) error {
 	case stream.AssistantReply:
 		fmt.Print(e.Data.Text)
 	case stream.ToolStart:
-		fmt.Printf("tool_start: %s
-", e.Data.ToolName)
+		fmt.Printf("tool_start: %s\n", e.Data.ToolName)
 	case stream.ToolEnd:
-		fmt.Printf("tool_end: %s
-", e.Data.ToolName)
+		fmt.Printf("tool_end: %s\n", e.Data.ToolName)
 	case stream.Workflow:
-		fmt.Printf("workflow: %s
-", e.Data.Phase)
+		fmt.Printf("workflow: %s\n", e.Data.Phase)
 	}
 	return nil
 }
 
 func (s *ConsoleSink) Close(ctx context.Context) error { return nil }
 
-rt := runtime.New(runtime.WithStream(&ConsoleSink{}))
+rt := runtime.New(runtimeStore, runtime.WithStream(&ConsoleSink{}, stream.RuntimeHostProfile()))
 ```
 
-本番 UI では Pulse へ publish し、セッションストリーム（`session/<session_id>`）を購読します。アクティブ run の `run_stream_end` を観測したらユーザー接続を閉じます。
+本番 UI では、信頼できるホストから Pulse に発行し、セッションストリーム（`session/<session_id>`）を購読します。ブラウザーに送る前に、UI が必要とするフィールドをアプリケーションのイベントに変換します。実行中の run の `run_stream_end` を受け取ったら、ユーザー接続を閉じます。
 
 ---
 
@@ -320,7 +331,7 @@ if err != nil {
 fmt.Println(resp.Value.Name)
 ```
 
-completion 名は structured-output 契約の一部です。1-64 文字の ASCII、英字/数字/`_`/`-` のみ、先頭は英字または数字でなければなりません。ストリーミング completion helper はプレビュー用の `completion_delta` chunk を公開し、正規の最後の `completion` chunk だけをデコードします。
+completion 名は structured-output 契約の一部です。1-64 文字の ASCII、英字/数字/`_`/`-` のみ、先頭は英字または数字でなければなりません。streaming completion helper は `completion.Streamer[T]` を返します。`Recv` で preview fragment を読み、`io.EOF` まで drain した後、`Value()` で検証済みの型付き値を取得します。未検証 chunk を decode する公開 API はありません。
 
 ---
 
@@ -343,19 +354,19 @@ Agent("coordinator", "Delegates specialist work", func() {
 })
 ```
 
-各エージェントは、自分のプランナー、ツール、ポリシー、run log を保持します。親は、子 run への `RunLink` を持つ通常のツール結果として結果を受け取ります。
+各エージェントはそれぞれのプランナー、ツール、ポリシーを持ちます。ホストのランタイムストアは、親へのリンクを含め、すべてのルートランと子ランを記録します。親には子ランへの `RunLink` を含む通常のツール結果が返ります。
 
 ---
 
 ## 作ったもの
 
 - スキーマ検証付きツールを持つ design-first エージェント。
-- 生成された payload/result codec と、モデル向け JSON Schema。
+- 生成された payload/result codec、ツールごとの型付き descriptor、モデル向け JSON Schema。
 - 型付き直接 completion 契約。
 - セッション付き実行と one-shot 実行を備えた生成ランタイムクライアント。
-- モデル連携プランニング、ストリーミング UI、エージェント合成へ進む道筋。
+- モデル連携プランニング、ストリーミング UI、エージェント合成、生成 evaluation suite へ進む道筋（デザインで `Suite` を宣言します。詳細は [Evaluations](../evaluations/)）。
 
-本番では、耐久性のために Temporal engine、memory/session/run log のために Mongo-backed store、分散ストリーミングのために Pulse、プロバイダーのレート制限のために model middleware を追加します。Goa デザインは引き続き真実の情報源です。
+プロダクションでは、耐久実行のための Temporal engine、ホスト所有の単一ランタイムストア、必要に応じてプロダクト所有のメモリストア、分散ストリーミングのための Pulse、プロバイダのレート制限に対応するモデルミドルウェアを追加します。Goa design が引き続き唯一の定義元です。
 
 ---
 
@@ -363,8 +374,12 @@ Agent("coordinator", "Delegates specialist work", func() {
 
 | ガイド | 学べること |
 |-------|-------------------|
-| [DSL Reference](dsl-reference/) | すべての DSL 関数: ポリシー、MCP、レジストリ |
-| [Runtime](runtime/) | plan/execute ループ、エンジン、メモリストア |
-| [Toolsets](toolsets/) | サービス実装ツール、変換、executor |
-| [Agent Composition](agent-composition/) | agent-as-tool パターンの詳細 |
-| [Production](production/) | Temporal セットアップ、UI へのストリーミング、レート制限 |
+| [DSL Reference](../dsl-reference/) | すべての DSL 関数: ポリシー、MCP、レジストリ |
+| [Runtime](../runtime/) | plan/execute ループ、エンジン、メモリストア |
+| [Toolsets](../toolsets/) | サービス実装ツール、変換、executor |
+| [Agent Composition](../agent-composition/) | agent-as-tool パターンの詳細 |
+| [Evaluations](../evaluations/) | 生成 eval suite、evidence collection、LLM judge |
+| [Production](../production/) | Temporal セットアップ、UI へのストリーミング、レート制限 |
+
+
+現在のソース解決、生成済み契約、プロバイダー動作、移行については[ツール検索と動的カタログ](../tool-search/)を参照してください。

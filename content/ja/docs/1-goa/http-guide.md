@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: HTTPガイド
-weight: 4
-description: "Complete guide to HTTP transport in Goa - routing, content negotiation, WebSocket, SSE, CORS, and static content."
+weight: 20
+description: "HTTP ルーティング、ヘッダー、クエリパラメータ、コンテンツネゴシエーション、WebSocket、Server-Sent Events、CORS の設定。"
 llm_optimized: true
 aliases:
 ---
@@ -78,6 +79,8 @@ Method("get_user", func() {
     })
 })
 ```
+
+生成された HTTP クライアントは、単一セグメントのパスパラメータ内の `/` をパーセントエスケープするため、スラッシュを含む値も1つのセグメント内に留まります（`%2F`）。一方、ワイルドカード（`{*path}`）パラメータはパス区切り文字をそのまま保持します。サーバー側では、ルーターはリテラルのパーセントシーケンス（`literal%2Fpercent` など）を保持し、生成された配列パスデコーダーはカンマで分割した後に要素ごとに1回だけパーセントデコードを実行します。アップグレード時は、必ず HTTP サーバーコードを Goa ランタイムと一緒に再生成してデプロイしてください。
 
 ### クエリパラメータ
 
@@ -176,6 +179,87 @@ var _ = Service("users", func() {
     })
 })
 ```
+
+---
+
+## URLエンコードされたフォームリクエスト {#form-requests}
+
+OAuthトークンエンドポイントやブラウザーのフォームなど、エンドポイントが `application/x-www-form-urlencoded` を受け取る場合は、メソッドの `HTTP` 式内に `FormRequest()` を追加します。Goaが型付きのクライアントエンコーダーとサーバーデコーダーを生成するため、独自のコーデック関数は不要です。レスポンスのエンコードは変わりません。
+
+次のメソッドは、パスからアカウントID、ヘッダーからリクエストID、ボディから2つのフォームフィールドを受け取ります。
+
+```go
+Method("update_labels", func() {
+    Payload(func() {
+        Field(1, "accountId", String, "ラベルを更新するアカウント")
+        Field(2, "requestId", String, "リクエストを関連付ける識別子")
+        Field(3, "label", String, "アカウントの表示ラベル")
+        Field(4, "tags", ArrayOf(String), "アカウントに割り当てるタグ", func() {
+            MinLength(1)
+        })
+        Required("accountId", "requestId", "label", "tags")
+    })
+    HTTP(func() {
+        POST("/accounts/{account_id}/labels")
+        Param("accountId:account_id")
+        Header("requestId:X-Request-ID")
+        FormRequest()
+        Body(func() {
+            Attribute("label:display_name", String)
+            Attribute("tags:tag", ArrayOf(String))
+            Required("label", "tags")
+        })
+        Response(StatusNoContent)
+    })
+})
+```
+
+`Param("accountId:account_id")` と `Header("requestId:X-Request-ID")` は、これらの属性をボディから除外します。`Body` のマッピングはペイロード名 `label` と `tags` を保持し、フォームのキーには `display_name` と `tag` を使用します。例えば、ボディは次のようになります。
+
+```text
+display_name=Hello+Goa&tag=go&tag=api
+```
+
+明示的な `Body` 式でフィールド名を変更する場合は、ボディの型と必須フィールドを明示的に宣言してください。型の暗黙的な継承には属性名の完全一致が必要です。
+
+- 最終的なボディは、プリミティブのフィールドまたはプリミティブの配列を含む空でないオブジェクトである必要があります。この形状を持つ名前付き型も使用できます。ネストしたオブジェクト、マップ、`Any`、独自のGoフィールド型は設計の評価時に拒否されます。
+- 配列には `tag=go&tag=api` のように同じキーを繰り返します。必須の配列には少なくとも1つの送信値が必要です。フォームでは、存在するが要素が0個の配列を表せません。バイト列には標準のbase64を使用します。
+- スカラーのキーは1回だけ指定できます。空文字列は値が存在する状態であり、フィールドの省略とは異なります。設計で指定したデフォルト値と検証は引き続き適用されます。
+- サーバーはボディのフィールドをボディからのみ読み取ります。クエリパラメーターで不足するフォーム値を補うことはできません。不正なコンテンツタイプ、形式が不正な値、重複したスカラーのキー、検証エラーはサービスを呼び出す前に拒否されます。未知のフォームフィールドは許可されます。
+- `FormRequest()` は通常のHTTPエンドポイントで使用します。JSON-RPC、`MultipartRequest()`、`SkipRequestBodyEncodeDecode()` とは組み合わせられません。
+
+`FormRequest()` を追加したら、このDSLを含むGoaバージョンでコードを再生成します。既存のエンドポイントをJSONからフォームに変更すると通信契約が変わるため、クライアントとサーバーを一緒に更新してデプロイしてください。生成されるOpenAPIにはフォームのメディアタイプとマッピングしたフィールド名が記載されます。リクエストのサイズ制限は引き続きアプリケーションのミドルウェアが担当します。
+
+### サービス固有のボディフィールド名 (`BodyFieldName`)
+
+複数の HTTP サービスがペイロード、結果、エラー、配列、マップ、ユニオンで共有の名前付きオブジェクト型（`Type` または `ResultType`）を再利用する場合、共有型を複製することなく、サービスの `HTTP` ブロック内で `BodyFieldName` を宣言して属性名をサービス固有のワイヤーフィールド名にマッピングできます：
+
+```go
+var Address = Type("Address", func() {
+    Attribute("postal_code", String, "Postal or ZIP code")
+    Attribute("country_code", String, "ISO country code")
+    Required("postal_code", "country_code")
+})
+
+var _ = Service("checkout", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+
+    Method("estimate_shipping", func() {
+        Payload(func() {
+            Attribute("destination", Address)
+            Required("destination")
+        })
+        Result(Empty)
+        HTTP(func() {
+            POST("/shipping/estimate")
+        })
+    })
+})
+```
+
+そのサービス用に生成される HTTP リクエスト/レスポンスボディおよび OpenAPI スキーマはマッピングされたワイヤー名（`postalCode`、`countryCode`）を使用し、共有の Go サービス構造体は正規のフィールド名（`PostalCode`、`CountryCode`）を維持します。
 
 ---
 

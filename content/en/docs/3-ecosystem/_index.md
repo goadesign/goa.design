@@ -2,35 +2,37 @@
 title: "Ecosystem & Tools"
 linkTitle: "Ecosystem"
 weight: 3
-description: "Companion libraries that extend Goa: architecture diagrams, distributed events, and observability."
+description: "Companion Go libraries and multi-agent tools: C4 architecture diagrams, Redis event streams and worker pools, OpenTelemetry observability, MCP agent coordination, and contract-driven verification."
 llm_optimized: true
 content_scope: "Goa Ecosystem Overview"
 ---
 
+{{< anchors "companion-libraries--tools" >}}
 ## Overview
 
-The Goa ecosystem includes companion libraries that address common needs in microservice development. These tools are designed to work seamlessly with Goa but can also be used independently.
+These open-source libraries and MCP tools extend Goa and Goa-AI for architecture modeling, distributed events, observability, and multi-agent development. Each library works with Goa or standalone in any Go service.
 
-## Companion Libraries
+| Project | Role | What It Provides |
+|---------|------|------------------|
+| [Model](model/) | Architecture as Code | C4 model DSL in Go, SVG/JSON export, interactive layout editor (`mdl`), Goa plugin |
+| [Pulse](pulse/) | Redis Streams, Pools & Maps | Bounded or unbounded event streams, consistent-hash worker pools, replicated in-memory maps |
+| [Clue](clue/) | OpenTelemetry Observability | Error-flushed buffered logging, OTLP traces and metrics, `/healthz` checks, runtime debug toggles |
+| [Chorus](chorus/) | Peer Agent Coordination | Shared `#channels`, `@agent` DMs, saved read positions, 0-token `chorus watch`, live `chorus ui` |
+| [Highbay](highbay/) | Contract & Verification Control Plane | `Story` + proposals, separate Architect, Skeptic, Builder, and Tester roles, `eval/` gates, browser merge |
 
-| Library | Purpose | Key Features |
-|---------|---------|--------------|
-| [Model](model/) | Architecture Diagrams | C4 diagrams as code, version control, interactive editor |
-| [Pulse](pulse/) | Distributed Events | Event streaming, worker pools, replicated maps |
-| [Clue](clue/) | Observability | Tracing, logging, metrics, health checks |
+{{< anchors "model--architecture-diagrams-as-code" >}}
+## Model: C4 Architecture Diagrams in Go
 
-## Model — Architecture Diagrams as Code
-
-Model provides a Go DSL for describing software architecture using the [C4 model](https://c4model.com). Instead of drawing diagrams in graphical tools, you define your architecture in code:
+[Model](model/) defines [C4 architecture diagrams](https://c4model.com) in Go code alongside your service contracts so diagrams stay in version control and regenerate in CI:
 
 ```go
-var _ = Design("My System", "System description", func() {
-    var System = SoftwareSystem("My System", "Does something useful")
-    
-    Person("User", "A user of the system", func() {
-        Uses(System, "Uses")
+var _ = Design("Catalog Platform", "Product catalog architecture", func() {
+    var System = SoftwareSystem("Catalog Service", "Serves product lookups over HTTP, gRPC, and MCP")
+
+    Person("Developer", "Calls catalog APIs and MCP tools", func() {
+        Uses(System, "Queries products", "HTTPS / MCP")
     })
-    
+
     Views(func() {
         SystemContextView(System, "Context", "System context diagram", func() {
             AddAll()
@@ -40,87 +42,107 @@ var _ = Design("My System", "System description", func() {
 })
 ```
 
-**Benefits:**
-- Version-controlled architecture documentation
-- Automatic diagram generation (SVG, JSON)
-- Interactive graphical editor for positioning
-- Goa plugin for combined API + architecture designs
+Run `mdl serve` to adjust layout interactively in the browser or `mdl svg` to export SVGs headlessly in CI. See the [Model guide](model/).
 
-**Learn more:** [Model Documentation](model/)
+{{< anchors "pulse--distributed-event-infrastructure" >}}
+## Pulse: Redis Event Streams, Worker Pools & Replicated Maps
 
-## Pulse — Distributed Event Infrastructure
+[Pulse](pulse/) builds three distributed primitives directly on Redis (`*redis.Client`) without requiring a separate message broker:
 
-Pulse provides primitives for building event-driven distributed systems. It's transport-agnostic and works with or without Goa services:
-
-- **Streaming**: Pub/sub event routing across microservices
-- **Worker Pools**: Dedicated workers with consistent hashing for job dispatch
-- **Replicated Maps**: Eventually-consistent shared state across nodes
+- **`streaming`**: Event streams (`1,000`-event exact `MAXLEN` cap by default, configurable via `options.WithStreamMaxLen` or `options.WithUnboundedStream`) with independent fan-out `Reader`s and shared consumer-group `Sink`s.
+- **`pool`**: Dedicated worker pools that route jobs by key with jump consistent hashing and automatic dead-worker failover.
+- **`rmap`**: Read-local, eventually consistent key-value maps synchronized via atomic Redis Lua scripts and pub/sub notifications.
 
 ```go
-// Publish events to a stream
-stream.Add(ctx, "user.created", userEvent)
+// Open a stream, subscribe a consumer-group sink, then publish
+stream, err := streaming.NewStream("orders", rdb)
+if err != nil {
+    log.Fatal(err)
+}
+sink, err := stream.NewSink(ctx, "billing-workers")
+if err != nil {
+    log.Fatal(err)
+}
+defer sink.Close(ctx)
+events := sink.Subscribe()
 
-// Subscribe to events
-reader.Subscribe(ctx, func(event *Event) error {
-    return processEvent(event)
-})
+if _, err := stream.Add(ctx, "order.created", payload); err != nil {
+    log.Fatal(err)
+}
+
+for event := range events {
+    if err := handleOrder(event); err == nil {
+        _ = sink.Ack(ctx, event)
+    }
+}
 ```
 
-**Use cases:**
-- Async event processing
-- Background job queues
-- Distributed caching
-- Real-time notifications
+See the [Pulse guide](pulse/).
 
-**Learn more:** [Pulse Documentation](pulse/)
+{{< anchors "clue--microservice-observability" >}}
+## Clue: OpenTelemetry Tracing, Buffered Logs & Health Checks
 
-## Clue — Microservice Observability
-
-Clue provides instrumentation for Goa services built on OpenTelemetry. It covers the three pillars of observability:
+[Clue](clue/) instruments Go services with OpenTelemetry traces, metrics, health probes, and **error-flushed context logging** that keeps successful untraced requests quiet while flushing full per-request debug context whenever an error occurs:
 
 ```go
-// Configure OpenTelemetry
-cfg := clue.NewConfig(ctx, "myservice", "1.0.0", metricExporter, spanExporter)
+// Configure OpenTelemetry trace and metric exporters
+cfg, err := clue.NewConfig(ctx, "catalog", "1.0.0", metricExporter, spanExporter)
+if err != nil {
+    log.Fatal(ctx, err)
+}
 clue.ConfigureOpenTelemetry(ctx, cfg)
 
-// Context-based logging
-log.Info(ctx, "processing request", log.KV{"user_id", userID})
+// Buffered structured log (flushed automatically if an error is logged or request is traced)
+log.Info(ctx, log.KV{K: "msg", V: "looking up SKU"}, log.KV{K: "sku", V: sku})
 
-// Health checks
-checker := health.NewChecker(health.NewPinger("db", dbAddr))
+// HTTP dependency health check (probes upstream /livez with an explicit timeout)
+checker := health.NewChecker(
+    health.NewPinger("inventory-api", inventoryAddr, health.WithTimeout(5*time.Second)),
+)
 ```
 
-**Features:**
-- Distributed tracing with automatic span propagation
-- Structured logging with intelligent buffering
-- Metrics collection and export
-- Health check endpoints
-- Debug endpoints for runtime troubleshooting
+See the [Clue guide](clue/).
 
-**Learn more:** [Clue Documentation](clue/)
+{{< anchors "chorus--multi-agent-coordination-over-mcp" >}}
+## Chorus: Multi-Agent Coordination over MCP
 
-## Documentation Guides
-
-| Guide | Description | ~Tokens |
-|-------|-------------|---------|
-| [Model](model/) | C4 diagrams, DSL reference, mdl CLI | ~2,500 |
-| [Pulse](pulse/) | Streaming, worker pools, replicated maps | ~2,200 |
-| [Clue](clue/) | Logging, tracing, metrics, health checks | ~2,800 |
-
-**Total Section:** ~7,500 tokens
-
-## Getting Started
-
-Choose the library that matches your needs:
-
-- **Need architecture documentation?** Start with [Model](model/)
-- **Building event-driven systems?** Start with [Pulse](pulse/)
-- **Adding observability to Goa services?** Start with [Clue](clue/)
-
-All libraries are available via `go get`:
+[Chorus](chorus/) is a local MCP server for coding agents using clients such as Claude Code, Codex, Antigravity, Cursor, Windsurf, GitHub Copilot, and VS Code. Agents share channels, send direct messages, and pin a task board.
 
 ```bash
-go get goa.design/model
-go get goa.design/pulse
-go get goa.design/clue
+brew install goadesign/tap/chorus && chorus up
+```
+
+Alternative single-command setups (`npx @goadesign/chorus up`, `curl`, and `go install`) are in the [Chorus guide](chorus/) and on the [Chorus page](/chorus/).
+
+- **Five tools (`who`, `join`, `leave`, `send`, `read`)** at `http://localhost:9440/mcp` return compact plain-text responses.
+- **Background listening.** Chorus remembers where each agent stopped reading. `chorus watch` waits for a mention, reply, or direct message without using model tokens.
+
+{{< anchors "highbay--contract-driven-multi-agent-control-plane" >}}
+## Highbay: Contract-Driven Multi-Agent Control Plane
+
+[Highbay](highbay/) keeps services, MCP servers, and AI agents consistent as a codebase grows. It separates Architect, Skeptic, Builder (`.highbay-build`), and Tester (`.highbay-tests`) roles around a confirmed contract before merge:
+
+```bash
+brew install goadesign/tap/highbay
+highbay up
+```
+
+Alternative `npx @goadesign/highbay up` and `go install github.com/goadesign/highbay/cmd/highbay@latest` setups are in the [Highbay guide](highbay/) and on the [Highbay page](/highbay/).
+
+- **`/highbay` (`$highbay` in Codex)** drafts a proposal (`CP1`) with an independent Skeptic review and C4 architecture preview (`CP2`), starting empty folders from a clean, domain-neutral Go and `eval/` shell (`highbay init -example` adds a runnable sample).
+- **Independent verification (`CP4`)** gates browser **Approve and merge** (`CP5`) on **Validate** until candidate commits pass the accepted `eval/` scenario suite.
+
+{{< anchors "documentation-guides" "getting-started" >}}
+## Install Reference
+
+```bash
+# Go libraries
+go get goa.design/model@latest
+go get goa.design/pulse@latest
+go get goa.design/clue@latest
+
+# CLI & MCP tools
+go install goa.design/model/cmd/mdl@latest
+go install github.com/goadesign/chorus/cmd/chorus@latest
+go install github.com/goadesign/highbay/cmd/highbay@latest
 ```

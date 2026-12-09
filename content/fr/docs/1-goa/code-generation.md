@@ -1,12 +1,16 @@
 ---
+nav_group: reference
 title: Génération de codes
-weight: 3
-description: "Complete guide to Goa's code generation - commands, process, generated code structure, and customization options."
+weight: 80
+description: "Fonctionnement de goa gen et goa example, organisation du répertoire gen/ et extension de la génération par plugins."
 llm_optimized: true
 aliases:
 ---
 
-La génération de code de Goa transforme votre conception en code prêt à la production. Plutôt qu'un simple échafaudage, Goa génère des implémentations de services complètes et exécutables qui respectent les meilleures pratiques et maintiennent la cohérence de l'ensemble de votre API.
+La génération de code de Goa transforme votre conception en contrats de service,
+transports, clients et documentation prêts pour la production. `goa example`
+crée un assemblage de démarrage exécutable, tandis que votre application fournit
+la logique métier.
 
 
 
@@ -15,8 +19,23 @@ La génération de code de Goa transforme votre conception en code prêt à la p
 ### Installation
 
 ```bash
-go install goa.design/goa/v3/cmd/goa@latest
+go get goa.design/goa/v3@v3.35.0
+go install goa.design/goa/v3/cmd/goa@v3.35.0
 ```
+
+{{< alert title="Passer à v3.35.0" color="info" >}}
+v3.35.0 nécessite Go 1.27.3 ou ultérieur (correctifs `CVE-2026-111943` dans `crypto/x509` et correctifs HTTP/2, TLS et de la chaîne d'outils de la bibliothèque standard) ; consultez
+le [guide de mise à niveau](https://github.com/goadesign/goa/blob/v3.35.0/UPGRADING.md)
+avant de régénérer une application existante. Fixez le module et la commande Goa
+à la même version, régénérez tout le répertoire `gen/`, puis compilez et testez
+l'application. Régénérez et déployez les serveurs HTTP conjointement avec le
+runtime afin que les paramètres de chemin de type tableau ne subissent qu'une seule
+passe de décodage par pourcent, et coordonnez les déploiements client et serveur lors
+de l'adoption de `Meta("oneof:json:flatten")`, `Meta("oneof:json:untagged")`,
+`BodyFieldName` ou de vues (`View`) de résultat non définies par défaut dans les branches
+`OneOf`. Pour revenir en arrière, restaurez ensemble les dépendances, le code généré
+et le code de l'application.
+{{< /alert >}}
 
 ### Commandes
 
@@ -94,6 +113,12 @@ Goa crée un `main.go` temporaire qui :
 - Les expressions validées sont transmises aux générateurs de code
 - Les modèles sont rendus pour produire des fichiers de code
 - La sortie est écrite dans le répertoire `gen/`
+
+Avant le rendu, Goa détermine les paquets, les déclarations, les noms, les
+importations, les chemins de champs et les branches connues à partir de la
+conception complète et validée. Les modèles écrivent directement ces choix. Les
+programmes générés ne choisissent une branche qu'en fonction des valeurs reçues
+pendant l'exécution.
 
 ---
 
@@ -383,6 +408,7 @@ Générer des types dans un paquetage partagé :
 ```go
 var CommonType = Type("CommonType", func() {
     Meta("struct:pkg:path", "types")
+    Meta("type:generate:force")
     Attribute("id", String)
 })
 ```
@@ -393,6 +419,19 @@ gen/
 └── types/
     └── common_type.go
 ```
+
+`struct:pkg:path` attribue au type défini dans la conception une seule
+déclaration dans le paquet généré choisi, et chaque utilisation générée importe
+cette déclaration. Le nom du paquet Go est le dernier segment du chemin en
+minuscules. Si le type déplacé contient un autre type défini dans la conception,
+cette dépendance doit elle aussi déclarer explicitement `struct:pkg:path`, en
+général avec le même paquet. Les types imbriqués créés par le compilateur
+restent avec le type défini dans la conception auquel ils appartiennent.
+
+Une déclaration définie dans la conception est réutilisée entre les services et
+entre ses utilisations comme charge utile, résultat et erreur. Lorsque ce type
+exact est une erreur personnalisée, Goa ajoute les méthodes d'erreur à la même
+déclaration au lieu de générer un second type.
 
 ### Personnalisation des champs
 
@@ -442,6 +481,22 @@ var _ = API("calc", func() {
 
 ### Personnalisation de l'OpenAPI
 
+Par défaut, Goa génère les documents OpenAPI 2.0 et 3.0. Pour générer aussi une
+description OpenAPI 3.2.0, sélectionnez-la explicitement au niveau de l'API :
+
+```go
+var _ = API("MyAPI", func() {
+    Meta("openapi:versions", "2.0", "3.0", "3.2")
+    Meta("openapi:path:3.2", "docs/openapi")
+})
+```
+
+Les versions sélectionnées sont écrites en JSON et en YAML. L'exemple ci-dessus
+génère `gen/docs/openapi.json` et `gen/docs/openapi.yaml` pour OpenAPI 3.2 ;
+sans remplacement du chemin, Goa écrit `gen/http/openapi3.2.json` et
+`gen/http/openapi3.2.yaml`. La sélection des versions ne modifie pas le code de
+service généré.
+
 ```go
 var _ = API("MyAPI", func() {
     // Control generation
@@ -489,21 +544,29 @@ var User = Type("User", func() {
 
 ### Application de la validation
 
-Goa valide les données aux limites du système :
-- **Côté serveur** : Validation des requêtes entrantes
-- **Côté client** : Valide les réponses entrantes
-- **Code interne** : Confiance dans le maintien des invariants
+Les décodeurs de transport générés par Goa valident les requêtes entrantes côté serveur et les réponses entrantes côté client. Le service maintient ensuite les invariants de l’application. Les appels directs à un service ou à un endpoint généré contournent ce décodage ; leurs appelants doivent fournir des valeurs valides ou valider à leur propre point d’entrée.
 
 ### Règles de pointeur pour les champs de structure
 
-| Propriétés de la structure : charge utile/résultat, corps de la demande (serveur), corps de la réponse (serveur), etc
-|------------|---------------|----------------------|---------------------|
-| Requise OU par défaut | Directe (-) | Pointeur (*) | Directe (-) | Non requise, pas de défaut | Pointeur (*) | Pointeur (*) | Directe (-)
-| Pointeur (*) | Pointeur (*) | Pointeur (*) | Pointeur (*) | Pointeur (*) | Pointeur (*) | Pointeur (*) | Pointeur (*) | Pointeur (*)
+Les types de service représentent des valeurs déjà validées. Les types de
+transport décodés doivent aussi conserver l'absence d'un champ entrant.
 
-Types spéciaux :
-- **Objets (structs)** : Toujours utiliser des pointeurs
-- **Tableaux et cartes** : N'utilisent jamais de pointeurs (ce sont déjà des types de référence)
+Ce tableau décrit les champs scalaires et objets courants de Goa v3.35.0. Bytes, `Any` et les unions ont leurs propres représentations ; consultez leurs types générés.
+
+| Champ | Type de service | Corps HTTP/JSON-RPC | Requête ou réponse protobuf |
+|---|---|---|---|
+| Primitif requis ou avec valeur par défaut | Valeur | Pointeur au décodage pour valider la présence ; valeur à l'encodage | Pointeur pour les champs singuliers dont la présence doit être conservée |
+| Primitif facultatif sans valeur par défaut | Pointeur | Pointeur | Pointeur |
+| Objet | Pointeur | Pointeur | Pointeur |
+| Tableau ou map | Valeur | Valeur | Valeur |
+
+Pour HTTP et JSON-RPC, une entrée décodée est une requête côté serveur ou une
+réponse côté client. Les champs scalaires requis ou avec valeur par défaut utilisent des valeurs dans les requêtes encodées par le client et les réponses encodées par le serveur ; les scalaires facultatifs sans valeur par défaut restent des pointeurs. Dans les structs protobuf, les
+booléens, nombres, strings, enums et leurs alias singuliers requis sont des
+pointeurs dans les requêtes comme dans les réponses. La validation distingue
+ainsi un champ absent d'une valeur zéro explicite. Les slices d'octets restent
+des slices, les messages restent des pointeurs et les structs de service
+conservent leur structure.
 
 Exemple :
 ```go
@@ -515,10 +578,21 @@ type Person struct {
 }
 ```
 
+`ArrayOfRequired` utilise des pointeurs pour les éléments primitifs et leurs
+alias uniquement dans les corps HTTP et JSON-RPC entrants afin de refuser
+`[null]`. Le service et les réponses générées utilisent des slices de valeurs.
+
+### Présence des collections
+
+`Required("items")` et `MinLength(1)` expriment des contraintes différentes. En JSON, une collection requise doit être présente et non null, mais `[]` ou `{}` reste valide sauf contrainte de longueur. Les champs repeated et map de protobuf ne distinguent pas absence et collection vide après sérialisation et désérialisation ; leur validation générée vérifie la longueur et le contenu, pas la présence. Les scalaires singuliers, messages et oneofs requis conservent leurs propres contrôles de présence.
+
+Ne donnez pas un sens métier différent aux collections Go nil et vides. Modélisez une opération explicite si les appelants doivent distinguer « laisser inchangé » de « remplacer par une collection vide ».
+
 ### Traitement des valeurs par défaut
 
-- **Marshaling** : Les valeurs par défaut initialisent les tableaux/maps nuls
-- **Les valeurs par défaut s'appliquent aux champs optionnels manquants (et non aux champs obligatoires manquants) : Les valeurs par défaut s'appliquent aux champs optionnels manquants (et non aux champs obligatoires manquants)
+Les valeurs par défaut appartiennent au design et sont appliquées par les conversions de transport générées. Au décodage gRPC de la préversion, une valeur absente reçoit la valeur par défaut déclarée ; un `0`, `false` ou une valeur vide explicite est conservé. La conversion du service vers protobuf préserve la valeur fournie et ne remplace pas les zéros par des valeurs par défaut.
+
+HTTP suit d’autres règles : les constructeurs de corps entrants appliquent les valeurs par défaut aux valeurs absentes, et les constructeurs sortants peuvent les appliquer aux champs de service à zéro. Consultez le constructeur et le décodeur générés dans le sens concerné lorsque zéro ou absence a un sens métier ; une règle unique ne couvre pas tous les transports.
 
 ---
 
@@ -528,23 +602,17 @@ Les vues contrôlent la manière dont les types de résultats sont affichés dan
 
 ### Fonctionnement des vues
 
-1. La méthode de service comprend un paramètre de vue
-2. Un paquet de vues est généré au niveau du service
-3. La validation spécifique à la vue est automatiquement générée
+1. Définissez les attributs de chaque vue dans le type de résultat.
+2. Goa génère les représentations, conversions et validateurs des vues.
+3. Un design peut sélectionner une vue fixe pour une méthode. Pour un résultat unaire dynamique, la méthode générée renvoie le nom de la vue avec le résultat ; les interfaces de streaming exposent l’opération générée de sélection de vue.
 
 ### Réponse côté serveur
 
-1. Le type de résultat visualisé est marshallé
-2. Les attributs Nil sont omis
-3. Le nom de la vue est transmis dans l'en-tête "Goa-View"
+L’encodeur généré sélectionne la représentation de la vue choisie. Les attributs extérieurs à cette vue sont exclus ; ses attributs requis restent soumis au contrat. Les vues HTTP dynamiques portent le nom dans l’en-tête `Goa-View`, et gRPC utilise les métadonnées `goa-view`. Dans la préversion, JSON-RPC place une vue dynamique sous la forme `{ "view": ..., "body": ... }` dans `result` ; les résultats sans vue ou à vue fixe n’utilisent pas cette enveloppe.
 
 ### Réponse côté client
 
-1. La réponse est unmarshalled
-2. Transformée en type de résultat visualisé
-3. Nom de la vue extrait de l'en-tête "Goa-View"
-4. Validation spécifique à la vue effectuée
-5. Reconverti en type de résultat de service
+Le client généré lit la vue sélectionnée, décode sa représentation, valide son contrat et la convertit en résultat de service. Les clients personnalisés doivent suivre la représentation du transport et de la version sélectionnés.
 
 ### Vue par défaut
 
@@ -581,6 +649,15 @@ Cas d'utilisation courants des plugins :
 - Règles de validation personnalisées
 - Questions transversales (journalisation, métriques)
 - Génération de fichiers de configuration
+
+Les fonctions de rappel publiées restent adaptées aux plugins qui modifient des
+valeurs ou des fichiers générés. Un plugin qui déclare un nom au niveau d'un
+paquet doit utiliser la phase de planification de la fabrique afin que Goa
+puisse réserver ce nom avec toutes les autres déclarations avant le rendu.
+Consultez [l'architecture de la génération de code](https://github.com/goadesign/goa/blob/v3.35.0/codegen/ARCHITECTURE.md)
+et le
+[guide de mise à niveau](https://github.com/goadesign/goa/blob/v3.35.0/UPGRADING.md)
+pour le contrat détaillé des plugins et les étapes de migration.
 
 ---
 

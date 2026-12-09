@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: Riferimento DSL
-weight: 2
-description: "Complete reference for Goa's design language - data modeling, services, methods, HTTP/gRPC mapping, and security."
+weight: 70
+description: "Riferimento del DSL Go di Goa: tipi, validazioni, servizi, metodi, mapping HTTP/gRPC/JSON-RPC e schemi di sicurezza."
 llm_optimized: true
 aliases:
 ---
@@ -69,6 +70,60 @@ var Team = Type("Team", func() {
     Attribute("members", ArrayOf(Person))
 })
 ```
+
+Usare `ArrayOfRequired` quando ogni elemento deve essere presente. La regola
+vale per primitivi, alias primitivi e oggetti: un array JSON o JSON-RPC in
+ingresso contenente `null` viene rifiutato, mentre `""`, `0` e `false` restano
+elementi validi.
+
+```go
+var Alias = Type("Alias", String)
+
+var Names = ArrayOfRequired(Alias, func() {
+    MinLength(1)
+})
+```
+
+#### OneOf
+
+`OneOf` dichiara alternative in cui può essere selezionato esattamente un ramo.
+Contrassegnare l'attributo `OneOf` come richiesto quando il caller deve scegliere
+un ramo.
+
+```go
+var Lifecycle = Type("Lifecycle", func() {
+    OneOf("state", func() {
+        Attribute("active", Active)
+        Attribute("inactive", Empty)
+    })
+    Required("state")
+})
+```
+
+Un `OneOf` richiesto rifiuta l'assenza di un ramo, un wrapper tipizzato con
+valore nil e un messaggio, slice di byte o `Any` nil. Un messaggio vuoto non nil
+resta valido. Costruttori, setter, accessor e metodi `Kind` generati mantengono
+privato il ramo e impongono una sola selezione. Le unioni generate espongono
+anche `Value() (any, error)` per i template Go
+(`{{if eq .State.Kind "active"}}{{with .State.Value}}{{.Name}}{{end}}{{end}}`),
+preservando stringhe vuote, `0` e `false`, e facendo fallire l'esecuzione del template
+quando viene letto un ramo non valido.
+
+Nelle codifiche JSON di HTTP e JSON-RPC, `OneOf` utilizza come impostazione predefinita
+l'envelope `{type, value}`. È possibile personalizzare la rappresentazione wire JSON all'interno di `OneOf`:
+
+- **Unioni piatte di oggetti (`Meta("oneof:json:flatten")`)**: Quando ogni ramo è un
+  tipo oggetto, `Meta("oneof:json:flatten")` scrive i campi del ramo selezionato
+  direttamente accanto al campo discriminatore (`{"type":"active","id":"123"}`), e
+  l'opzione `Meta("oneof:type:field", "kind")` rinomina la chiave del discriminatore.
+- **Unioni JSON non etichettate (`Meta("oneof:json:untagged")`)**: Quando i rami hanno
+  tipi JSON distinti (string, number, boolean, array, object),
+  `Meta("oneof:json:untagged")` codifica il valore selezionato direttamente senza un
+  wrapper discriminatore.
+
+Quando un ramo `OneOf` fa riferimento a un `ResultType` con `View("...")`, i codec generati
+per HTTP, gRPC e JSON-RPC e gli schemi OpenAPI rispettano tale vista. Nei servizi gRPC,
+i rami `OneOf` possono anche usare collezioni `ArrayOf` e `MapOf`.
 
 #### Mappe
 
@@ -591,9 +646,9 @@ Method("watch", func() {
 ```
 
 **Vedi anche:**
-- [Guida HTTP: Integrazione WebSocket](http-guide/#websocket-integration) - implementazione dello streaming specifica per HTTP
-- [Guida HTTP: Eventi inviati dal server](http-guide/#server-sent-events) - SSE per lo streaming unidirezionale del server
-- [Guida gRPC: Modelli di streaming](grpc-guide/#streaming-patterns) - implementazione dello streaming gRPC
+- [Guida HTTP: Integrazione WebSocket](http-guide/#integrazione-websocket) - implementazione dello streaming specifica per HTTP
+- [Guida HTTP: Eventi inviati dal server](http-guide/#eventi-inviati-dal-server) - SSE per lo streaming unidirezionale del server
+- [Guida gRPC: Modelli di streaming](grpc-guide/#modelli-di-flusso) - implementazione dello streaming gRPC
 
 ---
 
@@ -659,13 +714,13 @@ Gli errori possono essere definiti a tre livelli:
 
 | Ambito di applicazione | Disponibilità | Caso d'uso |
 |-------|--------------|----------|
-| A livello API | Tutti i servizi | Errori comuni (non autorizzato, tasso limitato) |
+| A livello API | Definizione riutilizzabile, selezionata esplicitamente da un servizio o un metodo | Errori comuni (non autorizzato, limite di frequenza) |
 | A livello di servizio | Tutti i metodi nel servizio | Errori di dominio (non trovato, stato non valido) |
 | A livello di metodo | Solo un metodo singolo | Errori specifici dell'operazione |
 
 ### Errori a livello API
 
-Definiti una volta, usati ovunque:
+Definiti una volta, selezionati dove possono essere restituiti:
 
 ```go
 var _ = API("myapi", func() {
@@ -685,6 +740,11 @@ var _ = API("myapi", func() {
         Response("unauthorized", CodeUnauthenticated)
         Response("rate_limited", CodeResourceExhausted)
     })
+})
+
+var _ = Service("users", func() {
+    // Seleziona la definizione a livello di API per questo servizio.
+    Error("unauthorized")
 })
 ```
 
@@ -769,13 +829,10 @@ Per gli errori che necessitano di un contesto aggiuntivo:
 
 ```go
 var ValidationError = Type("ValidationError", func() {
-    Field(1, "name", String, "Error name", func() {
-        Meta("struct:error:name")  // Required for custom error types
-    })
-    Field(2, "message", String, "Error message")
-    Field(3, "field", String, "Field that failed validation")
-    Field(4, "value", Any, "Invalid value provided")
-    Required("name", "message", "field")
+    Field(1, "message", String, "Error message")
+    Field(2, "field", String, "Field that failed validation")
+    Field(3, "value", Any, "Invalid value provided")
+    Required("message", "field")
 })
 
 Method("create", func() {
@@ -783,10 +840,23 @@ Method("create", func() {
 })
 ```
 
+Un solo errore con nome non richiede un campo discriminatore. Quando un tipo
+rappresenta più errori con nome, aggiungere `ErrorName("name", String, ...)`,
+rendere obbligatorio `name` e impostarlo sul nome dell'errore Goa prima di
+restituire il valore.
+
+Goa aggiunge i metodi `Error`, `ErrorName` e `GoaErrorName` solo al tipo esatto
+passato a `Error`. I tipi con nome annidati al suo interno rimangono tipi
+ordinari. Se il tipo esatto viene usato anche come payload o risultato, oppure
+usa `struct:pkg:path`, Goa lo emette una sola volta e colloca i metodi di errore
+accanto a quella dichiarazione. `ErrorResult` rimane l'errore di servizio
+integrato di Goa e non viene emesso come tipo personalizzato definito nel
+progetto.
+
 **Vedi anche:**
 - [Guida alla gestione degli errori](error-handling/) - Schemi completi di gestione degli errori
-- [Guida HTTP: Risposte agli errori](http-guide/#best-practices) - Mappatura dei codici di stato HTTP
-- [Guida gRPC: Gestione degli errori](grpc-guide/#error-handling) - Mappatura dei codici di stato gRPC
+- [Guida HTTP: Risposte agli errori](http-guide/#migliori-pratiche) - Mappatura dei codici di stato HTTP
+- [Guida gRPC: Gestione degli errori](grpc-guide/#gestione-degli-errori) - Mappatura dei codici di stato gRPC
 
 ---
 
@@ -908,6 +978,25 @@ Body(func() {
     Attribute("age:a")   // age attribute from "a" field in JSON
 })
 ```
+
+Per mappare i nomi dei campi wire su un tipo oggetto con nome condiviso per uno
+specifico servizio HTTP—inclusi i campi nidificati all'interno di payload, risultati,
+errori, array, mappe e unioni—dichiarare `BodyFieldName` all'interno del blocco `HTTP` del servizio:
+
+```go
+var _ = Service("billing", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+    // methods using Address in payloads, results, or errors...
+})
+```
+
+### Richieste di moduli con codifica URL {#form-requests}
+
+Aggiungi `FormRequest()` nell’espressione `HTTP` di un metodo per generare codec di richiesta `application/x-www-form-urlencoded`. Il corpo restante deve essere un oggetto non vuoto di campi primitivi o array di primitivi. Le mappature `Param`, `Header` e `Body` continuano ad applicarsi, inclusa `Attribute("label:display_name", String)` per scegliere una chiave di modulo diversa. Le risposte mantengono la codifica esistente.
+
+[Consulta la guida HTTP per l’esempio completo, le regole di codifica e le indicazioni di distribuzione.](http-guide/#form-requests)
 
 ---
 

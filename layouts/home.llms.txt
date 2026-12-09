@@ -1,0 +1,48 @@
+# Goa
+
+> {{ T "home_intro" }}
+
+## Why use Goa with a coding agent?
+
+{{ T "home_faq_codegen_a" }}
+
+## Goa and Goa-AI
+
+{{ T "home_faq_difference_a" }}
+
+## Install Goa and the coding-agent skill
+
+Install the Goa CLI (`Go 1.27+`):
+
+```bash
+go install goa.design/goa/v3/cmd/goa@latest
+```
+
+Optional coding-agent skill (`Node.js` and `npm`):
+
+```bash
+npx skills add goadesign/goa --skill goa-service-designer
+```
+
+For Goa-AI, also read the generated `AGENTS_QUICKSTART.md` in your application.
+
+## Start here
+{{ with .Site.GetPage "/docs/ai-development" }}
+- [Develop with a coding agent]({{ .Permalink }}index.md): workflow, generated-code boundaries, and a shared 54-line service/agent example producing 57 generated files.
+{{ end }}
+## Documentation
+{{ range (.Site.GetPage "/docs").Sections.ByWeight }}
+### {{ .LinkTitle }}
+{{ range .Pages.ByWeight }}
+- [{{ .Title }}]({{ .Permalink }}index.md): {{ .Description }}
+{{ end }}
+{{ end }}
+## Source
+
+- [Goa](https://github.com/goadesign/goa): service DSL and generator.
+- [Goa-AI](https://github.com/goadesign/goa-ai): agent DSL, generator, MCP servers, and runtime (OpenAI, Anthropic, AWS Bedrock, Google Vertex AI; in-memory and Temporal engines).
+- [Goa coding skill](https://github.com/goadesign/goa/tree/v3/skills): design-first workflow for coding agents.
+- [Chorus](https://goa.design/chorus/): coordination for coding agents over shared channels and direct messages, built on Goa-AI and Pulse; source at https://github.com/goadesign/chorus.
+- [Highbay](https://goa.design/highbay/): contract-driven control plane that organizes coding agents into separate Architect, Skeptic, Builder, and Tester roles around Goa and Goa-AI designs and verifies candidate commits before merge; source at https://github.com/goadesign/highbay.
+
+Edit design and application code. Regenerate gen/ with goa gen; do not edit generated files. Goa-AI also generates AGENTS_QUICKSTART.md for the application's agent design. Generation does not replace business logic, authorization, or tests.

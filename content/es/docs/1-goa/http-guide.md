@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: Guía HTTP
-weight: 4
-description: "Complete guide to HTTP transport in Goa - routing, content negotiation, WebSocket, SSE, CORS, and static content."
+weight: 20
+description: "Enrutamiento HTTP, cabeceras, parámetros de consulta, negociación de contenido, WebSockets, Server-Sent Events y CORS."
 llm_optimized: true
 aliases:
 ---
@@ -78,6 +79,15 @@ Method("get_user", func() {
     })
 })
 ```
+
+Los clientes HTTP generados escapan con porcentaje `/` dentro de parámetros de ruta
+de un solo segmento para que un valor que contenga una barra permanezca dentro de un
+segmento (`%2F`), mientras que los parámetros comodín (`{*path}`) conservan los
+separadores de ruta. En el servidor, el enrutador conserva las secuencias literales de
+porcentaje (como `literal%2Fpercent`) y los decodificadores de rutas de tipo array
+generados dividen por comas antes de ejecutar una única pasada de decodificación
+porcentual por elemento. Regenere y despliegue siempre el código del servidor HTTP junto
+con el runtime de Goa al actualizar.
 
 ### Parámetros de consulta
 
@@ -176,6 +186,92 @@ var _ = Service("users", func() {
     })
 })
 ```
+
+---
+
+## Solicitudes de formulario codificadas en URL {#form-requests}
+
+Use `FormRequest()` dentro de la expresión `HTTP` de un método cuando el endpoint espere `application/x-www-form-urlencoded`, como un endpoint de tokens OAuth o un formulario del navegador. Goa genera el codificador del cliente y el decodificador del servidor con tipos; no necesita funciones de codec personalizadas. Las respuestas conservan su codificación.
+
+Este método recibe un identificador de cuenta en la ruta, un identificador de solicitud en una cabecera y dos campos de formulario en el cuerpo:
+
+```go
+Method("update_labels", func() {
+    Payload(func() {
+        Field(1, "accountId", String, "Cuenta cuyas etiquetas se actualizan")
+        Field(2, "requestId", String, "Identificador para correlacionar la solicitud")
+        Field(3, "label", String, "Etiqueta visible de la cuenta")
+        Field(4, "tags", ArrayOf(String), "Etiquetas asignadas a la cuenta", func() {
+            MinLength(1)
+        })
+        Required("accountId", "requestId", "label", "tags")
+    })
+    HTTP(func() {
+        POST("/accounts/{account_id}/labels")
+        Param("accountId:account_id")
+        Header("requestId:X-Request-ID")
+        FormRequest()
+        Body(func() {
+            Attribute("label:display_name", String)
+            Attribute("tags:tag", ArrayOf(String))
+            Required("label", "tags")
+        })
+        Response(StatusNoContent)
+    })
+})
+```
+
+`Param("accountId:account_id")` y `Header("requestId:X-Request-ID")` excluyen esos atributos del cuerpo. Las asignaciones `Body` conservan los nombres de carga útil `label` y `tags`, pero seleccionan las claves de formulario `display_name` y `tag`. Por tanto, el cuerpo puede ser:
+
+```text
+display_name=Hello+Goa&tag=go&tag=api
+```
+
+Para campos renombrados en una expresión `Body` explícita, declare los tipos y los campos obligatorios del cuerpo explícitamente; la herencia implícita de tipos usa los nombres exactos de los atributos.
+
+- El cuerpo final debe ser un objeto no vacío de campos primitivos o arrays de primitivas. Se admiten tipos con nombre que usen esas formas. Los objetos anidados, mapas, `Any` y tipos de campo Go personalizados se rechazan al evaluar el diseño.
+- Los arrays usan claves repetidas, como `tag=go&tag=api`. Los arrays obligatorios necesitan al menos un valor transmitido: un formulario no puede representar un array presente sin valores. Los bytes usan base64 estándar.
+- Cada clave escalar puede aparecer una sola vez. Una cadena vacía es un valor presente, distinto de un campo omitido. Siguen aplicándose los valores predeterminados y las validaciones declaradas.
+- El servidor lee los campos del cuerpo únicamente del cuerpo; los parámetros de consulta no pueden aportar valores de formulario ausentes. Los tipos de contenido incorrectos, los valores mal formados, las claves escalares repetidas y los fallos de validación se rechazan antes de invocar el servicio. Se permiten campos de formulario desconocidos.
+- `FormRequest()` se usa en endpoints HTTP ordinarios. No puede combinarse con JSON-RPC, `MultipartRequest()` ni `SkipRequestBodyEncodeDecode()`.
+
+Regenere después de añadir `FormRequest()`, con una versión de Goa que incluya este DSL. Cambiar un endpoint existente de JSON a formularios modifica su contrato de transporte: actualice y despliegue sus clientes y servidor juntos. El OpenAPI generado describe el tipo de medio y los nombres de campo asignados. El middleware de la aplicación sigue siendo responsable de los límites de tamaño de las solicitudes.
+
+### Nombres de campo del cuerpo específicos del servicio (`BodyFieldName`)
+
+Cuando varios servicios HTTP reutilizan un tipo de objeto con nombre compartido (`Type` o
+`ResultType`) en payloads, resultados, errores, arrays, mapas o uniones, declare
+`BodyFieldName` dentro del bloque `HTTP` de un servicio para asignar nombres de atributos a
+nombres de campo wire específicos del servicio sin duplicar el tipo compartido:
+
+```go
+var Address = Type("Address", func() {
+    Attribute("postal_code", String, "Postal or ZIP code")
+    Attribute("country_code", String, "ISO country code")
+    Required("postal_code", "country_code")
+})
+
+var _ = Service("checkout", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+
+    Method("estimate_shipping", func() {
+        Payload(func() {
+            Attribute("destination", Address)
+            Required("destination")
+        })
+        Result(Empty)
+        HTTP(func() {
+            POST("/shipping/estimate")
+        })
+    })
+})
+```
+
+Los cuerpos de solicitud/respuesta HTTP generados y los esquemas OpenAPI para ese servicio
+utilizan los nombres wire asignados (`postalCode`, `countryCode`), mientras que la struct Go
+compartida del servicio conserva sus nombres de campo canónicos (`PostalCode`, `CountryCode`).
 
 ---
 
@@ -523,7 +619,7 @@ var _ = Service("calc", func() {
 
 ## Contenido estático
 
-> **Recapitulación del diseño**: El servicio de archivos estáticos utiliza la función DSL `Files`. Se trata de una función exclusiva de HTTP. Ver [Referencia DSL: Archivos estáticos](dsl-reference/#static-files) para patrones de diseño.
+> **Recapitulación del diseño**: El servicio de archivos estáticos utiliza la función DSL `Files`. Se trata de una función exclusiva de HTTP. Ver [Referencia DSL: Archivos estáticos](dsl-reference/#archivos-estáticos) para patrones de diseño.
 
 Sirve archivos estáticos usando la función `Files`:
 
@@ -560,8 +656,8 @@ var _ = Service("spa", func() {
 ## Ver también
 
 - [Referencia DSL: Streaming](dsl-reference/#streaming) - Patrones de streaming a nivel de diseño
-- [Referencia DSL: Archivos estáticos](dsl-reference/#static-files) - DSL de archivos para contenido estático
-- [Referencia DSL: Tratamiento de errores](dsl-reference/#error-handling-design-level) - Definiciones de errores a nivel de diseño
+- [Referencia DSL: Archivos estáticos](dsl-reference/#archivos-estáticos) - DSL de archivos para contenido estático
+- [Referencia DSL: Tratamiento de errores](dsl-reference/#tratamiento-de-errores-nivel-de-diseño) - Definiciones de errores a nivel de diseño
 - [Guía gRPC](grpc-guide/) - Características del transporte gRPC
 - [Guía de manejo de errores](error-handling/) - Patrones completos de manejo de errores
 - [Documentación de Clue](../3-ecosystem/clue/) - Middleware HTTP para observabilidad

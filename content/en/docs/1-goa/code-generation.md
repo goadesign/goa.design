@@ -1,12 +1,15 @@
 ---
+nav_group: reference
 title: Code Generation
-weight: 3
-description: "Complete guide to Goa's code generation - commands, process, generated code structure, and customization options."
+weight: 80
+description: "How goa gen and goa example work, what lives inside gen/, and how plugins extend code generation."
 llm_optimized: true
 aliases:
 ---
 
-Goa's code generation transforms your design into production-ready code. Rather than just scaffolding, Goa generates complete, runnable service implementations that follow best practices and maintain consistency across your entire API.
+Goa's code generation transforms your design into production-ready service
+contracts, transports, clients, and documentation. `goa example` creates
+runnable starter wiring, while your application supplies the business logic.
 
 
 
@@ -15,8 +18,22 @@ Goa's code generation transforms your design into production-ready code. Rather 
 ### Installation
 
 ```bash
-go install goa.design/goa/v3/cmd/goa@latest
+go get goa.design/goa/v3@v3.35.0
+go install goa.design/goa/v3/cmd/goa@v3.35.0
 ```
+
+{{< alert title="Upgrading to v3.35.0" color="info" >}}
+v3.35.0 requires Go 1.27.3 or later (`CVE-2026-111943` in `crypto/x509` and standard-library HTTP/2, TLS, and toolchain fixes); read the
+[upgrade guide](https://github.com/goadesign/goa/blob/v3.35.0/UPGRADING.md)
+before regenerating an existing application. Pin the Goa module and command
+to the same version, regenerate the complete `gen/` directory, and compile and
+test the application. Regenerate and deploy HTTP servers together with the
+runtime so array path parameters undergo a single percent-decoding pass, and
+coordinate client and server rollouts when adopting `Meta("oneof:json:flatten")`,
+`Meta("oneof:json:untagged")`, `BodyFieldName`, or non-default result `View`s
+inside `OneOf` branches. For rollback, restore the previous dependencies,
+generated output, and application code together.
+{{< /alert >}}
 
 ### Commands
 
@@ -94,6 +111,11 @@ Goa creates a temporary `main.go` that:
 - Validated expressions pass to code generators
 - Templates render to produce code files
 - Output writes to the `gen/` directory
+
+Goa resolves packages, declarations, names, imports, field paths, and known
+branches from the complete validated design before rendering. Templates write
+those choices directly. Generated programs branch only on values that arrive
+at runtime.
 
 ---
 
@@ -383,6 +405,7 @@ Generate types in a shared package:
 ```go
 var CommonType = Type("CommonType", func() {
     Meta("struct:pkg:path", "types")
+    Meta("type:generate:force")
     Attribute("id", String)
 })
 ```
@@ -393,6 +416,17 @@ gen/
 └── types/
     └── common_type.go
 ```
+
+`struct:pkg:path` gives the authored type one declaration in the selected
+generated package, and every generated use imports that declaration. The Go
+package name is the lowercase final path segment. If the relocated type contains
+another authored type, that dependency must also declare an explicit
+`struct:pkg:path`, usually the same package. Compiler-created nested types stay
+with their owning authored type.
+
+One authored declaration is reused across services and across payload, result,
+and error uses. When that exact type is a custom error, Goa adds the error
+methods beside the same declaration instead of generating a second type.
 
 ### Field Customization
 
@@ -442,6 +476,22 @@ var _ = API("calc", func() {
 
 ### OpenAPI Customization
 
+By default Goa generates OpenAPI 2.0 and 3.0 documents. To also generate an
+OpenAPI 3.2.0 description, select it explicitly at the API level:
+
+```go
+var _ = API("MyAPI", func() {
+    Meta("openapi:versions", "2.0", "3.0", "3.2")
+    Meta("openapi:path:3.2", "docs/openapi")
+})
+```
+
+The selected versions are written as both JSON and YAML. The example above
+generates `gen/docs/openapi.json` and `gen/docs/openapi.yaml` for OpenAPI 3.2;
+without the path override, Goa writes `gen/http/openapi3.2.json` and
+`gen/http/openapi3.2.yaml`. Version selection does not change the generated
+service code.
+
 ```go
 var _ = API("MyAPI", func() {
     // Control generation
@@ -489,21 +539,31 @@ var User = Type("User", func() {
 
 ### Validation Enforcement
 
-Goa validates data at system boundaries:
-- **Server-side**: Validates incoming requests
-- **Client-side**: Validates incoming responses
-- **Internal code**: Trusted to maintain invariants
+Goa's generated transport decoders validate incoming requests on the server and incoming responses on the client. Service code then maintains the application invariants. Direct calls to a service or generated endpoint bypass transport decoding; those callers must supply valid values or validate at their own input boundary.
 
 ### Pointer Rules for Struct Fields
 
-| Properties | Payload/Result | Request Body (Server) | Response Body (Server) |
-|------------|---------------|----------------------|---------------------|
-| Required OR Default | Direct (-) | Pointer (*) | Direct (-) |
-| Not Required, No Default | Pointer (*) | Pointer (*) | Pointer (*) |
+Service types and transport types answer different questions. A service type
+represents a value after validation. A decoded transport type must also record
+whether an incoming field was absent so generated validation can reject a
+missing required value without rejecting an explicit zero value.
 
-Special types:
-- **Objects (structs)**: Always use pointers
-- **Arrays and Maps**: Never use pointers (already reference types)
+This table describes ordinary scalar and object fields in Goa v3.35.0. Bytes, `Any`, and unions have distinct representations; inspect their generated types.
+
+| Field | Service type | HTTP/JSON-RPC body | Protobuf request or response |
+|---|---|---|---|
+| Required primitive or primitive with a default | Value | Pointer when decoded for validation; value when encoded | Pointer for singular fields whose presence must be preserved |
+| Optional primitive without a default | Pointer | Pointer | Pointer |
+| Object | Pointer | Pointer | Pointer |
+| Array or map | Value | Value | Value |
+
+For HTTP and JSON-RPC, decoded input means a request on the server or a response
+on the client. Required or defaulted scalar fields use values in encoded client requests and server responses; optional scalars without defaults remain pointers. In
+protobuf Go structs, required singular booleans, numbers, strings, enums, and
+their aliases are pointers in both requests and responses so validation can
+distinguish an omitted field from an explicit zero value. Byte slices remain
+slices, messages remain pointers, and Goa service structs keep their existing
+layout.
 
 Example:
 ```go
@@ -515,10 +575,22 @@ type Person struct {
 }
 ```
 
+`ArrayOfRequired` applies the same presence rule to array elements. Incoming
+HTTP and JSON-RPC bodies use pointers for primitive elements and primitive
+aliases so `[null]` can be rejected. Valid input becomes an ordinary value slice
+in the service layer, and generated response bodies remain value slices.
+
+### Collection Presence
+
+`Required("items")` and `MinLength(1)` express different constraints. For JSON, a required collection must be present and non-null, but `[]` or `{}` is valid unless a length constraint forbids it. Protobuf repeated and map fields cannot distinguish absent from empty after a wire round trip, so generated validation checks their length and contents rather than presence. Required singular scalars, messages, and oneofs retain their own presence checks.
+
+Do not use nil versus empty Go collections to encode domain operations. Model an operation explicitly when callers must distinguish “leave unchanged” from “replace with empty.”
+
 ### Default Value Handling
 
-- **Marshaling**: Default values initialize nil arrays/maps
-- **Unmarshaling**: Default values apply to missing optional fields (not missing required fields)
+Defaults belong to the design and are applied by generated transport conversions. In preview gRPC decoding, an absent input receives its authored default; an explicit `0`, `false`, or empty value remains explicit. Service-to-protobuf conversion preserves the value supplied by the service and does not replace zero values with defaults.
+
+HTTP conversions have different rules: incoming body constructors apply defaults to missing values, and outgoing body constructors can apply authored defaults to zero-valued service fields. Inspect the generated constructor and decoder for the relevant direction when zero or absence has domain meaning; do not apply one default rule to every transport.
 
 ---
 
@@ -528,23 +600,17 @@ Views control how result types are rendered in responses.
 
 ### How Views Work
 
-1. Service method includes a view parameter
-2. A views package is generated at the service level
-3. View-specific validation is automatically generated
+1. Define the attributes of each view in the result type.
+2. Goa generates the view representations, conversions, and validators.
+3. A method can select a fixed view in the design. For a dynamic unary result, the generated service method returns the view name with the result; streaming interfaces expose the generated view-selection operation.
 
 ### Server-Side Response
 
-1. Viewed result type is marshalled
-2. Nil attributes are omitted
-3. View name is passed in "Goa-View" header
+The generated encoder selects the representation for the chosen view. Attributes outside that view are excluded; required attributes inside it remain part of the contract. Dynamic HTTP views carry the name in the `Goa-View` response header, and gRPC uses `goa-view` metadata. Preview JSON-RPC carries a dynamic view as `{ "view": ..., "body": ... }` inside `result`; unviewed and fixed-view results do not use that envelope.
 
 ### Client-Side Response
 
-1. Response is unmarshalled
-2. Transformed into viewed result type
-3. View name extracted from "Goa-View" header
-4. View-specific validation performed
-5. Converted back to service result type
+The generated client reads the selected view, decodes its representation, validates that view’s contract, and converts it to the service result. Custom clients must follow the representation of the selected transport and release.
 
 ### Default View
 
@@ -581,6 +647,15 @@ Common plugin use cases:
 - Custom validation rules
 - Cross-cutting concerns (logging, metrics)
 - Configuration file generation
+
+Released callbacks remain appropriate for plugins that edit generated values or
+files. A plugin that declares a package-level name must use the factory planning
+phase so Goa can reserve that name with every other declaration before
+rendering. See the
+[Code Generation Architecture](https://github.com/goadesign/goa/blob/v3.35.0/codegen/ARCHITECTURE.md)
+and the
+[upgrade guide](https://github.com/goadesign/goa/blob/v3.35.0/UPGRADING.md)
+for the detailed plugin contract and migration steps.
 
 ---
 

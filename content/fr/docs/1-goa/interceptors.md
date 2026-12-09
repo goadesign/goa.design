@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: Intercepteurs
-weight: 7
-description: "Complete guide to interceptors and middleware in Goa - type-safe Goa interceptors, HTTP middleware, and gRPC interceptors."
+weight: 50
+description: "Intercepteurs Goa de charges utiles et résultats vérifiés à la compilation, aux côtés des middlewares HTTP et intercepteurs gRPC."
 llm_optimized: true
 aliases:
 ---

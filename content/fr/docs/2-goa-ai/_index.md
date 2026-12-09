@@ -1,319 +1,22 @@
 ---
-title: "Cadre Goa-AI"
+title: "Goa-AI : des agents à partir d’une conception"
 linkTitle: "Goa-AI"
 weight: 2
-description: "Design-first framework for building agentic, tool-driven systems in Go."
+description: "Concevez en Go des outils typés, des serveurs MCP et des contrats d’agents IA. Générez schémas et codecs, puis exécutez localement en mémoire ou durablement avec Temporal."
 llm_optimized: true
-content_scope: "Complete Goa-AI Documentation"
-aliases:
 ---
 
-## Aperçu
+Goa-AI apporte le compilateur de contrats de Goa aux agents IA, aux serveurs MCP et aux registres d’outils hébergés. Vous définissez les arguments d’outils, les types de retour, les modèles de prompts et les politiques d’exécution en Go ; `goa gen` produit les schémas JSON, les codecs de validation en bordure, les liaisons aux services et **`AGENTS_QUICKSTART.md`**. Votre code conserve le planificateur et les gestionnaires métier.
 
-Goa-AI étend la philosophie de conception de Goa aux systèmes agentiques. Définir des agents, des ensembles d'outils, des complétions appartenant au service et des politiques dans un DSL ; générez du code prêt pour la production avec des contrats tapés, des flux de travail durables et des événements en streaming.
+- **Démarrez en local (moteur en mémoire, aucune infrastructure externe) :** **[Créer votre premier agent](quickstart/)** (Go 1.27.3+, fonctionne de manière autonome sans service Goa distinct)
+- **Besoin uniquement d’un serveur MCP ?** Passez directement à l’**[intégration MCP](mcp-integration/)**
+- **Vous utilisez un agent de code ?** Associez le fichier généré **`AGENTS_QUICKSTART.md`** au **[processus avec un agent de code](../ai-development/)**
 
----
+{{< anchors "présentation" "développer-avec-un-agent-de-code" "intégrer-des-agents-au-produit" >}}
 
-## Pourquoi Goa-AI ?
+## D’un contrat à un agent opérationnel
 
-### Agents axés sur la conception {#design-first-agents}
-
-**Arrêtez d'écrire du code d'agent fragile. Commencez par les contrats.**
-
-La plupart des frameworks d'agents vous obligent à câbler ensemble les invites, les outils et les appels API. Lorsque les choses se cassent (et ce sera le cas), vous déboguez du code dispersé sans source de vérité claire.
-
-Goa-AI inverse ceci : **définissez les capacités de votre agent dans un DSL typé**, puis générez l'implémentation. Votre conception *est* votre documentation. Vos contrats *sont* votre validation. Les modifications se propagent automatiquement.
-
-```go
-Agent("assistant", "A helpful coding assistant", func() {
-    Use("code_tools", func() {
-        Tool("analyze", "Analyze code for issues", func() {
-            Args(func() {
-                Attribute("code", String, "Source code to analyze", func() {
-                    MinLength(1)           // Can't be empty
-                    MaxLength(100000)      // Reasonable size limit
-                })
-                Attribute("language", String, "Programming language", func() {
-                    Enum("go", "python", "javascript", "typescript", "rust", "java")
-                })
-                Required("code", "language")
-            })
-            Return(AnalysisResult)
-        })
-    })
-})
-```
-
-Lorsqu'un planificateur appelle cet outil avec des arguments non valides (par exemple, un `code` vide)
-chaîne ou `language: "cobol"` - Goa-AI rejette l'appel à la limite saisie et
-renvoie un indice de nouvelle tentative structuré. Votre planificateur peut utiliser cet indice pour demander un
-question complémentaire ou réessayez avec des arguments corrigés. Pas d'analyse de chaîne ad hoc
-ou un schéma JSON entretenu à la main est requis.
-
-**Avantages:**
-- **Source unique de vérité** — Le DSL définit le comportement, les types et la documentation
-- **Sécurité au moment de la compilation** — Détectez les charges utiles incompatibles avant l'exécution
-- **Clients générés automatiquement** — Appels d'outils de type sécurisé sans câblage manuel
-- **Modèles cohérents** — Chaque agent suit la même structure
-- **Appels d'outils réparables** — Les erreurs de validation produisent des conseils de nouvelle tentative structurés avec commentaires
-
-→ Apprenez-en davantage dans la [Référence DSL](dsl-reference/) et le [Démarrage rapide](quickstart/)
-
----
-
-### Complétions directes dactylographiées {#typed-direct-completions}
-
-**Toutes les interactions structurées ne devraient pas être un appel d'outil.**
-
-Parfois, le bon contrat est une réponse finale dactylographiée de l'assistant : aucun outil
-invocation, pas d'analyse manuscrite JSON, pas de définition de schéma parallèle cachée dans
-texte d'invite.
-
-Goa-AI modélise cela explicitement avec `Completion(...)` sur un service :
-
-```go
-var TaskDraft = Type("TaskDraft", func() {
-    Attribute("name", String, "Task name")
-    Attribute("goal", String, "Outcome-style goal")
-    Required("name", "goal")
-})
-
-var _ = Service("tasks", func() {
-    Completion("draft_from_transcript", "Produce a task draft directly", func() {
-        Return(TaskDraft)
-    })
-})
-```
-
-Les noms de réalisation font partie du contrat de sortie structurée. Ils doivent être
-1 à 64 caractères ASCII, peuvent contenir des lettres, des chiffres, `_` et `-`, et doivent
-commencez par une lettre ou un chiffre.
-
-Codegen émet `gen/<service>/completions/` avec le schéma JSON, des codecs typés,
-et des assistants générés qui demandent une sortie structurée imposée par le fournisseur et
-décoder la réponse finale de l'assistant via le codec généré. Diffusion en continu
-les assistants restent sur la surface brute `model.Streamer` : les morceaux `completion_delta` sont
-en aperçu uniquement, exactement un dernier morceau `completion` est canonique et généré
-Les assistants `Decode<Name>Chunk(...)` décodent uniquement cette charge utile finale. Les fournisseurs qui
-ne pas implémenter la sortie structurée échouer explicitement avec
-`model.ErrStructuredOutputUnsupported`.
-
-**Avantages:**
-- **Une surface contractuelle** — Réutilisez les types Goa, les validations et `OneOf` pour la sortie directe de l'assistant
-- **Pas de JSON analysé manuellement** — Les codecs générés possèdent leurs propres encodage, décodage et validation
-- **Sortie structurée neutre par rapport au fournisseur** — L'assistant masque le câblage du fournisseur derrière un API typé.
-
-→ En savoir plus dans la [Référence DSL](dsl-reference/) et [Runtime](runtime/)
-
----
-
-### Exécuter Trees {#run-trees-composition}
-
-**Construisez des systèmes complexes à partir d'éléments simples et observables.**
-
-Les applications d'IA du monde réel ne sont pas des agents uniques : ce sont des flux de travail orchestrés dans lesquels les agents délèguent à d'autres agents, les outils génèrent des sous-tâches et vous devez tout tracer.
-
-Le **modèle d'arbre d'exécution** de Goa-AI vous offre une exécution hiérarchique avec une observabilité totale. Chaque exécution d'agent possède un ID unique. L'enfant gère le lien avec les parents. Les événements sont diffusés en temps réel. Déboguez tout échec en parcourant l’arborescence.
-
-{{< figure src="/images/diagrams/RunTree.svg" alt="Hierarchical agent execution with run trees showing parent-child relationships" class="img-fluid" >}}
-
-**Avantages:**
-- **Agent-as-tool** — N'importe quel agent peut être invoqué en tant qu'outil par un autre agent
-- **Traçage hiérarchique** — Suivez l'exécution au-delà des limites des agents
-- **Échecs isolés** : les exécutions enfants échouent indépendamment ; les parents peuvent réessayer ou récupérer
-- **Topologie de streaming** — Les événements remontent l'arborescence pour UIs en temps réel
-
-→ Plongée en profondeur dans [Composition de l'agent](agent-composition/) et [Exécution](runtime/)
-
----
-
-### Streaming structuré {#structured-streaming}
-
-**Visibilité en temps réel sur chaque décision prise par vos agents.**
-
-Les agents boîte noire sont un handicap. Lorsque votre agent appelle un outil, commence à réfléchir ou rencontre une erreur, vous devez le savoir *immédiatement*, et non après l'expiration du délai de demande.
-
-Goa-AI émet des **événements typés** tout au long de l'exécution : `assistant_reply` pour le streaming de texte, `tool_start`/`tool_end` pour le cycle de vie de l'outil, `planner_thought` pour la visibilité du raisonnement, `usage` pour le suivi des jetons. Les événements circulent via une simple interface **Sink** vers n'importe quel transport, et la production UIs consomme un seul **flux appartenant à la session** (`session/<session_id>`) et se ferme lorsqu'elle observe `run_stream_end` pour l'exécution active.
-
-```go
-// Wire a sink at startup — all events from all runs flow through it
-rt := runtime.New(runtime.WithStream(mySink))
-```
-
-Les **profils de flux** filtrent les événements pour différents consommateurs : `UserChatProfile()` pour l'utilisateur final UIs, `AgentDebugProfile()` pour les vues des développeurs, `MetricsProfile()` pour les pipelines d'observabilité. Les récepteurs intégrés pour Pulse (Redis Streams) permettent un streaming distribué entre les services.
-
-**Avantages:**
-- **Agnostique du transport** — Les mêmes événements fonctionnent sur WebSocket, SSE, Pulse ou des backends personnalisés
-- **Contrats typés** — Aucune analyse de chaîne ; les événements sont fortement typés avec des charges utiles documentées
-- **Livraison sélective** — Les profils de flux filtrent les événements par consommateur
-- **Prêt pour le multi-tenant** — Les événements transportent `RunID` et `SessionID` pour le routage et le filtrage
-
-→ Détails de mise en œuvre dans [Production Streaming](production/#streaming-ui)
-
----
-
-### Durabilité Temporal {#temporal-durability}
-
-**Les exécutions d'agents survivent aux pannes, aux redémarrages et aux pannes de réseau.**
-
-Sans durabilité, un processus interrompu perd toute progression. Un appel API à débit limité échoue pendant toute l’exécution. Un incident réseau lors de l’exécution de l’outil signifie réexécuter une inférence coûteuse.
-
-Goa-AI utilise **Temporal** pour une exécution durable. Les exécutions d'agents deviennent des workflows ; les appels d'outils deviennent des activités avec des tentatives configurables. Chaque transition d'état est persistante. Un outil en panne réessaye automatiquement, *sans* réexécuter l'appel LLM qui l'a produit.
-
-```go
-// Development: in-memory (no dependencies)
-rt := runtime.New()
-
-// Production: Temporal for durability
-eng, _ := temporal.NewWorker(temporal.Options{
-    ClientOptions: &client.Options{HostPort: "localhost:7233"},
-    WorkerOptions: temporal.WorkerOptions{TaskQueue: "my-agents"},
-})
-rt := runtime.New(runtime.WithEngine(eng))
-```
-
-**Avantages:**
-- **Aucune inférence inutile** — Les outils ayant échoué réessayent sans rappeler le LLM
-- **Récupération après incident** — Redémarrez les travailleurs à tout moment ; les exécutions reprennent depuis le dernier point de contrôle
-- **Gestion des limites de débit** — L'intervalle exponentiel absorbe la limitation de API
-- **Déploiement sécurisé** : les déploiements continus ne perdent pas le travail en vol
-
-→ Guide d'installation et réessayez la configuration dans [Production](production/#temporal-setup)
-
----
-
-### Registres d'outils {#tool-registries}
-
-**Découvrez et utilisez des outils où que vous soyez : votre cluster ou le cloud public.**
-
-À mesure que les écosystèmes d'IA se développent, les outils sont partout : services internes, API tierces, registres publics MCP. Les définitions des outils de codage en dur ne sont pas évolutives. Vous avez besoin d’une découverte dynamique.
-
-Goa-AI fournit un **registre interne clusterisé** pour vos propres ensembles d'outils et une **fédération** avec des registres externes comme le catalogue MCP de Anthropic. Définissez une fois, découvrez partout.
-
-```go
-// Connect to public registries
-var AnthropicRegistry = Registry("anthropic", func() {
-    Description("Anthropic MCP Registry")
-    URL("https://registry.anthropic.com/v1")
-    Security(AnthropicOAuth)
-    Federation(func() {
-        Include("web-search", "code-execution", "filesystem")
-        Exclude("experimental/*")
-    })
-    SyncInterval("1h")
-    CacheTTL("24h")
-})
-
-// Or run your own clustered registry
-var CorpRegistry = Registry("corp", func() {
-    Description("Internal tool registry")
-    URL("https://registry.corp.internal")
-    Security(CorpAPIKey)
-    SyncInterval("5m")
-})
-```
-
-**Clustering de registre interne :**
-
-Plusieurs nœuds de registre portant le même nom forment automatiquement un cluster via Redis. État partagé, contrôles de santé coordonnés, mise à l’échelle horizontale : tout est automatique.
-
-{{< figure src="/images/diagrams/RegistryCluster.svg" alt="Agent-registry-provider topology showing gRPC and Pulse Streams connections" class="img-fluid" >}}
-
-**Avantages:**
-- **Découverte dynamique** : les agents trouvent les outils au moment de l'exécution, et non au moment de la compilation.
-- **Mise à l'échelle multicluster** — Les nœuds de registre se coordonnent automatiquement via Redis
-- **Fédération de registre public** : importez des outils depuis Anthropic, OpenAI ou n'importe quel registre MCP.
-- **Surveillance de l'état** — Contrôles ping/pong automatiques avec seuils configurables
-- **Import sélectif** — Modèles d'inclusion/exclusion pour un contrôle granulaire
-
-→ En savoir plus dans [Intégration MCP](mcp-integration/) et [Production](production/)
-
----
-
-## Résumé des principales fonctionnalités
-
-| Fonctionnalité | Ce que vous obtenez |
-|---------|--------------|
-| [Agents axés sur la conception](#design-first-agents) | Définir des agents dans DSL, générer du code de type sécurisé |
-| [Intégration MCP](mcp-integration/) | Prise en charge native de Model Context Protocol |
-| [Registres d'outils](#tool-registries) | Découverte en cluster + fédération de registre public |
-| [Exécuter des arbres](#run-trees-composition) | Agents appelant des agents avec une traçabilité complète |
-| [Diffusion structurée](#structured-streaming) | Événements typés en temps réel pour UIs et observabilité |
-| [Durabilité Temporal](#temporal-durability) | Exécution tolérante aux pannes qui survit aux échecs |
-| [Contrats tapés](dsl-reference/) | Sécurité de type de bout en bout pour toutes les opérations sur les outils |
-| [Remplissions directes saisies](#typed-direct-completions) | Réponses structurées de l'assistant final avec codecs et assistants générés |
-| [Résultats limités et données du serveur](toolsets/#server-data) | Résultats de modèles efficaces en jetons ainsi que données serveur uniquement pour UIs et audit |
-| [L'humain dans la boucle](runtime/#pause--resume) | Pause, reprise, résultats d'outils externes et confirmation forcée par l'exécution |
-| [Outils de comptabilité et de terminal](dsl-reference/#bookkeeping) | Outils de progression/statut qui ne consomment pas de budget de récupération et peuvent mettre fin aux exécutions de manière atomique |
-| [Remplacements d'invite](production/#prompt-overrides-with-mongo-store) | Spécifications d'invite de base, ainsi que remplacements et provenance soutenus par Mongo |
-
-## Guides de documentation
-
-| Guide | Description | ~ Jetons |
-|-------|-------------|---------|
-| [Démarrage rapide](quickstart/) | Installation et premier agent | ~2,700 |
-| [Référence DSL](dsl-reference/) | DSL complet : agents, ensembles d'outils, politiques, MCP | ~3,600 |
-| [Exécution](runtime/) | Architecture d'exécution, boucle de planification/exécution, moteurs | ~2,400 |
-| [Jeux d'outils](toolsets/) | Types d'ensembles d'outils, modèles d'exécution, transformations | ~2,300 |
-| [Composition d'agent](agent-composition/) | Agent en tant qu'outil, arborescences d'exécution, topologie de streaming | ~1,400 |
-| [Intégration MCP](mcp-integration/) | Serveurs MCP, transports, wrappers générés | ~1,200 |
-| [Mémoire et sessions](memory-sessions/) | Transcriptions, mémoires, sessions, exécutions | ~1,600 |
-| [Production](production/) | Configuration Temporal, streaming UI, intégration de modèles | ~2,200 |
-| [Test et dépannage](testing/) | Agents de test, planificateurs, outils, erreurs courantes | ~2,000 |
-
-**Section totale :** ~21 400 jetons
-
-## Architecture
-
-Goa-AI suit un pipeline **définir → générer → exécuter** qui transforme les conceptions déclaratives en systèmes d'agents prêts pour la production.
-
-{{< figure src="/images/goa-ai-architecture.svg" alt="Goa-AI Architecture" class="img-fluid" >}}
-
-**Aperçu des calques :**
-
-| Couche | But |
-|-------|---------|
-| **DSL** | Déclarez les agents, les outils, les politiques et les intégrations externes dans le code Go à version contrôlée |
-| **Codegen** | Générez des spécifications, des codecs, des définitions de flux de travail et des clients de registre de type sécurisé ; ne modifiez jamais `gen/` |
-| **Exécution** | Exécuter la boucle planifier/exécuter avec application des politiques, persistance de la mémoire et streaming d'événements |
-| **Moteur** | Backends d'exécution d'échange : en mémoire pour le développement, Temporal pour la durabilité de la production |
-| **Caractéristiques** | Fournisseurs de modèles de plug-in (OpenAI, Anthropic, AWS Bedrock, Google Vertex AI), persistance (Mongo), streaming (Pulse) et registres |
-
-**Points d'intégration clés :**
-
-- **Clients modèles** — Fournisseurs LLM abstraits derrière une interface unifiée ; basculer entre OpenAI, Anthropic, Bedrock ou Vertex AI (Gemini ou Claude-on-Vertex) sans changer le code de l'agent
-- **Registre** – Découvrez et invoquez des ensembles d'outils au-delà des limites des processus ; regroupé via Redis pour une mise à l'échelle horizontale
-- **Pulse Streaming** — Bus d'événements en temps réel pour les mises à jour UI, les pipelines d'observabilité et la communication interservices
-- **Moteur Temporal** — Exécution de flux de travail durable avec tentatives automatiques, relecture et récupération après incident
-
-### Fournisseurs de modèles et extensibilité {#model-providers}
-
-Goa-AI fournit des adaptateurs de première classe pour quatre fournisseurs LLM :
-
-- **OpenAI** (`features/model/openai`)
-- **Anthropic Claude** (`features/model/anthropic`)
-- **AWS Bedrock** (`features/model/bedrock`)
-- **Google Vertex AI** (`features/model/vertex`) — un adaptateur Gemini natif plus un constructeur de pure construction pour les modèles Claude hébergés sur Vertex (qui délègue la traduction et la classification des erreurs à `features/model/anthropic`)
-
-Tous les quatre implémentent la même interface `model.Client` utilisée par les planificateurs. Les applications enregistrent les clients modèles avec le runtime à l'aide de `rt.RegisterModel("provider-id", client)` et y font référence par ID à partir des planificateurs et des configurations d'agent générées, de sorte que l'échange de fournisseurs est un changement de configuration plutôt qu'une refonte.
-
-Les modèles de la génération Gemini 3 attachent une thought signature opaque
-aux parties d'appel d'outil (`functionCall`) afin d'authentifier le
-raisonnement qui les a produites. Le runtime capture et rattache cette
-signature entièrement de son côté — elle n'est jamais exposée sur les types
-destinés au planificateur — de sorte que le code du planificateur est
-identique, que le modèle configuré utilise ou non cette fonctionnalité. Voir
-[Runtime → Intégration LLM](./runtime/#intégration-llm) pour plus de détails.
-
-L'ajout d'un nouveau fournisseur suit le même schéma :
-
-1. Implémentez `model.Client` pour votre fournisseur en mappant ses types de SDK sur `model.Request`, `model.Response` et en diffusant des `model.Chunk`.
-2. Encapsulez éventuellement le client avec un middleware partagé (par exemple, `features/model/middleware.NewAdaptiveRateLimiter`) pour une limitation de débit et des métriques adaptatives.
-3. Appelez `rt.RegisterModel("my-provider", client)` avant d’enregistrer des agents, puis référencez `"my-provider"` à partir de vos planificateurs ou configurations d’agent.
-
-Étant donné que les planificateurs et le temps d'exécution dépendent uniquement de `model.Client`, les nouveaux fournisseurs se connectent sans modifier vos conceptions Goa ou le code d'agent généré.
-
-## Exemple rapide
+### 1. Déclarer le service, l’outil lié et la politique (`design/catalog.go`)
 
 ```go
 package design
@@ -323,48 +26,220 @@ import (
     . "goa.design/goa-ai/dsl"
 )
 
-var _ = Service("calculator", func() {
-    Description("Calculator service with an AI assistant")
-    
-    // Define a service method that the tool will bind to
-    Method("add", func() {
-        Description("Add two numbers")
-        Payload(func() {
-            Attribute("a", Int, "First number")
-            Attribute("b", Int, "Second number")
-            Required("a", "b")
-        })
-        Result(Int)
+var _ = API("catalog", func() {})
+
+var LookupPayload = Type("LookupPayload", func() {
+    Field(1, "tenant_id", String, "Caller tenant ID")
+    Field(2, "sku", String, "Product SKU", func() {
+        Pattern("^[A-Z0-9-]+$")
+        Example("BOOK-1")
     })
-    
-    // Define the agent within the service
-    Agent("assistant", "A helpful assistant agent", func() {
-        // Use a toolset with tools bound to service methods
-        Use("calculator", func() {
-            Tool("add", "Add two numbers", func() {
-                Args(func() {
-                    Attribute("a", Int, "First number")
-                    Attribute("b", Int, "Second number")
-                    Required("a", "b")
-                })
-                Return(Int)
-                BindTo("add")  // Bind to the service method
-            })
-        })
-        
-        // Configure the agent's run policy
+    Required("tenant_id", "sku")
+})
+
+var Product = Type("Product", func() {
+    Field(1, "sku", String, "Product SKU", func() {
+        Example("BOOK-1")
+    })
+    Field(2, "name", String, "Display name", func() {
+        Example("The Go Book")
+    })
+    Field(3, "price_cents", Int, "Price in cents", func() {
+        Example(3800)
+    })
+    Required("sku", "name", "price_cents")
+})
+
+var _ = Service("catalog", func() {
+    Method("lookup", func() {
+        Payload(LookupPayload)
+        Result(Product)
+    })
+
+    Agent("assistant", "Answer product questions", func() {
         RunPolicy(func() {
-            DefaultCaps(MaxToolCalls(10))
-            TimeBudget("5m")
+            DefaultCaps(MaxToolCalls(6))
+        })
+        Use("catalog", func() {
+            // Required tenant_id is hidden from the LLM JSON schema
+            Tool("lookup", "Find a product by SKU", func() {
+                BindTo("lookup")
+                Inject("tenant_id")
+            })
         })
     })
 })
 ```
 
-## Commencer
+### 2. Générer schémas, liaisons et `AGENTS_QUICKSTART.md`
 
-Commencez par le guide [Quickstart](quickstart/) pour installer Goa-AI et créer votre premier agent.
+Enregistrez `design/catalog.go` ci-dessus, initialisez le module puis lancez le générateur :
 
-Pour une couverture complète du DSL, consultez la [Référence DSL](dsl-reference/).
+```bash
+go mod init example.com/catalog
+go get goa.design/goa-ai@v0.91.0
+go mod tidy
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa example example.com/catalog/design
+go mod tidy
+```
 
-Pour comprendre l'architecture d'exécution, consultez le guide [Runtime](runtime/).
+Exécuter `goa` via `go run` utilise la version exacte du générateur fixée dans `go.mod` (sans Node.js ni clés API). `goa example` crée `cmd/catalog/main.go` avec un planificateur d’essai sans identifiants ; ajoutez `runtime.WithLabels(map[string]string{"tenant_id": "acme"})` à l’appel `client.Run(...)` dans `cmd/catalog/main.go`, et `go run ./cmd/catalog` affiche :
+
+```text
+RunID: demo-assistant-run
+Assistant: Hello from example planner.
+```
+
+`Inject("tenant_id")` retire `tenant_id` du fichier `gen/catalog/agents/assistant/specs/tool_schemas.json` exposé au modèle tout en conservant la règle d’expression régulière sur `sku` :
+
+```json
+{
+  "id": "catalog.lookup",
+  "payload": {
+    "schema": {
+      "properties": {
+        "sku": { "type": "string", "pattern": "^[A-Z0-9-]+$" }
+      },
+      "required": ["sku"]
+    }
+  },
+  "hidden_fields": ["tenant_id"]
+}
+```
+
+### 3. Connecter un planificateur adossé à un modèle et exécuter (en mémoire ou avec Temporal)
+
+Pour connecter un modèle réel (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, Bedrock ou Vertex AI), implémentez `planner.Planner` (`PlanStart` et `PlanResume`) et renseignez `Model` (ou `ModelClass`) sur chaque `model.Request` :
+
+```go
+type CatalogPlanner struct{}
+
+func (p *CatalogPlanner) PlanStart(
+    ctx context.Context, in *planner.PlanInput,
+) (*planner.PlanResult, error) {
+    return p.next(ctx, in.Agent, in.Messages)
+}
+
+func (p *CatalogPlanner) PlanResume(
+    ctx context.Context, in *planner.PlanResumeInput,
+) (*planner.PlanResult, error) {
+    return p.next(ctx, in.Agent, in.Messages)
+}
+
+func (p *CatalogPlanner) next(
+    ctx context.Context,
+    agent planner.PlannerContext,
+    msgs []*model.Message,
+) (*planner.PlanResult, error) {
+    mc, ok := agent.PlannerModelClient("default")
+    if !ok {
+        return nil, errors.New(`model "default" is not registered`)
+    }
+    res, err := mc.Stream(ctx, &model.Request{
+        Model:    "gpt-5-mini",
+        Messages: msgs,
+        Tools:    agent.AdvertisedToolDefinitions(),
+        Stream:   true,
+    })
+    if err != nil {
+        return nil, err
+    }
+    if len(res.ToolCalls) > 0 {
+        return &planner.PlanResult{ToolCalls: res.ToolCalls}, nil
+    }
+    return &planner.PlanResult{FinalResponse: res.FinalResponse()}, nil
+}
+```
+
+Créez une session explicite dans `runtime/agent/storage/inmem` (`inmem.New()`, associé localement au moteur en mémoire par défaut ou à `runtime.WithEngine(temporalEng)` en production), puis fournissez un `runtime.WithRunID` unique ainsi que `runtime.WithLabels` :
+
+```go
+store := inmem.New()
+if _, err := store.CreateSession(ctx, "session-1", time.Now().UTC()); err != nil {
+    return err
+}
+rt := runtime.New(store)
+modelClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
+    APIKey: os.Getenv("OPENAI_API_KEY"), DefaultModel: "gpt-5-mini",
+})
+if err != nil {
+    return err
+}
+if err := rt.RegisterModel("default", modelClient); err != nil {
+    return err
+}
+if err := assistant.RegisterAssistantAgent(ctx, rt,
+    assistant.AssistantAgentConfig{Planner: &CatalogPlanner{}},
+); err != nil {
+    return err
+}
+// catalogClient is catalog.NewClient(...) wrapping your Goa endpoints
+exec := assistantcatalog.NewAssistantCatalogExec(
+    assistantcatalog.WithClient(catalogClient),
+)
+if err := assistant.RegisterUsedToolsets(
+    ctx, rt, assistant.WithCatalogExecutor(exec),
+); err != nil {
+    return err
+}
+
+client := assistant.NewClient(rt)
+msg := &model.Message{
+    Role: model.ConversationRoleUser,
+    Parts: []model.Part{
+        model.TextPart{Text: "What does BOOK-1 cost?"},
+    },
+}
+out, err := client.Run(ctx, "session-1", []*model.Message{msg},
+    runtime.WithRunID("run-1"),
+    runtime.WithLabels(map[string]string{"tenant_id": "acme"}),
+)
+```
+
+```text
+tool_start: catalog.lookup {"sku":"BOOK-1"}  # tenant_id="acme" injected
+tool_end:   {"sku":"BOOK-1","name":"The Go Book","price_cents":3800}
+assistant:  BOOK-1 ("The Go Book") costs $38.00.
+```
+
+## Capacités principales
+
+### Contrats d’outils typés et bornes {#design-first-agents}
+
+Définissez les entrées et sorties d’outils avec les validations Goa, `Inject("tenant_id")` pour les champs de contexte liés côté serveur et masqués au modèle, `BoundedResult` pour les réponses paginées par curseur et `Confirmation` pour exiger une approbation humaine avant les actions sensibles. Voir [Ensembles d’outils](toolsets/) et [Valeurs par défaut des charges utiles d’outils](tool-payload-defaults/).
+
+### Complétions directes structurées {#typed-direct-completions}
+
+Déclarez `Completion(...)` lorsqu’un service attend d’un modèle une réponse typée et validée par schéma sans boucle d’outils multi-tours. Les fonctions générées, unaires et en streaming, décodent et valident la sortie. Voir la [Référence DSL](dsl-reference/) et le [Runtime](runtime/).
+
+### Serveurs MCP et registres d’outils hébergés {#tool-registries}
+
+- **Serveurs MCP (`MCP(...)`)** : Exposez les méthodes d’un service Goa sous forme d’outils, de ressources et de modèles de prompts MCP via HTTP sans exécuter de runtime d’agents. Voir [Intégration MCP](mcp-integration/).
+- **Registre et recherche d’outils** : Exécutez la passerelle de registre incluse, adossée à Redis et [Pulse](../3-ecosystem/pulse/), afin que les agents découvrent dynamiquement les schémas entre services au lieu d’injecter chaque schéma d’outil dans chaque prompt. Voir [Registre](registry/) et [Recherche d’outils](tool-search/).
+
+### Composition d’agents et arbres d’exécution {#run-trees-composition}
+
+Exportez un agent comme outil consommé par un agent parent (`Export` / `Use`). Les exécutions enfants conservent leurs propres identifiants d’exécution, budgets et spans de télémétrie reliés au parent. Voir [Composition d’agents](agent-composition/).
+
+### Événements typés en streaming {#structured-streaming}
+
+Diffusez des événements typés du runtime (`AssistantReply`, `ToolStart`, `ToolEnd`, `AwaitConfirmation`, `RunCompleted`) vers vos interfaces web via SSE ou WebSockets. Voir [Streaming en production](production/#streaming-ui).
+
+### Du développement local à la durabilité Temporal {#temporal-durability}
+
+Développez et testez avec le moteur en mémoire sans dépendance, puis configurez le moteur Temporal en production pour la reprise après panne, les pauses `Confirmation` durables et les nouvelles tentatives d’activités (associez des clés d’idempotence aux effets externes). Voir [Production](production/).
+
+### Suites d’évaluation {#generated-evaluations}
+
+Déclarez des suites de scénarios aux côtés de votre agent et exécutez des assertions déterministes sur les trajectoires d’outils à l’aide de doublures de modèles scénarisées ou de juges sémantiques calibrés. Voir [Évaluations](evaluations/) et [Tests](testing/).
+
+### Fournisseurs de modèles et état de session {#model-providers}
+
+Les adaptateurs intégrés couvrent **OpenAI**, **Anthropic**, **AWS Bedrock** et **Google Vertex AI**. Votre application fournit l’historique des sessions, l’autorisation et la mémoire métier. Voir [Mémoire et sessions](memory-sessions/) et [Exploitation des fournisseurs](provider-operations/).
+
+{{< anchors "guides" >}}
+
+## Architecture
+
+{{< figure src="/images/goa-ai-architecture.svg" alt="Architecture Goa-AI : le DSL de conception compile des packages typés, exécutés par le Runtime sur les moteurs en mémoire ou Temporal et les adaptateurs de modèles et d’outils" >}}

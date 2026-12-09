@@ -2,35 +2,37 @@
 title: "エコシステムとツール"
 linkTitle: "エコシステム"
 weight: 3
-description: "Goa を拡張するコンパニオンライブラリ: アーキテクチャ図、分散イベント、観測可能性。"
+description: "コンパニオン Go ライブラリとマルチエージェント開発ツール：C4 アーキテクチャ図、Redis イベントストリーム・ワーカープール、OpenTelemetry 可観測性、MCP エージェント連携、契約駆動の独立検証。"
 llm_optimized: true
 content_scope: "Goa Ecosystem Overview"
 ---
 
+{{< anchors "コンパニオンライブラリとツール" >}}
 ## 概要
 
-Goa のエコシステムには、マイクロサービス開発で頻出するニーズを満たす **コンパニオンライブラリ** が含まれます。これらのツールは Goa と自然に連携するように設計されていますが、単体でも利用できます。
+これらのオープンソースライブラリと MCP ツールは、アーキテクチャモデリング、分散イベント処理、可観測性、マルチエージェント開発のために Goa と Goa-AI を拡張します。各ライブラリは Goa と組み合わせても、任意の Go サービスで単体としても利用できます。
 
-## コンパニオンライブラリ
+| プロジェクト | 役割 | 提供する機能 |
+|---------|------|------------------|
+| [Model](model/) | コードとしてのアーキテクチャ図 | Go による C4 モデル DSL、SVG / JSON エクスポート、対話型レイアウトエディタ（`mdl`）、Goa プラグイン |
+| [Pulse](pulse/) | Redis ストリーム・プール・マップ | 上限付き／無制限イベントストリーム、コンシステントハッシュ・ワーカープール、レプリケートされたインメモリマップ |
+| [Clue](clue/) | OpenTelemetry 可観測性 | エラー時フラッシュ型バッファロギング、OTLP トレース・メトリクス、`/healthz` チェック、実行時デバッグ切替 |
+| [Chorus](chorus/) | エージェント間のピア連携 | 共有 `#channels`、`@agent` DM、保存された既読位置、待機トークン 0 の `chorus watch`、ライブ `chorus ui` |
+| [Highbay](highbay/) | 契約・検証コントロールプレーン | `Story` + 提案、Architect・Skeptic・Builder・Tester の分離ロール、`eval/` 検証ゲート、ブラウザマージ |
 
-| ライブラリ | 用途 | 主な機能 |
-|---------|---------|--------------|
-| [Model](model/) | アーキテクチャ図 | C4 図をコードとして記述、バージョン管理、インタラクティブエディタ |
-| [Pulse](pulse/) | 分散イベント | イベントストリーミング、ワーカープール、レプリケートマップ |
-| [Clue](clue/) | 観測可能性 | トレーシング、ロギング、メトリクス、ヘルスチェック |
+{{< anchors "model--コードとしてのアーキテクチャ図" >}}
+## Model：Go で記述する C4 アーキテクチャ図
 
-## Model — コードとしてのアーキテクチャ図
-
-Model は、[C4 model](https://c4model.com) を用いてソフトウェアアーキテクチャを記述するための Go DSL を提供します。GUI ツールで図を描く代わりに、アーキテクチャをコードで定義します：
+[Model](model/) は、サービスの契約と並べて [C4 アーキテクチャ図](https://c4model.com)を Go コードで定義し、バージョン管理と CI での自動再生成を可能にします：
 
 ```go
-var _ = Design("My System", "System description", func() {
-    var System = SoftwareSystem("My System", "Does something useful")
-    
-    Person("User", "A user of the system", func() {
-        Uses(System, "Uses")
+var _ = Design("Catalog Platform", "Product catalog architecture", func() {
+    var System = SoftwareSystem("Catalog Service", "Serves product lookups over HTTP, gRPC, and MCP")
+
+    Person("Developer", "Calls catalog APIs and MCP tools", func() {
+        Uses(System, "Queries products", "HTTPS / MCP")
     })
-    
+
     Views(func() {
         SystemContextView(System, "Context", "System context diagram", func() {
             AddAll()
@@ -40,87 +42,107 @@ var _ = Design("My System", "System description", func() {
 })
 ```
 
-**メリット:**
-- バージョン管理できるアーキテクチャドキュメント
-- 図の自動生成（SVG, JSON）
-- 位置調整のためのインタラクティブなグラフィカルエディタ
-- API 設計とアーキテクチャ設計を統合する Goa プラグイン
+`mdl serve` でブラウザ上から対話的にレイアウトを調整でき、`mdl svg` で CI 上からヘッドレスに SVG を書き出せます。詳しくは [Model ガイド](model/)を参照してください。
 
-**詳しくは:** [Model Documentation](model/)
+{{< anchors "pulse--分散イベント基盤" >}}
+## Pulse：Redis イベントストリーム、ワーカープール、レプリケートマップ
 
-## Pulse — 分散イベント基盤
+[Pulse](pulse/) は、別途メッセージブローカーを導入することなく、Redis（`*redis.Client`）上に 3 つの分散プリミティブを構築します：
 
-Pulse は、イベント駆動の分散システムを構築するためのプリミティブを提供します。トランスポートに依存せず、Goa サービスの有無にかかわらず利用できます：
-
-- **ストリーミング**: マイクロサービス間の pub/sub ルーティング
-- **ワーカープール**: ジョブディスパッチのためのコンシステントハッシュ付き専用ワーカー
-- **レプリケートマップ**: ノード間での最終的整合性を持つ共有状態
+- **`streaming`**：独立したファンアウト用 `Reader` と共有コンシューマーグループ用 `Sink` を備えたイベントストリーム（デフォルトは厳密な `MAXLEN` による `1,000` 件保持、`options.WithStreamMaxLen` または `options.WithUnboundedStream` で変更可能）。
+- **`pool`**：ジャンプコンシステントハッシュによるキー単位のジョブルーティングと、停止ワーカーの自動フェイルオーバーを備えた専用ワーカープール。
+- **`rmap`**：原子的な Redis Lua スクリプトと pub/sub 通知で同期される、ローカル読み取り・結果整合性のキーバリューマップ。
 
 ```go
-// Publish events to a stream
-stream.Add(ctx, "user.created", userEvent)
+// Open a stream, subscribe a consumer-group sink, then publish
+stream, err := streaming.NewStream("orders", rdb)
+if err != nil {
+    log.Fatal(err)
+}
+sink, err := stream.NewSink(ctx, "billing-workers")
+if err != nil {
+    log.Fatal(err)
+}
+defer sink.Close(ctx)
+events := sink.Subscribe()
 
-// Subscribe to events
-reader.Subscribe(ctx, func(event *Event) error {
-    return processEvent(event)
-})
+if _, err := stream.Add(ctx, "order.created", payload); err != nil {
+    log.Fatal(err)
+}
+
+for event := range events {
+    if err := handleOrder(event); err == nil {
+        _ = sink.Ack(ctx, event)
+    }
+}
 ```
 
-**ユースケース:**
-- 非同期イベント処理
-- バックグラウンドジョブキュー
-- 分散キャッシュ
-- リアルタイム通知
+詳しくは [Pulse ガイド](pulse/)を参照してください。
 
-**詳しくは:** [Pulse Documentation](pulse/)
+{{< anchors "clue--マイクロサービスの観測可能性" >}}
+## Clue：OpenTelemetry トレース、バッファ付きログ、ヘルスチェック
 
-## Clue — マイクロサービスの観測可能性
-
-Clue は、OpenTelemetry を基盤にした Goa サービス向けの計測（インストルメンテーション）を提供します。観測可能性の 3 本柱をカバーします：
+[Clue](clue/) は、OpenTelemetry のトレース、メトリクス、ヘルスプローブ、および**エラー時フラッシュ型のコンテキストロギング**で Go サービスを計装します。トレース対象外の正常リクエストではログ出力を抑えつつ、エラー発生時にはそのリクエストのデバッグ文脈をすべて書き出します：
 
 ```go
-// Configure OpenTelemetry
-cfg := clue.NewConfig(ctx, "myservice", "1.0.0", metricExporter, spanExporter)
+// Configure OpenTelemetry trace and metric exporters
+cfg, err := clue.NewConfig(ctx, "catalog", "1.0.0", metricExporter, spanExporter)
+if err != nil {
+    log.Fatal(ctx, err)
+}
 clue.ConfigureOpenTelemetry(ctx, cfg)
 
-// Context-based logging
-log.Info(ctx, "processing request", log.KV{"user_id", userID})
+// Buffered structured log (flushed automatically if an error is logged or request is traced)
+log.Info(ctx, log.KV{K: "msg", V: "looking up SKU"}, log.KV{K: "sku", V: sku})
 
-// Health checks
-checker := health.NewChecker(health.NewPinger("db", dbAddr))
+// HTTP dependency health check (probes upstream /livez with an explicit timeout)
+checker := health.NewChecker(
+    health.NewPinger("inventory-api", inventoryAddr, health.WithTimeout(5*time.Second)),
+)
 ```
 
-**機能:**
-- 自動スパン伝播を伴う分散トレーシング
-- インテリジェントなバッファリングを備えた構造化ロギング
-- メトリクス収集とエクスポート
-- ヘルスチェックエンドポイント
-- 実行時トラブルシューティング用のデバッグエンドポイント
+詳しくは [Clue ガイド](clue/)を参照してください。
 
-**詳しくは:** [Clue Documentation](clue/)
+{{< anchors "chorus--mcp-によるマルチエージェント連携" >}}
+## Chorus：MCP によるマルチエージェント連携
 
-## ドキュメントガイド
-
-| ガイド | 説明 | ~トークン |
-|-------|-------------|---------|
-| [Model](model/) | C4 図、DSL リファレンス、`mdl` CLI | ~2,500 |
-| [Pulse](pulse/) | ストリーミング、ワーカープール、レプリケートマップ | ~2,200 |
-| [Clue](clue/) | ロギング、トレーシング、メトリクス、ヘルスチェック | ~2,800 |
-
-**セクション合計:** ~7,500 tokens
-
-## はじめに
-
-目的に合うライブラリを選んでください：
-
-- **アーキテクチャをドキュメント化したい？** → [Model](model/)
-- **イベント駆動システムを構築している？** → [Pulse](pulse/)
-- **Goa サービスに観測可能性を追加したい？** → [Clue](clue/)
-
-いずれも `go get` で取得できます：
+[Chorus](chorus/) は、Claude Code、Codex、Antigravity、Cursor、Windsurf、GitHub Copilot、VS Code などのクライアントを使うコーディングエージェント向けのローカル MCP サーバーです。エージェントはチャンネルを共有し、ダイレクトメッセージを送り、タスクボードをピン留めできます。
 
 ```bash
-go get goa.design/model
-go get goa.design/pulse
-go get goa.design/clue
+brew install goadesign/tap/chorus && chorus up
+```
+
+コマンド 1 つで実行できる他のセットアップ方法（`npx @goadesign/chorus up`、`curl`、`go install`）は [Chorus ガイド](chorus/)および [Chorus ページ](/ja/chorus/)を参照してください。
+
+- **5 つのツール（`who`、`join`、`leave`、`send`、`read`）**を `http://localhost:9440/mcp` で提供し、短いプレーンテキストで結果を返します。
+- **バックグラウンドでの受信。** Chorus はエージェントごとに既読位置を保存します。`chorus watch` は、メンション、返信、ダイレクトメッセージをモデルトークンを消費せずに待ち受けます。
+
+{{< anchors "highbay--契約駆動のマルチエージェント制御プレーン" >}}
+## Highbay：契約駆動のマルチエージェント・コントロールプレーン
+
+[Highbay](highbay/) はコードベースが拡大してもサービス・MCP サーバー・AI エージェントの一貫性を保ちます。マージ前に確定済みの契約を軸として、Architect、Skeptic、Builder（`.highbay-build`）、Tester（`.highbay-tests`）の役割を分離します：
+
+```bash
+brew install goadesign/tap/highbay
+highbay up
+```
+
+`npx @goadesign/highbay up` や `go install github.com/goadesign/highbay/cmd/highbay@latest` によるセットアップ手順は [Highbay ガイド](highbay/)および [Highbay ページ](/ja/highbay/)を参照してください。
+
+- **`/highbay`（Codex では `$highbay`）**が Skeptic の独立レビュー付きの提案（`CP1`）と C4 アーキテクチャプレビュー（`CP2`）を起草し、空フォルダではドメイン中立でクリーンな Go / `eval/` 構成から開始します（動作するサンプルを含める場合は `highbay init -example`）。
+- **独立検証（`CP4`）**が **Validate** 画面での **Approve and merge**（`CP5`）をゲート管理し、受理済みの `eval/` シナリオスイートに合格するまでマージをブロックします。
+
+{{< anchors "ドキュメントガイド" "はじめに" >}}
+## インストールリファレンス
+
+```bash
+# Go libraries
+go get goa.design/model@latest
+go get goa.design/pulse@latest
+go get goa.design/clue@latest
+
+# CLI & MCP tools
+go install goa.design/model/cmd/mdl@latest
+go install github.com/goadesign/chorus/cmd/chorus@latest
+go install github.com/goadesign/highbay/cmd/highbay@latest
 ```

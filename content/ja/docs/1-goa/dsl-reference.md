@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: DSLリファレンス
-weight: 2
-description: "Complete reference for Goa's design language - data modeling, services, methods, HTTP/gRPC mapping, and security."
+weight: 70
+description: "Goa の Go DSL リファレンス：型定義、バリデーション、サービス、メソッド、HTTP / gRPC / JSON-RPC マッピング、セキュリティスキーム。"
 llm_optimized: true
 aliases:
 ---
@@ -69,6 +70,55 @@ var Team = Type("Team", func() {
     Attribute("members", ArrayOf(Person))
 })
 ```
+
+すべての item が存在する必要がある場合は `ArrayOfRequired` を使います。primitive、
+primitive alias、object のいずれにも適用されます。受信 JSON／JSON-RPC array の
+`null` は拒否されますが、`""`、`0`、`false` は有効な item です。
+
+```go
+var Alias = Type("Alias", String)
+
+var Names = ArrayOfRequired(Alias, func() {
+    MinLength(1)
+})
+```
+
+#### OneOf
+
+`OneOf` は、必ず一つだけ branch を選ぶ選択肢を宣言します。caller が branch を
+選ばなければならない場合は、その `OneOf` attribute を required にします。
+
+```go
+var Lifecycle = Type("Lifecycle", func() {
+    OneOf("state", func() {
+        Attribute("active", Active)
+        Attribute("inactive", Empty)
+    })
+    Required("state")
+})
+```
+
+required `OneOf` は、branch 未選択、value が nil の typed wrapper、nil の message、
+byte slice、`Any` を拒否します。nil ではない empty message は有効です。生成された
+constructor、setter、accessor、`Kind` method は branch storage を非公開にし、選択を
+一つに保ちます。生成された union は Go テンプレート向けに `Value() (any, error)` も公開します
+(`{{if eq .State.Kind "active"}}{{with .State.Value}}{{.Name}}{{end}}{{end}}`)。
+空文字列、`0`、`false` を保持しつつ、無効な branch が読み取られた場合はテンプレート実行をエラーにします。
+
+HTTP および JSON-RPC の JSON エンコーディングでは、`OneOf` はデフォルトで `{type, value}`
+エンベロープを使用します。`OneOf` 内で JSON のワイヤー表現をカスタマイズできます：
+
+- **フラットなオブジェクトユニオン (`Meta("oneof:json:flatten")`)**: すべての branch が
+  オブジェクト型の場合、`Meta("oneof:json:flatten")` は選択された branch のフィールドを
+  識別子フィールドのすぐ隣に配置し (`{"type":"active","id":"123"}`)、任意の
+  `Meta("oneof:type:field", "kind")` で識別子キーの名前を変更できます。
+- **タグなし JSON ユニオン (`Meta("oneof:json:untagged")`)**: branch がそれぞれ異なる
+  JSON 種別 (string, number, boolean, array, object) を持つ場合、
+  `Meta("oneof:json:untagged")` は識別子のラッパーなしで選択された値を直接エンコードします。
+
+`OneOf` の branch が `View("...")` を指定した `ResultType` を参照する場合、生成される
+HTTP、gRPC、JSON-RPC のコーデックおよび OpenAPI スキーマはその view を尊重します。gRPC
+サービスでは、`OneOf` branch は `ArrayOf` や `MapOf` コレクションも使用できます。
 
 #### マップ
 
@@ -323,7 +373,7 @@ var _ = API("bookstore", func() {
 
 ### APIレベルのエラー
 
-APIレベルで再利用可能なエラーを定義します：
+API レベルでは、再利用可能なエラーを一度定義し、そのエラーを返すサービスまたはメソッドで明示的に選択します。API レベルの定義だけで、すべてのサービスがそのエラーを返すようになるわけではありません：
 
 ```go
 var _ = API("bookstore", func() {
@@ -343,9 +393,30 @@ var _ = API("bookstore", func() {
 
 ```go
 var _ = Service("billing", func() {
-    Error("unauthorized")  // Inherits all properties
+    Error("unauthorized")  // API レベルの定義をこのサービスで選択
 })
 ```
+
+### カスタムエラータイプ
+
+追加の情報が必要なエラーには、カスタムタイプを使用します：
+
+```go
+var ValidationError = Type("ValidationError", func() {
+    Field(1, "message", String, "Error message")
+    Field(2, "field", String, "Field that failed validation")
+    Field(3, "value", Any, "Invalid value provided")
+    Required("message", "field")
+})
+
+Method("create", func() {
+    Error("validation_error", ValidationError, "Input validation failed")
+})
+```
+
+一つの名前付きエラーだけに使う型には、エラー名を判別するフィールドは必要ありません。一つの型を複数の名前付きエラーに使う場合は、`ErrorName("name", String, ...)` を追加し、`name` を必須にして、値を返す前に Goa のエラー名を設定します。
+
+Goa が `Error`、`ErrorName`、`GoaErrorName` メソッドを追加するのは、`Error` に直接渡した型だけです。その中に含まれる名前付き型は通常の型のままです。直接渡した型をペイロードや結果としても使う場合や、その型に `struct:pkg:path` が指定されている場合も、Goa は型を一度だけ生成し、その宣言の隣にエラーメソッドを配置します。`ErrorResult` は Goa 組み込みのサービスエラーであり、設計で定義したカスタムタイプとしては生成されません。
 
 ---
 
@@ -598,6 +669,23 @@ Body(func() {
     Attribute("age:a")   // age attribute from "a" field in JSON
 })
 ```
+
+特定の HTTP サービス向けに、共有の名前付きオブジェクト型（ペイロード、結果、エラー、配列、マップ、ユニオン内のネストされたフィールドを含む）のワイヤーフィールド名をマッピングするには、サービスの `HTTP` ブロック内で `BodyFieldName` を宣言します：
+
+```go
+var _ = Service("billing", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+    // methods using Address in payloads, results, or errors...
+})
+```
+
+### URLエンコードされたフォームリクエスト {#form-requests}
+
+メソッドの `HTTP` 式に `FormRequest()` を追加すると、`application/x-www-form-urlencoded` のリクエストコーデックを生成できます。残りのボディはプリミティブのフィールドまたはプリミティブの配列を含む空でないオブジェクトである必要があります。既存の `Param`、`Header`、`Body` のマッピングは引き続き適用されます。例えば `Attribute("label:display_name", String)` でフォームのキーを変更できます。レスポンスのエンコードは変わりません。
+
+[完全な例、エンコード規則、デプロイ時の注意点はHTTPガイドを参照してください。](http-guide/#form-requests)
 
 ---
 

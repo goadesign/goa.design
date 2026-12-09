@@ -1,6 +1,7 @@
 ---
+nav_group: guides
 title: Tests et dépannage
-weight: 9
+weight: 80
 description: "Learn how to test agents, planners, and tools, and troubleshoot common issues."
 llm_optimized: true
 ---
@@ -19,7 +20,8 @@ Le moteur en mémoire est idéal pour les tests car il :
 ```go
 func TestChatAgent(t *testing.T) {
     // Create runtime with in-memory engine (default)
-    rt := runtime.New()
+    store := storageinmem.New()
+    rt := runtime.New(store)
     ctx := context.Background()
     
     // Register agent with test planner
@@ -28,7 +30,7 @@ func TestChatAgent(t *testing.T) {
     })
     require.NoError(t, err)
 
-    _, err = rt.CreateSession(ctx, "test-session")
+    _, err = store.CreateSession(ctx, "test-session", time.Now().UTC())
     require.NoError(t, err)
     
     // Run agent
@@ -92,16 +94,19 @@ func TestPlannerWithMockClient(t *testing.T) {
         },
     }
     
-    planner := &MyPlanner{client: mockClient}
+    p := &MyPlanner{client: mockClient}
+    messages := []*model.Message{{
+        Role:  model.ConversationRoleUser,
+        Parts: []model.Part{model.TextPart{Text: "Search for test"}},
+    }}
     
     input := &planner.PlanInput{
-        Messages: []*model.Message{{
-            Role:  model.ConversationRoleUser,
-            Parts: []model.Part{model.TextPart{Text: "Search for test"}},
-        }},
+        PrepareMessages: func() ([]*model.Message, error) {
+            return messages, nil
+        },
     }
     
-    result, err := planner.PlanStart(context.Background(), input)
+    result, err := p.PlanStart(context.Background(), input)
     require.NoError(t, err)
     
     // Assert planner returned tool calls
@@ -110,6 +115,11 @@ func TestPlannerWithMockClient(t *testing.T) {
     assert.Equal(t, "search", string(result.ToolCalls[0].Name))
 }
 ```
+
+Les tests directs des planificateurs fournissent `PrepareMessages` et vérifient
+que toute erreur de préparation est renvoyée. Pour prouver que le runtime
+n'applique la politique qu'une fois et refuse une erreur ignorée, testez avec le
+vrai runtime ; voir le [contrat de préparation](../runtime/#preparing-conversation-messages).
 
 ### Outils de test isolés
 
@@ -131,9 +141,21 @@ func TestSearchToolExecutor(t *testing.T) {
         ToolCallID: "call-1",
     }
     
-    call := &planner.ToolRequest{
-        Name:    specs.Search,
-        Payload: json.RawMessage(`{"query": "test", "limit": 5}`),
+    request, err := planner.NewToolRequest(specs.SearchTool(), &specs.SearchPayload{
+        Query: "test",
+        Limit: 5,
+    })
+    require.NoError(t, err)
+
+    // Executors run after validation and execution-ID assignment. Build the
+    // runtime call from the valid bytes produced by the generated descriptor.
+    call := &runtime.ToolCall{
+        Name:       request.Name,
+        Payload:    request.Payload,
+        RunID:      meta.RunID,
+        SessionID:  meta.SessionID,
+        TurnID:     meta.TurnID,
+        ToolCallID: meta.ToolCallID,
     }
     
     // Execute tool
@@ -142,7 +164,7 @@ func TestSearchToolExecutor(t *testing.T) {
     require.NotNil(t, result.ToolResult)
     
     // Assert on result
-    assert.Nil(t, result.ToolResult.Error)
+    assert.Nil(t, result.ToolResult.Failure)
     assert.NotNil(t, result.ToolResult.Result)
     
     // Unmarshal and verify typed result
@@ -152,31 +174,33 @@ func TestSearchToolExecutor(t *testing.T) {
 }
 ```
 
-### Conseils de validation et de nouvelle tentative de l'outil de test
+### Tester la validation et la récupération des outils
 
-Vérifiez que les outils renvoient des erreurs et des conseils appropriés en cas de saisie non valide :
+Testez le JSON externe mal formé à la frontière du codec généré. Les appels
+d'outils invalides du modèle sont refusés avant que le planificateur ou
+l'exécuteur ne les reçoive :
 
 ```go
-func TestToolValidationReturnsHint(t *testing.T) {
-    executor := &SearchExecutor{}
-    
-    // Invalid payload - missing required field
-    call := &planner.ToolRequest{
-        Name:    specs.Search,
-        Payload: json.RawMessage(`{"limit": 5}`), // missing "query"
-    }
-    
-    result, err := executor.Execute(context.Background(), &runtime.ToolCallMeta{}, call)
-    require.NoError(t, err) // Executor should not return error
-    require.NotNil(t, result.ToolResult)
-    
-    // Should return ToolError with RetryHint
-    assert.NotNil(t, result.ToolResult.Error)
-    assert.NotNil(t, result.ToolResult.RetryHint)
-    assert.Equal(t, planner.RetryReasonMissingFields, result.ToolResult.RetryHint.Reason)
-    assert.Contains(t, result.ToolResult.RetryHint.MissingFields, "query")
+func TestSearchPayloadRequiresQuery(t *testing.T) {
+    _, err := specs.SearchTool().Payload.FromJSON(
+        rawjson.Message(`{"limit":5}`),
+    )
+    require.Error(t, err)
+
+    var validationErr *tools.ValidationError
+    require.ErrorAs(t, err, &validationErr)
+    assert.Equal(t, "query", validationErr.Issues()[0].Field)
 }
 ```
+
+Les tests directs de l'exécuteur doivent créer un `planner.ToolRequest` valide
+avec le descripteur typé généré, puis construire un `runtime.ToolCall` à partir
+de son nom et de ses octets canoniques, en ajoutant les IDs que le runtime
+attribuerait. Vérifiez les échecs du domaine ou du fournisseur avec
+`ToolResult.Failure.Kind`, `Failure.Error` et `Failure.Recovery`. Un test du
+planificateur qui transmet précisément un appel validé du fournisseur peut
+utiliser `planner.ToolRequestFromModelCall` pour conserver son ID de
+corrélation.
 
 ### Composition de l'agent de test
 
@@ -184,7 +208,8 @@ Scénarios de test d'agent en tant qu'outil :
 
 ```go
 func TestAgentComposition(t *testing.T) {
-    rt := runtime.New()
+    store := storageinmem.New()
+    rt := runtime.New(store)
     ctx := context.Background()
     
     // Register provider agent
@@ -199,7 +224,7 @@ func TestAgentComposition(t *testing.T) {
     })
     require.NoError(t, err)
 
-    _, err = rt.CreateSession(ctx, "test-session")
+    _, err = store.CreateSession(ctx, "test-session", time.Now().UTC())
     require.NoError(t, err)
     
     // Run orchestrator - it should invoke planner agent as a tool
@@ -219,6 +244,80 @@ func TestAgentComposition(t *testing.T) {
 }
 ```
 
+### Tester le stockage du runtime
+
+Utilisez `runtime/agent/storage/inmem` pour les tests de planificateurs et de workflows. Testez une implémentation de production durable avec le même contrat, notamment les cas suivants :
+
+- les démarrages racine, enfant et ponctuel sans session enregistrent ensemble leurs métadonnées et leurs premiers enregistrements ;
+- les nouveaux appels à `StartChildRun` et `StartOneShotChildRun` exigent un parent actif et enregistrent le lien parent dans la même opération que le démarrage de l'enfant ;
+- une nouvelle tentative identique de l'un de ces démarrages déjà acceptés reste valide après l'arrêt du parent, tandis qu'une tentative modifiée ou un nouvel enfant est rejeté ;
+- une nouvelle tentative identique renvoie l’identifiant d’origine et indique qu’aucun nouvel enregistrement n’a été inséré ;
+- répéter un changement de cycle de vie avec un autre enregistrement produit un conflit, même si l’état demandé et les autres champs sont inchangés ;
+- toute modification d’une valeur fixée par la première écriture renvoie un conflit ;
+- un appel explicite à `CancelRun` accepté par un workflow actif enregistre
+  ensemble le premier motif et l'enregistrement
+  `storage.CancellationRecordType` correspondant ; son type sérialisé est
+  `runtime.cancellation_intent`. Une répétition exacte réussit et un motif
+  ultérieur différent produit un conflit ;
+- le démarrage d'une exécution avec une session déjà terminée enregistre
+  `session_ended` avec l'enregistrement terminal annulé et sans enregistrement
+  `storage.CancellationRecordType` ;
+- une annulation venant du moteur laisse vide le motif enregistré et ne crée
+  aucun enregistrement `storage.CancellationRecordType`, tandis que son
+  enregistrement terminal contient `engine_canceled` ;
+- la suspension enregistre ensemble le point de reprise, l’état suspendu et l’enregistrement correspondant ;
+- la fin enregistre ensemble l’état final et l’enregistrement correspondant ;
+- le démarrage d'une continuation exige une exécution précédente suspendue qui
+  existe et possède la même session, le même agent et la même exécution parente ;
+- une continuation qui ne correspond pas n'écrit ni démarrage du successeur ni
+  lien parent, et un successeur accepté conserve `PredecessorRunID` dans
+  `RunStarted`, pas dans `RunMeta` ;
+- une session terminée empêche le planificateur et les outils de travailler, mais enregistre comme annulé un workflow déjà accepté ;
+- la purge échoue tant qu’une exécution est active, puis supprime les métadonnées, points de reprise et enregistrements de la session terminée une fois toutes les exécutions achevées.
+
+Ces tests du stockage doivent exécuter les vraies transactions de la base de
+données. Un mock qui vérifie seulement les appels de méthodes ne peut pas
+prouver que l’état et les enregistrements deviennent visibles ensemble.
+
+Testez séparément l'adaptateur Temporal : la fermeture d'un workflow parent
+doit terminer son workflow enfant.
+
+Testez séparément les commandes explicites du runtime pour livrer la fin :
+
+- `EnsureRunCompletion` enregistre le résultat manquant d'une exécution active,
+  puis valide et livre à nouveau un résultat déjà enregistré sans le modifier ;
+- le lien d'un enfant est livré avant son événement final, tandis que
+  `EnsureChildRunLink` livre uniquement le lien exact enregistré ;
+- une session active sans `Runtime.WithStream` échoue, tandis qu’une session
+  nouvellement constatée comme terminée conserve le résultat enregistré et
+  supprime sa livraison ;
+- `LoadSessionStatus` renvoie le statut actuel de la session, tandis que
+  `EnsureRunCompletion` utilise le `SessionStatus` renvoyé avec l’écriture de
+  l’enregistrement final ou sa nouvelle tentative identique et conserve ce
+  statut pendant les nouvelles tentatives de livraison au flux ;
+- un événement accepté pendant que sa session est active reste à livrer si la
+  session se termine pendant cet appel de livraison ;
+- un workflow encore actif dans le moteur renvoie `ErrRunCompletionNotReady`,
+  et des données mal formées ou contradictoires du moteur ou du stockage
+  renvoient `ErrRunCompletionCorrupt`.
+
+Testez séparément le codec des hooks : les décodeurs de `RunStarted`,
+`RunSuspended`, `RunCompleted` et `ChildRunLinked` doivent rejeter `null`, les
+champs inconnus et une seconde valeur JSON finale.
+
+Les tests de continuation doivent accepter `api.RunSuspensionVersion` (`goa-ai.run-suspension.v15`) et rejeter
+toutes les versions précédentes avant de restaurer les payloads ou d’appeler le
+planificateur.
+Pour un plan de récupération qui attend une entrée, vérifiez que la continuation
+conserve toutes les alternatives annoncées, pas seulement l'outil en échec.
+Vérifiez aussi que la définition actuelle de l'agent et la politique d'exécution
+rejettent avant la planification les outils supprimés, contradictoires ou
+interdits ; les choix enregistrés n'accordent pas une autorisation permanente.
+Conservez des tests positifs pour les alternatives autorisées, les continuations
+de requêtes inachevées, la correction forcée limitée aux outils terminaux et la
+synthèse sans outils. Ces tests de contrat prouvent quelles actions sont
+permises, pas la qualité du choix d'un modèle réel.
+
 ---
 
 ## Dépannage
@@ -237,7 +336,8 @@ error: registration closed: cannot register agent after runtime start
 **Solution :** Enregistrez tous les agents avant de démarrer une exécution :
 
 ```go
-rt := runtime.New()
+store := storageinmem.New()
+rt := runtime.New(store)
 
 // ✓ Register all agents first
 chat.RegisterChatAgent(ctx, rt, chatConfig)
@@ -245,7 +345,7 @@ planner.RegisterPlannerAgent(ctx, rt, plannerConfig)
 
 // ✓ Then create a session and start runs
 client := chat.NewClient(rt)
-if _, err := rt.CreateSession(ctx, "session-123"); err != nil {
+if _, err := store.CreateSession(ctx, "session-123", time.Now().UTC()); err != nil {
     panic(err)
 }
 out, err := client.Run(ctx, "session-123", messages, opts...)
@@ -267,7 +367,7 @@ error: missing session ID: session ID is required for run
 out, err := client.Run(ctx, "", messages)
 
 // ✓ Correct - session ID provided
-if _, err := rt.CreateSession(ctx, "session-123"); err != nil {
+if _, err := store.CreateSession(ctx, "session-123", time.Now().UTC()); err != nil {
     panic(err)
 }
 out, err := client.Run(ctx, "session-123", messages)
@@ -329,7 +429,7 @@ error: policy violation: max consecutive failed tool calls exceeded (3/3)
 3. **Augmentez la limite** si des pannes transitoires sont attendues :
 ```go
 RunPolicy(func() {
-    DefaultCaps(MaxConsecutiveFailedToolCalls(5))
+    DefaultCaps(MaxRecoveryTurns(5))
 })
 ```
 
@@ -398,21 +498,26 @@ error: invalid payload: json: cannot unmarshal string into Go struct field Searc
 
 **Solutions :**
 
-1. **Renvoie un RetryHint** de l'exécuteur afin que le planificateur puisse s'auto-corriger :
+1. **Testez le codec généré** afin que la frontière indique précisément le
+   champ en cause :
 ```go
-if err != nil {
-    return runtime.Executed(&planner.ToolResult{
-        Name:  call.Name,
-        Error: planner.NewToolError("invalid payload"),
-        RetryHint: &planner.RetryHint{
-            Reason:       planner.RetryReasonInvalidArguments,
-            Tool:         call.Name,
-            ExampleInput: map[string]any{"query": "example", "limit": 10},
-            Message:      "limit must be an integer",
-        },
-    }), nil
-}
+_, err := specs.SearchTool().Payload.FromJSON(
+    rawjson.Message(`{"query":"example","limit":"ten"}`),
+)
+var validationErr *tools.ValidationError
+require.ErrorAs(t, err, &validationErr)
+assert.Equal(t, "invalid_field_type", validationErr.Issues()[0].Constraint)
 ```
+
+Lorsque le fournisseur émet cette charge utile, le client de modèle validé
+renvoie `model.OutputValidationError`. Le planificateur ou le runtime la
+présente sous la forme `planner.OutputContractError` avant l'exécution de tout
+exécuteur ou code de service. Utilisez `errors.As` pour vérifier cette erreur
+structurée à la frontière testée ; aucun `ToolFailure` n'est enregistré.
+
+Testez `RecoveryCorrectCall` séparément avec un appel produit par le modèle qui
+respecte le schéma, puis dont l'exécuteur ou la frontière du domaine renvoie un
+`ToolFailure` récupérable.
 
 2. **Améliorer les descriptions des outils** pour clarifier les types attendus.
 
@@ -435,6 +540,7 @@ Args(func() {
 import "goa.design/goa-ai/runtime/agent/runtime"
 
 rt := runtime.New(
+    storageinmem.New(),
     runtime.WithLogger(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
         Level: slog.LevelDebug,
     }))),
@@ -459,8 +565,8 @@ func (s *DebugSink) Send(ctx context.Context, event stream.Event) error {
 
 func (s *DebugSink) Close(ctx context.Context) error { return nil }
 
-// Wire the sink into the runtime to observe all stream events.
-rt := runtime.New(runtime.WithStream(&DebugSink{}))
+// Keep the debug stream in a trusted environment.
+rt := runtime.New(storageinmem.New(), runtime.WithStream(&DebugSink{}, stream.AgentDebugProfile()))
 ```
 
 #### Inspecter les spécifications de l'outil au moment de l'exécution

@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: Referencia DSL
-weight: 2
-description: "Referencia completa del lenguaje de diseño de Goa: modelado de datos, servicios, métodos, asignación HTTP/gRPC y seguridad."
+weight: 70
+description: "Referencia del DSL en Go de Goa: tipos, validaciones, servicios, métodos, mapeos HTTP/gRPC/JSON-RPC y esquemas de seguridad."
 llm_optimized: true
 aliases:
 ---
@@ -69,6 +70,60 @@ var Team = Type("Team", func() {
     Attribute("members", ArrayOf(Person))
 })
 ```
+
+Use `ArrayOfRequired` cuando todos los elementos deban estar presentes. Se
+aplica a valores primitivos, alias primitivos y objetos: un array JSON o
+JSON-RPC entrante que contenga `null` se rechaza, mientras que `""`, `0` y
+`false` siguen siendo elementos válidos.
+
+```go
+var Alias = Type("Alias", String)
+
+var Names = ArrayOfRequired(Alias, func() {
+    MinLength(1)
+})
+```
+
+#### OneOf
+
+`OneOf` declara alternativas donde debe seleccionarse exactamente una rama.
+Marque el atributo `OneOf` como requerido cuando el caller deba seleccionar
+una rama.
+
+```go
+var Lifecycle = Type("Lifecycle", func() {
+    OneOf("state", func() {
+        Attribute("active", Active)
+        Attribute("inactive", Empty)
+    })
+    Required("state")
+})
+```
+
+Un `OneOf` requerido rechaza una selección ausente, un wrapper tipado con valor
+nil y un mensaje, slice de bytes o `Any` nil. Un mensaje vacío no nil sigue
+siendo válido. Los constructores, setters, accessors y `Kind` generados
+mantienen privada la rama y garantizan una sola selección. Las uniones generadas
+también exponen `Value() (any, error)` para plantillas de Go
+(`{{if eq .State.Kind "active"}}{{with .State.Value}}{{.Name}}{{end}}{{end}}`),
+preservando cadenas vacías, `0` y `false`, al tiempo que fallan la ejecución de la
+plantilla cuando se lee una rama no válida.
+
+En las codificaciones JSON de HTTP y JSON-RPC, `OneOf` utiliza por defecto la
+envolvente `{type, value}`. Puede personalizar la representación wire de JSON dentro de `OneOf`:
+
+- **Uniones planas de objetos (`Meta("oneof:json:flatten")`)**: Cuando cada rama es un
+  tipo de objeto, `Meta("oneof:json:flatten")` escribe los campos de la rama seleccionada
+  directamente junto al campo discriminador (`{"type":"active","id":"123"}`), y la opción
+  `Meta("oneof:type:field", "kind")` renombra la clave del discriminador.
+- **Uniones JSON sin etiquetar (`Meta("oneof:json:untagged")`)**: Cuando las ramas tienen
+  tipos JSON distintos (string, number, boolean, array, object),
+  `Meta("oneof:json:untagged")` codifica el valor seleccionado directamente sin una
+  envolvente de discriminador.
+
+Cuando una rama `OneOf` hace referencia a un `ResultType` con `View("...")`, los codecs
+generados para HTTP, gRPC y JSON-RPC y los esquemas OpenAPI respetan esa vista. En servicios
+gRPC, las ramas `OneOf` también pueden utilizar colecciones `ArrayOf` y `MapOf`.
 
 #### Mapas
 
@@ -591,9 +646,9 @@ Method("watch", func() {
 ```
 
 **Véase también:**
-- [Guía HTTP: Integración WebSocket](http-guide/#websocket-integration) - Implementación de streaming específica para HTTP
-- [Guía HTTP: Eventos enviados por el servidor](http-guide/#server-sent-events) - SSE para streaming de servidor unidireccional
-- [Guía gRPC: Patrones de streaming](grpc-guide/#streaming-patterns) - Implementación de streaming gRPC
+- [Guía HTTP: Integración WebSocket](http-guide/#integración-websocket) - Implementación de streaming específica para HTTP
+- [Guía HTTP: Eventos enviados por el servidor](http-guide/#eventos-enviados-por-el-servidor) - SSE para streaming de servidor unidireccional
+- [Guía gRPC: Patrones de streaming](grpc-guide/#patrones-de-streaming) - Implementación de streaming gRPC
 
 ---
 
@@ -645,7 +700,7 @@ var _ = Service("spa", func() {
 })
 ```
 
-**Nota**: `Files` es sólo HTTP. Para obtener patrones detallados, incluida la integración de plantillas, consulte [Guía HTTP: Contenido estático](http-guide/#static-content).
+**Nota**: `Files` es sólo HTTP. Para obtener patrones detallados, incluida la integración de plantillas, consulte [Guía HTTP: Contenido estático](http-guide/#contenido-estático).
 
 ---
 
@@ -659,13 +714,13 @@ Los errores se pueden definir a tres niveles:
 
 | Ámbito | Disponibilidad | Caso de uso |
 |-------|--------------|----------|
-| Nivel de API | Todos los servicios | Errores comunes (no autorizado, tasa limitada) |
+| Nivel de API | Definición reutilizable; un servicio o método la selecciona explícitamente | Errores comunes (no autorizado, tasa limitada) |
 | Nivel de servicio | Todos los métodos del servicio | Errores de dominio (no encontrado, estado no válido) |
 | Nivel de método | Sólo un método | Errores específicos de la operación |
 
 ### Errores a nivel de API
 
-Definir una vez, utilizar en todas partes:
+Definir una vez y seleccionar donde se devuelve:
 
 ```go
 var _ = API("myapi", func() {
@@ -685,6 +740,11 @@ var _ = API("myapi", func() {
         Response("unauthorized", CodeUnauthenticated)
         Response("rate_limited", CodeResourceExhausted)
     })
+})
+
+var _ = Service("users", func() {
+    // Seleccione la definición de nivel de API para este servicio.
+    Error("unauthorized")
 })
 ```
 
@@ -769,13 +829,10 @@ Para errores que necesitan contexto adicional:
 
 ```go
 var ValidationError = Type("ValidationError", func() {
-    Field(1, "name", String, "Error name", func() {
-        Meta("struct:error:name")  // Required for custom error types
-    })
-    Field(2, "message", String, "Error message")
-    Field(3, "field", String, "Field that failed validation")
-    Field(4, "value", Any, "Invalid value provided")
-    Required("name", "message", "field")
+    Field(1, "message", String, "Error message")
+    Field(2, "field", String, "Field that failed validation")
+    Field(3, "value", Any, "Invalid value provided")
+    Required("message", "field")
 })
 
 Method("create", func() {
@@ -783,10 +840,22 @@ Method("create", func() {
 })
 ```
 
+Un solo error con nombre no necesita un campo discriminador. Cuando un tipo
+representa más de un error con nombre, añada `ErrorName("name", String, ...)`,
+haga obligatorio `name` y asígnele el nombre de error de Goa antes de devolver
+el valor.
+
+Goa añade los métodos `Error`, `ErrorName` y `GoaErrorName` solo al tipo exacto
+que se pasa a `Error`. Los tipos con nombre anidados en él siguen siendo tipos
+ordinarios. Si el tipo exacto también se usa como carga útil o resultado, o usa
+`struct:pkg:path`, Goa lo emite una sola vez y coloca los métodos de error junto
+a esa declaración. `ErrorResult` sigue siendo el error de servicio integrado de
+Goa y no se emite como un tipo personalizado definido en el diseño.
+
 **Véase también:**
 - [Guía de manejo de errores](error-handling/) - Patrones completos de manejo de errores
-- [Guía HTTP: Respuestas de error](http-guide/#best-practices) - Mapeo de códigos de estado HTTP
-- [Guía gRPC: Tratamiento de errores](grpc-guide/#error-handling) - Asignación de códigos de estado gRPC
+- [Guía HTTP: Respuestas de error](http-guide/#mejores-prácticas) - Mapeo de códigos de estado HTTP
+- [Guía gRPC: Tratamiento de errores](grpc-guide/#tratamiento-de-errores) - Asignación de códigos de estado gRPC
 
 ---
 
@@ -908,6 +977,25 @@ Body(func() {
     Attribute("age:a")   // age attribute from "a" field in JSON
 })
 ```
+
+Para mapear nombres de campo wire en un tipo de objeto con nombre compartido para un
+servicio HTTP específico—incluyendo campos anidados dentro de payloads, resultados,
+errores, arrays, mapas y uniones—declare `BodyFieldName` dentro del bloque `HTTP` del servicio:
+
+```go
+var _ = Service("billing", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+    // methods using Address in payloads, results, or errors...
+})
+```
+
+### Solicitudes de formulario codificadas en URL {#form-requests}
+
+Añada `FormRequest()` a la expresión `HTTP` de un método para generar codecs de solicitud `application/x-www-form-urlencoded`. El cuerpo restante debe ser un objeto no vacío de campos primitivos o arrays de primitivas. Se mantienen las asignaciones `Param`, `Header` y `Body`, incluida `Attribute("label:display_name", String)` para seleccionar otra clave de formulario. Las respuestas conservan su codificación.
+
+[Consulte el ejemplo completo, las reglas de codificación y las indicaciones de despliegue en la guía HTTP.](http-guide/#form-requests)
 
 ---
 

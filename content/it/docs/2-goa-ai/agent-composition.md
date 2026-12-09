@@ -1,6 +1,7 @@
 ---
+nav_group: guides
 title: Composizione dell'agente
-weight: 5
+weight: 30
 description: "Learn how to compose agents using agent-as-tool patterns, run trees, and streaming topology."
 llm_optimized: true
 aliases:
@@ -87,10 +88,11 @@ import (
     planner "example.com/tutorial/gen/orchestrator/agents/planner"
     orchestrator "example.com/tutorial/gen/orchestrator/agents/orchestrator"
     "goa.design/goa-ai/runtime/agent/runtime"
+    storageinmem "goa.design/goa-ai/runtime/agent/storage/inmem"
 )
 
 func main() {
-    rt := runtime.New()
+    rt := runtime.New(storageinmem.New())
     ctx := context.Background()
     
     // Register planning agent
@@ -119,6 +121,109 @@ func main() {
 - **AgentToolset**: Fa riferimento a un set di strumenti esportato da un altro agente
 - **Esecuzione in linea**: Dal punto di vista del chiamante, un agent-as-tool si comporta come una normale chiamata di strumento; il runtime esegue l'agente provider come esecuzione figlia e aggrega il suo output in un singolo `ToolResult` (con un `RunLink` di ritorno all'esecuzione figlia)
 - **Cross-Process**: Gli agenti possono essere eseguiti su worker diversi, pur mantenendo un albero di esecuzione coerente; gli eventi e gli handle delle esecuzioni `ChildRunLinked` collegano le chiamate allo strumento genitore alle esecuzioni degli agenti figli per lo streaming e l'osservabilità
+
+---
+
+## Definizioni generate degli agenti
+
+La generazione del codice emette una sola `AgentDefinition` immutabile per ogni
+agente. La definizione contiene il nome del workflow, la coda di attività
+predefinita, i contratti degli strumenti, le etichette obbligatorie, la policy
+di completion e le definizioni di tutti gli agenti figli raggiungibili tramite
+strumenti basati su agenti.
+
+I chiamanti e gli helper generati per registrare i worker usano la stessa
+definizione. Il codice scritto a mano fornisce il pianificatore, gli esecutori
+degli strumenti e le impostazioni delle activity; non deve ripetere la route,
+la coda, l'ID dell'agente figlio, i contratti dei suoi strumenti o le etichette
+obbligatorie. In questo modo chiamante e worker interpretano il progetto nello
+stesso modo. Una singola esecuzione può scegliere un'altra coda con
+`WithTaskQueue`.
+
+---
+
+## Agenti configurati dinamicamente {#dynamic-agent-tools}
+
+Una configurazione salvata di un agente può diventare uno strumento senza
+registrare un nuovo worker per ogni configurazione. Il registro conserva il
+contratto dello strumento, l'ID di un esecutore esistente e un riferimento
+immutabile alla configurazione. Il runtime avvia quell'esecutore come workflow
+figlio, con avanzamento, cancellazione e richieste di input umano.
+
+### Registrare una configurazione salvata
+
+Ogni `genregistry.ToolSchema` deve avere `ConsumerContract.Kind: "agent"`, un
+contratto completo di input e risultato e un `AgentToolTarget`:
+
+```go
+&genregistry.AgentToolTarget{
+    Executor:      "generic.agent",
+    Workflow:      "generic.workflow",
+    Queue:         "generic.queue",
+    Configuration: "support/revisions/7",
+}
+```
+
+L'applicazione gestisce il prompt, il modello e la policy degli strumenti
+indicati dal riferimento. Conserva quella revisione finché le chiamate accettate
+non hanno preparato il figlio. Il modello fornisce gli argomenti del dominio;
+non sceglie il worker o la revisione.
+
+Registra le dichiarazioni complete tramite il client generato del registro:
+
+```go
+registered, err := registryClient.RegisterAgentToolset(ctx,
+    &genregistry.AgentToolsetDeclaration{
+        Name:  "support",
+        Tools: declarations,
+    },
+)
+if err != nil {
+    return err
+}
+```
+
+Ripetere una registrazione attiva identica ha successo. Per cambiarla, passa
+`registered.RegistrationToken` corrente come `ExpectedRegistrationToken` in
+`*genregistry.ReplaceAgentToolsetPayload`. Un token obsoleto restituisce
+`admission_conflict`. `Unregister` rimuove la dichiarazione dalla scoperta;
+`ReplaceAgentToolset` può riattivarla usando il token corrente.
+
+Questi strumenti nativi basati su agenti non richiedono lease del provider Pulse
+né ping di salute. La registrazione non avvia né distribuisce il worker.
+`CallTool` e `CallResolvedTool` li rifiutano: è il runtime consumatore ad avviare
+il workflow figlio. Registrazioni di servizio e di agenti nativi non possono
+sovrascriversi a vicenda.
+
+### Preparare il figlio su un worker consentito
+
+Registra `AgentToolResolver` sul worker del provider prima di sigillare il runtime o
+inviare lavoro. La firma è `func(context.Context, genregistry.ExecutionInvocation,
+string, *runtime.ToolCall) (*runtime.AgentToolConfiguration, error)`. Riceve invocazione
+originale, riferimento immutabile e chiamata convalidata. Restituisce `History`
+obbligatorio, etichette, policy e metadati e riferimenti ai prompt facoltativi.
+
+```go
+configuration := &runtime.AgentToolConfiguration{
+    History: runtime.LiteralAgentHistory(messages),
+    Labels: labels,
+    Policy: policy,
+}
+```
+
+Vedi [Operazioni eseguite dal provider](../provider-operations/) per avvii, configurazione, risultati tipizzati e aggiornamento.
+
+### Restituire il risultato selezionato
+
+`planner.PlanInput.ParentTool` e `planner.PlanResumeInput.ParentTool` contengono il
+contratto del risultato selezionato per delega e operazioni dirette. Il pianificatore
+restituisce `planner.FinalToolResult` conforme al contratto; solo testo viene rifiutato.
+Usa `FinalToolResult` per il risultato tipizzato e `Final` per il testo. Leggi eventi
+paginati solo per la cronologia diagnostica.
+
+### Aggiornare prima di pubblicare
+
+Vedi [Operazioni eseguite dal provider](../provider-operations/) per avvii, configurazione, risultati tipizzati e aggiornamento.
 
 ---
 
@@ -186,7 +291,7 @@ Goa-AI modella l'esecuzione come un **albero di esecuzioni e strumenti**:
 - **Esecuzione** - un'esecuzione di un agente:
   - Identificato da un `RunID`
   - Descritta da `run.Context` (RunID, SessionID, TurnID, label, caps)
-  - Tracciato in modo duraturo tramite `runlog.Store` (log append-only; paginazione per cursor)
+  - Lo `storage.Store` fornito dall’applicazione salva in modo duraturo lo stato dell’esecuzione e i relativi record immutabili nella stessa operazione
 
 - **Sessione** - una conversazione o un flusso di lavoro che comprende una o più sessioni:
   - `SessionID` raggruppa le sessioni correlate (ad esempio, chat a più turni)
@@ -201,6 +306,31 @@ Il runtime mantiene questa struttura ad albero utilizzando:
 
 - `run.Handle` - un handle leggero con `RunID`, `AgentID`, `ParentRunID`, `ParentToolCallID`
 - Aiutanti Agent-as-tool e registrazioni di toolset che **creano sempre vere esecuzioni figlio** per gli agenti annidati (nessun hack nascosto in linea)
+
+Prima dell’avvio di un pianificatore figlio, `storage.Store.StartChildRun` salva
+insieme il collegamento al padre, i metadati del figlio e il suo primo record.
+Per un padre senza sessione, `StartOneShotChildRun` esegue la stessa operazione
+senza inventare una sessione. La prima chiamata richiede che il padre esista,
+non abbia una sessione e sia ancora attivo. Un retry esatto resta valido dopo
+la fine del padre perché il collegamento è già salvato; un retry modificato o
+un nuovo figlio dopo quella fine viene rifiutato.
+
+Se la registrazione dello strumento padre renderizza un prompt per il figlio, il
+runtime prepara quel prompt in una activity prima di avviare il workflow figlio.
+L’activity restituisce esattamente un successo o un fallimento. Il successo
+contiene soltanto i messaggi esatti e gli eventi di rendering salvati nella
+cronologia del workflow. Il workflow ricava l’identità dell’esecuzione figlia,
+della sessione, del padre, dello strumento e delle etichette dalla chiamata
+originale già registrata, invece di accettarla dall’activity. Il replay usa
+quindi il testo originale e non legge mai dallo storage una versione più
+recente del prompt.
+
+Gli ID dei workflow figli Temporal sono derivati in modo deterministico dall'ID di esecuzione padre
+e dall'ID esatto della chiamata allo strumento del runtime (`NestedRunIDForToolCall`) come digest
+SHA-256 esadecimale a lunghezza fissa di 64 caratteri. Ciò mantiene distinte le chiamate parallele
+allo stesso agente annidato limitando al contempo la lunghezza dell'ID del workflow attraverso
+catene di agenti profondamente annidate; una release che modifica questa derivazione non è
+compatibile con i workflow figli già in esecuzione.
 
 ---
 
@@ -227,7 +357,7 @@ Questo `RunLink` permette a:
 
 ## Stream di proprietà della sessione
 
-Goa-AI pubblica gli eventi `stream.Event` in un unico **stream di proprietà della sessione**:
+Goa-AI pubblica gli eventi `stream.Event` per l’host dell’applicazione in un unico **stream di proprietà della sessione**:
 
 - `session/<session_id>`
 
@@ -236,49 +366,37 @@ Questo stream contiene eventi per tutte le run della sessione, incluse le run an
 - `child_run_linked`: collega una chiamata allo strumento padre (`tool_call_id`) con la run figlia (`child_run_id`)
 - `run_stream_end`: marcatore esplicito che significa “non appariranno altri eventi visibili per questa run”
 
-I consumatori si iscrivono **una volta per sessione** e chiudono SSE/WebSocket quando osservano `run_stream_end` per il `run_id` attivo.
+Configurare `stream.RuntimeHostProfile()` sul produttore con `runtime.WithStream`.
+L’host fidato si iscrive a `session/<session_id>` e invia al browser i propri
+eventi pubblici. Chiude la connessione con il browser quando riceve
+`run_stream_end` per la run attiva.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt, ok := <-events:
-        if !ok {
-            return
-        }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Per terminare una sottoscrizione Pulse, annullare il contesto padre e
+continuare a leggere entrambi i canali fino alla loro chiusura. Segnalare gli
+errori ricevuti durante la chiusura. Vedere l’[esempio di sottoscrizione Pulse](../runtime/#consumare-lo-stream-di-sessione-pulse).
 
 ---
 
 ## Profili di flusso
 
-`stream.StreamProfile` descrive quali tipi di eventi vengono emessi per un pubblico.
+`stream.StreamProfile` seleziona i tipi di evento che arrivano al sink.
 
 ### Struttura di StreamProfile
 
 ```go
 type StreamProfile struct {
     Assistant          bool // assistant_reply
+    AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
+    PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -293,34 +411,35 @@ type StreamProfile struct {
 
 Goa-AI fornisce profili integrati per casi d'uso comuni:
 
-- `stream.DefaultProfile()` emette tutti i tipi di eventi.
-- `stream.UserChatProfile()` è adatto alle UI utente finali.
-- `stream.AgentDebugProfile()` è adatto alle viste di debug/sviluppatore.
-- `stream.MetricsProfile()` emette solo `Usage` e `Workflow`.
+- `stream.RuntimeHostProfile()` invia gli eventi a un host fidato che salva, riproduce o presenta l’attività dell’agente.
+- `stream.AgentDebugProfile()` invia gli stessi eventi privati agli strumenti di diagnostica con accesso limitato.
+- `stream.MetricsProfile()` emette solo gli eventi `Usage` e `Workflow` per la telemetria.
+
+L’host crea i propri eventi pubblici a partire dai campi autorizzati per il
+browser. Per esempio, può pubblicare il testo delle risposte e i collegamenti
+alle run figlie. I messaggi esatti di `AssistantTurn` possono contenere dati
+privati del fornitore anche quando `Thoughts` è disattivato.
 
 Nel modello di streaming di proprietà della sessione, non sono necessarie sottoscrizioni separate per le run figlie. `child_run_linked` serve a costruire l’albero di run e ad associare gli eventi alla scheda corretta consumando un unico stream `session/<session_id>`.
 
 ### Cablaggio dei profili ai sottoscrittori
 
-Applicare i profili quando si creano gli abbonati al flusso:
+Passare un sink e un profilo esplicito a `stream.NewSubscriber`.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -331,36 +450,37 @@ if err != nil {
 Per esigenze specifiche, è possibile creare profili personalizzati impostando singoli campi:
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// Attività degli strumenti, stato del workflow e collegamenti alle run figlie.
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// Esclude gli eventi di utilizzo dal sink di un host fidato.
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### Linee guida per la selezione dei profili
 
-| Pubblico | Profilo raccomandato | Motivazione |
+| Pubblico | Eventi o profilo | Motivazione |
 |----------|---------------------|-----------|
-| UI di chat per l'utente finale | `UserChatProfile()` | Struttura pulita con schede agente espandibili |
+| UI di chat per l'utente finale | Eventi pubblici dell’applicazione | Mostra risposte e schede agente annidate usando i campi selezionati |
 | Console di amministrazione/debug | `AgentDebugProfile()` | Visibilità completa di strumenti, attese e fasi |
 | Metriche/fatturazione | `MetricsProfile()` | Eventi minimi per l'aggregazione |
-| Registrazione di audit | `DefaultProfile()` | Registrazione completa con campi di correlazione per run |
-| Cruscotti in tempo reale | Personalizzati (flusso di lavoro + utilizzo) | Solo monitoraggio dello stato e dei costi |
+| Log di audit fidato | `RuntimeHostProfile()` | Correla gli eventi per run con accesso limitato |
+| Cruscotti in tempo reale | `MetricsProfile()` | Monitoraggio di stato e costi |
 
-Le applicazioni scelgono il profilo quando cablano i sink e i bridge (ad esempio, Pulse, SSE, WebSocket) in modo che:
-- Le interfacce utente della chat rimangono pulite e strutturate (schede annidate guidate da `child_run_linked`)
-- Le console di debug possono vedere il dettaglio completo nello stesso stream di sessione
-- Le pipeline di metriche vedono solo quanto basta per aggregare l'utilizzo e gli stati
+L’host applica il profilo al sink e converte i dettagli di recupero ammessi in
+eventi dell’interfaccia definiti dall’applicazione.
 
 ---
 
@@ -368,8 +488,9 @@ Le applicazioni scelgono il profilo quando cablano i sink e i bridge (ad esempio
 
 Dato il modello run tree + streaming, una tipica interfaccia utente di chat può:
 
-1. Sottoscrivere lo stream di sessione (`session/<session_id>`) con un profilo chat utente.
-2. Tracciare la run attiva (`active_run_id`) e renderizzare:
+1. Sottoscrivere `session/<session_id>` dall’host fidato e inviare al browser
+   gli eventi pubblici dell’applicazione.
+2. Tracciare la run attiva (`active_run_id`) e creare eventi pubblici a partire da:
    - Risposte dell'assistente (`assistant_reply`)
    - Ciclo di vita degli strumenti (`tool_start`/`tool_update`/`tool_end`)
    - Link a run figlie (`child_run_linked`) come **schede agente** annidate per `child_run_id`

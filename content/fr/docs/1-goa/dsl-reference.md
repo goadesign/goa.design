@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: Référence DSL
-weight: 2
-description: "Complete reference for Goa's design language - data modeling, services, methods, HTTP/gRPC mapping, and security."
+weight: 70
+description: "Référence du DSL Go de Goa : types, validations, services, méthodes, correspondances HTTP/gRPC/JSON-RPC et schémas de sécurité."
 llm_optimized: true
 aliases:
 ---
@@ -69,6 +70,60 @@ var Team = Type("Team", func() {
     Attribute("members", ArrayOf(Person))
 })
 ```
+
+Utilisez `ArrayOfRequired` lorsque chaque élément doit être présent. Cette règle
+s'applique aux primitives, à leurs alias et aux objets : un tableau JSON ou
+JSON-RPC entrant contenant `null` est refusé, tandis que `""`, `0` et `false`
+restent des éléments valides.
+
+```go
+var Alias = Type("Alias", String)
+
+var Names = ArrayOfRequired(Alias, func() {
+    MinLength(1)
+})
+```
+
+#### OneOf
+
+`OneOf` déclare des alternatives dont une seule branche peut être sélectionnée.
+Marquez l'attribut `OneOf` comme requis lorsque l'appelant doit choisir une
+branche.
+
+```go
+var Lifecycle = Type("Lifecycle", func() {
+    OneOf("state", func() {
+        Attribute("active", Active)
+        Attribute("inactive", Empty)
+    })
+    Required("state")
+})
+```
+
+Un `OneOf` requis refuse l'absence de branche, un wrapper typé dont la valeur
+est nil et un message, une slice d'octets ou une valeur `Any` nil. Un message
+vide non nil reste valide. Les constructeurs, setters, accessors et méthodes
+`Kind` générés gardent la branche privée et imposent une seule sélection. Les unions
+générées exposent également `Value() (any, error)` pour les templates Go
+(`{{if eq .State.Kind "active"}}{{with .State.Value}}{{.Name}}{{end}}{{end}}`),
+en préservant les chaînes vides, `0` et `false`, tout en faisant échouer l'exécution
+du template lorsqu'une branche non valide est lue.
+
+Dans les encodages JSON de HTTP et JSON-RPC, `OneOf` utilise par défaut l'enveloppe
+`{type, value}`. Vous pouvez personnaliser la représentation filaire JSON au sein de `OneOf` :
+
+- **Unions d'objets plates (`Meta("oneof:json:flatten")`)** : Lorsque chaque branche est un
+  type objet, `Meta("oneof:json:flatten")` écrit les champs de la branche sélectionnée
+  directement aux côtés du champ discriminateur (`{"type":"active","id":"123"}`), et
+  l'optionnel `Meta("oneof:type:field", "kind")` renomme la clé du discriminateur.
+- **Unions JSON non étiquetées (`Meta("oneof:json:untagged")`)** : Lorsque les branches ont des
+  genres JSON distincts (string, number, boolean, array, object),
+  `Meta("oneof:json:untagged")` encode la valeur sélectionnée directement sans enveloppe
+  de discriminateur.
+
+Lorsqu'une branche `OneOf` référence un `ResultType` avec `View("...")`, les codecs
+HTTP, gRPC et JSON-RPC générés ainsi que les schémas OpenAPI respectent cette vue. Dans les services
+gRPC, les branches `OneOf` peuvent également utiliser des collections `ArrayOf` et `MapOf`.
 
 #### Cartes
 
@@ -591,9 +646,9 @@ Method("watch", func() {
 ```
 
 **Voir aussi :**
-- [Guide HTTP : Intégration WebSocket](http-guide/#websocket-integration) - Mise en œuvre de la diffusion en continu spécifique à HTTP
-- [Guide HTTP : Événements envoyés par le serveur](http-guide/#server-sent-events) - SSE pour le streaming serveur unidirectionnel
-- [Guide gRPC : modèles de diffusion en continu](grpc-guide/#streaming-patterns) - Mise en œuvre de la diffusion en continu gRPC
+- [Guide HTTP : Intégration WebSocket](http-guide/#intégration-websocket) - Mise en œuvre de la diffusion en continu spécifique à HTTP
+- [Guide HTTP : Événements envoyés par le serveur](http-guide/#événements-envoyés-par-le-serveur) - SSE pour le streaming serveur unidirectionnel
+- [Guide gRPC : modèles de diffusion en continu](grpc-guide/#modèles-de-flux) - Mise en œuvre de la diffusion en continu gRPC
 
 ---
 
@@ -645,7 +700,7 @@ var _ = Service("spa", func() {
 })
 ```
 
-**Note** : `Files` est HTTP uniquement. Pour des modèles détaillés incluant l'intégration de modèles, voir [Guide HTTP : contenu statique](http-guide/#static-content).
+**Note** : `Files` est HTTP uniquement. Pour des modèles détaillés incluant l'intégration de modèles, voir [Guide HTTP : contenu statique](http-guide/#contenu-statique).
 
 ---
 
@@ -657,15 +712,15 @@ Les erreurs dans Goa sont définies au niveau de la conception et automatiquemen
 
 Les erreurs peuvent être définies à trois niveaux :
 
-| Les erreurs peuvent être définies à trois niveaux : - Portée - Disponibilité - Cas d'utilisation
+| Portée | Disponibilité | Cas d'utilisation |
 |-------|--------------|----------|
-| Au niveau de l'API, tous les services, les erreurs courantes (non autorisé, taux limité), les erreurs de domaine (non trouvé, état invalide), les erreurs de service (non trouvé, état invalide)
-| Au niveau de l'API, toutes les méthodes dans le service, les erreurs de domaine (non trouvé, état invalide), les erreurs de service, les erreurs de service, les erreurs de service
-| Au niveau de l'API | Toutes les méthodes du service | Erreurs de domaine (introuvable, état invalide)
+| Niveau API | Définition réutilisable, sélectionnée explicitement par un service ou une méthode | Erreurs courantes (non autorisé, débit limité) |
+| Niveau service | Toutes les méthodes du service | Erreurs du domaine (introuvable, état non valide) |
+| Niveau méthode | Une seule méthode | Erreurs propres à une opération |
 
 ### Erreurs au niveau de l'API
 
-Définir une fois, utiliser partout :
+Définir une fois, sélectionner là où l'erreur peut être renvoyée :
 
 ```go
 var _ = API("myapi", func() {
@@ -685,6 +740,11 @@ var _ = API("myapi", func() {
         Response("unauthorized", CodeUnauthenticated)
         Response("rate_limited", CodeResourceExhausted)
     })
+})
+
+var _ = Service("users", func() {
+    // Sélectionnez la définition au niveau de l'API pour ce service.
+    Error("unauthorized")
 })
 ```
 
@@ -769,13 +829,10 @@ Pour les erreurs nécessitant un contexte supplémentaire :
 
 ```go
 var ValidationError = Type("ValidationError", func() {
-    Field(1, "name", String, "Error name", func() {
-        Meta("struct:error:name")  // Required for custom error types
-    })
-    Field(2, "message", String, "Error message")
-    Field(3, "field", String, "Field that failed validation")
-    Field(4, "value", Any, "Invalid value provided")
-    Required("name", "message", "field")
+    Field(1, "message", String, "Error message")
+    Field(2, "field", String, "Field that failed validation")
+    Field(3, "value", Any, "Invalid value provided")
+    Required("message", "field")
 })
 
 Method("create", func() {
@@ -783,10 +840,22 @@ Method("create", func() {
 })
 ```
 
+Une seule erreur nommée n'a pas besoin d'un champ qui la distingue. Lorsqu'un
+même type représente plusieurs erreurs nommées, ajoutez `ErrorName("name",
+String, ...)`, rendez `name` obligatoire et donnez-lui le nom de l'erreur Goa
+avant de renvoyer la valeur.
+
+Goa ajoute les méthodes `Error`, `ErrorName` et `GoaErrorName` uniquement au type
+exact transmis à `Error`. Les types nommés imbriqués restent des types ordinaires.
+Si le type exact sert aussi de charge utile ou de résultat, ou s'il utilise
+`struct:pkg:path`, Goa ne l'émet qu'une fois et place les méthodes d'erreur à
+côté de cette déclaration. `ErrorResult` reste l'erreur de service intégrée de
+Goa et n'est pas émis comme un type personnalisé défini dans la conception.
+
 **Voir aussi:**
 - [Guide de gestion des erreurs](error-handling/) - Modèles complets de gestion des erreurs
-- [Guide HTTP : Réponses aux erreurs](http-guide/#best-practices) - Correspondance des codes d'état HTTP
-- [Guide gRPC : Gestion des erreurs](grpc-guide/#error-handling) - Correspondance des codes d'état gRPC
+- [Guide HTTP : Réponses aux erreurs](http-guide/#meilleures-pratiques) - Correspondance des codes d'état HTTP
+- [Guide gRPC : Gestion des erreurs](grpc-guide/#gestion-des-erreurs) - Correspondance des codes d'état gRPC
 
 ---
 
@@ -908,6 +977,25 @@ Body(func() {
     Attribute("age:a")   // age attribute from "a" field in JSON
 })
 ```
+
+Pour mapper les noms de champs filaires sur un type objet nommé partagé pour un
+service HTTP spécifique—y compris les champs imbriqués dans les payloads, résultats,
+erreurs, tableaux, maps et unions—déclarez `BodyFieldName` dans le bloc `HTTP` du service :
+
+```go
+var _ = Service("billing", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+    // methods using Address in payloads, results, or errors...
+})
+```
+
+### Requêtes de formulaire URL-encodées {#form-requests}
+
+Ajoutez `FormRequest()` dans l’expression `HTTP` d’une méthode pour générer les codecs de requête `application/x-www-form-urlencoded`. Le corps restant doit être un objet non vide de champs primitifs ou de tableaux de primitives. Les correspondances `Param`, `Header` et `Body` existantes continuent de s’appliquer, notamment `Attribute("label:display_name", String)` pour choisir une autre clé de formulaire. L’encodage des réponses reste inchangé.
+
+[Consultez le guide HTTP pour un exemple complet, les règles d’encodage et les conseils de déploiement.](http-guide/#form-requests)
 
 ---
 

@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: DSL Reference
-weight: 2
-description: "Complete reference for Goa-AI's DSL functions - agents, toolsets, policies, and MCP integration."
+weight: 90
+description: "Reference for Goa-AI's Go DSL: Agents, Toolsets, BindTo, BoundedResult, Confirmation, RunPolicy, Completions, and MCP."
 llm_optimized: true
 aliases:
 ---
@@ -19,7 +20,6 @@ This document provides a complete reference for Goa-AI's DSL functions. Use it a
 | `Use`                                                   | Agent                    | Declares toolset consumption                                                                                       |
 | `Export`                                                | Agent, Service           | Exposes toolsets to other agents                                                                                   |
 | `AgentToolset`                                          | Use argument             | References toolset from another agent                                                                              |
-| `UseAgentToolset`                                       | Agent                    | Alias for AgentToolset + Use                                                                                       |
 | `Passthrough`                                           | Tool (in Export)         | Deterministic forwarding to service method                                                                         |
 | `DisableAgentDocs`                                      | API                      | Disables AGENTS_QUICKSTART.md generation                                                                           |
 | **Toolset Functions**                                   |                          |                                                                                                                    |
@@ -37,9 +37,9 @@ This document provides a complete reference for Goa-AI's DSL functions. Use it a
 | `AudienceInternal`                                      | ServerData               | Marks server-data as an internal composition attachment                                                           |
 | `AudienceEvidence`                                      | ServerData               | Marks server-data as provenance or audit evidence                                                                 |
 | `BoundedResult`                                         | Tool                     | Declares a runtime-owned bounded-result contract; optional sub-DSL can declare paging cursor fields                |
-| `Cursor`                                                | BoundedResult            | Declares which payload field carries the runtime continuation reference (optional)                                 |
-| `NextCursor`                                            | BoundedResult            | Declares the projected result field name for the next-page continuation reference (optional)                       |
-| `Idempotent`                                            | Tool                     | Marks tool as idempotent within a run transcript; enables safe cross-transcript de-duplication for identical calls |
+| `Cursor`                                                | BoundedResult            | Declares which payload field carries an opaque next-page cursor (optional)                                         |
+| `ContinueWith`                                          | BoundedResult            | Delegates mechanical pagination to a sibling continuation action whose cursor is bound by the runtime              |
+| `NextCursor`                                            | BoundedResult            | Declares the projected result field name for the next-page cursor (optional)                                       |
 | `Tags`                                                  | Tool, Toolset            | Attaches metadata labels                                                                                           |
 | `Meta`                                                  | Tool                     | Attaches inert, named design metadata emitted in `ToolSpec.Meta`                                                   |
 | `BindTo`                                                | Tool                     | Binds tool to service method                                                                                       |
@@ -54,7 +54,7 @@ This document provides a complete reference for Goa-AI's DSL functions. Use it a
 | `RunPolicy`                                             | Agent                    | Configures execution constraints                                                                                   |
 | `DefaultCaps`                                           | RunPolicy                | Sets resource limits                                                                                               |
 | `MaxToolCalls`                                          | DefaultCaps              | Maximum tool invocations                                                                                           |
-| `MaxConsecutiveFailedToolCalls`                         | DefaultCaps              | Maximum consecutive failures                                                                                       |
+| `MaxRecoveryTurns`                                     | DefaultCaps              | Maximum replacement planner calls after rejected output                                                            |
 | `TimeBudget`                                            | RunPolicy                | Simple wall-clock limit                                                                                            |
 | `Timing`                                                | RunPolicy                | Fine-grained timeout configuration                                                                                 |
 | `Budget`                                                | Timing                   | Overall run budget                                                                                                 |
@@ -73,17 +73,11 @@ This document provides a complete reference for Goa-AI's DSL functions. Use it a
 | `OnMissingFields`                                       | RunPolicy                | Validation behavior                                                                                                |
 | **MCP Functions**                                       |                          |                                                                                                                    |
 | `MCP`                                                   | Service                  | Enables MCP support                                                                                                |
-| `ProtocolVersion`                                       | MCP option               | Sets MCP protocol version                                                                                          |
 | `Tool`                                                  | Method                   | Marks a method as an MCP tool in an MCP-enabled service                                                            |
 | `Toolset(FromMCP(...))`                                 | Top-level                | Declares a Goa-backed MCP-derived toolset                                                                          |
 | `Toolset("name", FromExternalMCP(...), func() { ... })` | Top-level                | Declares an external MCP toolset with inline schemas                                                               |
 | `Resource`                                              | Method                   | Marks method as MCP resource                                                                                       |
-| `WatchableResource`                                     | Method                   | Marks method as subscribable resource                                                                              |
 | `StaticPrompt`                                          | Service                  | Adds static prompt template                                                                                        |
-| `DynamicPrompt`                                         | Method                   | Marks method as prompt generator                                                                                   |
-| `Notification`                                          | Method                   | Marks method as notification sender                                                                                |
-| `Subscription`                                          | Method                   | Marks method as subscription handler                                                                               |
-| `SubscriptionMonitor`                                   | Method                   | SSE monitor for subscriptions                                                                                      |
 | **Registry Functions**                                  |                          |                                                                                                                    |
 | `Registry`                                              | Top-level                | Declares a registry source                                                                                         |
 | `URL`                                                   | Registry                 | Sets registry endpoint                                                                                             |
@@ -101,15 +95,18 @@ This document provides a complete reference for Goa-AI's DSL functions. Use it a
 | `Attribute`                                             | Args, Return, ServerData | Defines schema field (general use)                                                                                 |
 | `Field`                                                 | Args, Return, ServerData | Defines numbered proto field (gRPC)                                                                                |
 | `Required`                                              | Schema                   | Marks fields as required                                                                                           |
-| `Example`                                               | Schema                   | Attaches an explicit example; authored top-level tool payload examples become provider-native examples and retry hints |
+| `Example`                                               | Schema                   | Attaches an explicit example; authored top-level tool payload examples become provider-native examples and structured correction evidence |
 
 ### Evaluation DSL
 
-`goa.design/goa-ai/eval/dsl` is an independent top-level DSL. `Suite` owns
-generated scenarios and calibrations; `Scenario`, `Description`, `Input`,
-`Tags`, and `Timeout` define immutable case data; `Calibration`, `Answer`,
-`Claim`, and `Want` prove the semantic judge. See [Generated Evaluations](evaluations/)
-for the generated hook and runtime contracts.
+`goa.design/goa-ai/eval/dsl` adds evaluation suites to an application's Goa v3
+design. `Suite` declares a suite at the design top level or inside `Agent`;
+`Scenario` declares one case; `Input` declares the typed value passed to the
+generated hook. Goa v3 `Description` and `Timeout` plus Goa-AI `Tags` complete
+each case. The runner owns exact ID and tag selection, bounded concurrency,
+and the four examples that verify a semantic judge before it evaluates
+answers. See [Generated Evaluations](evaluations/) for the generated hook and
+runtime contracts.
 
 ### Tool Payload Examples
 
@@ -125,15 +122,31 @@ passing the Anthropic fields through `additionalModelRequestFields` when the bet
 contract requires it. Generated or synthesized examples are never promoted to
 top-level provider examples.
 
-## Prompt Management (v1 Integration Path)
+## Prompts {#prompt-management-v1-integration-path}
 
-Goa-AI v1 does **not** require a dedicated prompt DSL (`Prompt(...)`, `Prompts(...)`).
-Prompt management is currently runtime-driven:
+Declare prompts in the design so `goa gen` checks each template against its
+arguments and generates typed render functions. See
+[Prompt management](../prompt-management/) (and its
+[version prerequisite](../prompt-management/#version-prerequisite)) for how
+overrides, scopes, reset, and per-request prompt records work at runtime.
+
+| Function | Context | Purpose |
+| --- | --- | --- |
+| `SystemPrompt(args ...any)` | Inside `Agent` | Declares the agent's baseline system prompt (`<service>.<agent>.system`, role `"system"`) as a static string, a template string with a DSL closure, or a DSL closure |
+| `Prompt(name, args ...any)` | Inside `Agent` or `Service` | Declares a composable prompt (`<service>.<agent>.<name>` or `<service>.<name>`); inside an MCP-enabled `Method`, `Prompt(name, description)` exposes an MCP `prompts/get` capability |
+| `Template(source)` | Inside `Prompt` or `SystemPrompt` | Sets the Go `text/template` source validated against declared `Args` at compile time and runtime (including `{{ render "<prompt-id>" . }}`) |
+| `Role(role)` | Inside `Prompt` | Sets the prompt role (`"system"`, `"user"`, `"tool"`, or `"synthesis"`; defaults to `"user"`) |
+| `Args(dsl)` | Inside `Prompt` or `SystemPrompt` | Declares the structured input arguments (`Attribute`, `Field`, `Required`) used to validate template fields and generate `<Name>PromptArgs` |
+
+For each agent declaring prompts, `goa gen` emits `gen/<service>/agents/<agent>/prompts.go` with `SystemPromptID` / `Prompt<Name>ID`, `SystemPromptArgs` / `<Name>PromptArgs`, `PromptSpecSystem()` / `PromptSpec<Name>()`, `PromptSpecs()`, `RegisterPrompts(reg)`, `RenderSystemPrompt` / `Render<Name>Prompt`, and `RenderSystemPromptWithRegistry` / `Render<Name>PromptWithRegistry`. For service-level prompts, `goa gen` emits the same helpers in `gen/<service>/prompts/prompts.go`.
+
+Prompts registered by hand in `runtime.PromptRegistry` keep working:
 
 - Register baseline prompt specs in `runtime.PromptRegistry`.
 - Configure scoped overrides with `runtime.WithPromptStore(...)`.
 - Render prompts from planners using `PlannerContext.RenderPrompt(...)`.
-- Attach rendered prompt provenance to model calls with `model.Request.PromptRefs`.
+- Put every prompt version a render used, `content.Refs`, on the
+  `model.Request` that uses the text.
 
 For agent-as-tool flows, map tool IDs to prompt IDs using runtime options such as
 `runtime.WithPromptSpec(...)` on agent-tool registrations.
@@ -212,7 +225,13 @@ Running `goa gen` produces:
 - Activity handlers for plan/execute/resume loops
 - Registration helpers that wire the design into the runtime
 
-A contextual `AGENTS_QUICKSTART.md` is written at the module root unless disabled via `DisableAgentDocs()`.
+A contextual `AGENTS_QUICKSTART.md` is regenerated at the module root unless
+disabled via `DisableAgentDocs()`.
+
+`goa example` is separate. It creates runnable `cmd/`, bootstrap, planner, and
+example-executor files only when they do not already exist. Those files belong
+to the application and are never overwritten on later runs. Generated files
+under `gen/` and `AGENTS_QUICKSTART.md` continue to refresh from the design.
 
 ### Quickstart Example
 
@@ -263,7 +282,7 @@ var _ = Service("orchestrator", func() {
         RunPolicy(func() {
             DefaultCaps(
                 MaxToolCalls(8),
-                MaxConsecutiveFailedToolCalls(3),
+                MaxRecoveryTurns(3),
             )
             TimeBudget("2m")
         })
@@ -279,21 +298,25 @@ Running `goa gen example.com/assistant/design` produces:
 - `gen/orchestrator/agents/chat/exports/<export>`: exported toolsets (agent-as-tool) packages
 - MCP-aware registration helpers when an MCP-backed toolset is referenced via `Use`
 
-### Typed Tool Identifiers
+### Typed Tool Descriptors
 
-Each per-toolset specs package defines typed tool identifiers (`tools.Ident`) for every generated tool:
+Each per-toolset specs package defines a typed identifier and a `<Tool>Tool()`
+descriptor that pairs that identifier with generated payload/result codecs:
 
 ```go
 const (
     Search tools.Ident = "orchestrator.search.search"
 )
 
-var Specs = []tools.ToolSpec{
-    { Name: Search, /* ... */ },
+func SearchTool() tools.TypedTool[*SearchPayload, *SearchResult] {
+    // Returns fresh generated specs and codecs.
 }
 ```
 
-Use these constants anywhere you need to reference tools.
+Construct planner-authored calls with
+`planner.NewToolRequest(SearchTool(), payload)`. Generated accessors return
+fresh copies, so mutating one returned schema or example cannot change later
+model requests.
 
 ### Service-Owned Typed Completions
 
@@ -321,21 +344,23 @@ start with a letter or digit.
 
 `goa gen` emits a package under `gen/<service>/completions` with:
 
-- generated result schemas and typed Go types
-- generated JSON codecs and validation helpers
-- typed `completion.Spec` values
-- generated `Complete<Name>(ctx, client, req)` helpers
-- generated `StreamComplete<Name>(ctx, client, req)` and `Decode<Name>Chunk(...)`
-helpers
+- typed result and union types
+- private schemas and generated codecs
+- public `Complete<Name>(ctx, client, req)` helpers
+- typed `StreamComplete<Name>(ctx, client, req)` helpers
+- `<Name>Example()` when the root result has an authored `Example(...)`
 
-Unary helpers decode the final assistant response directly. Streaming helpers
-stay on the raw `model.Streamer` surface: `completion_delta` chunks are
-preview-only, exactly one final `completion` chunk is canonical, and
-`Decode<Name>Chunk(...)` decodes only that final payload.
+Unary helpers decode the accepted assistant response directly and expose the
+exact provider response as `Response.ModelResponse`. Streaming helpers return
+`completion.Streamer[T]`: `Recv` yields preview fragments, while `Value()`
+becomes available only after clean end-of-stream and validation. There is no
+public decoder for unchecked chunks.
 
 Generated completion helpers reject tool-enabled requests and caller-supplied
 `StructuredOutput`. Providers that do not implement structured output fail
-explicitly with `model.ErrStructuredOutputUnsupported`.
+explicitly with `model.ErrStructuredOutputUnsupported`. Invalid unary or
+streamed output returns a non-retryable `planner.OutputContractError` without a
+correction model request.
 The generated schema remains the canonical service contract; model adapters may
 normalize it for provider-specific constrained decoding, but they must reject
 providers that cannot represent the declared contract.
@@ -461,15 +486,6 @@ Agent("planner", func() {
 // Agent B uses Agent A's tools
 Agent("orchestrator", func() {
     Use(AgentToolset("service", "planner", "planning.tools"))
-})
-```
-
-**Alias**: `UseAgentToolset(service, agent, toolset)` is an alias that combines `AgentToolset` with `Use` in a single call. Prefer `AgentToolset` in new designs; the alias exists for readability in some codebases.
-
-```go
-// Equivalent to Use(AgentToolset("service", "planner", "planning.tools"))
-Agent("orchestrator", func() {
-    UseAgentToolset("service", "planner", "planning.tools")
 })
 ```
 
@@ -612,6 +628,11 @@ Tool("search", "Search documentation", func() {
 })
 ```
 
+`Return` is optional for method-backed tools whose service method has no
+result. Code generation then emits an empty result `TypeSpec`: no result schema
+and no result codec. The executor reports successful completion with
+`&planner.ToolResult{Name: call.Name}` and does not invent a JSON value.
+
 **Reusing types:**
 
 ```go
@@ -638,7 +659,7 @@ Timeline server-data is typically projected into observer-facing UI cards, chart
 
 **Parameters:**
 
-- `kind`: A string identifier for the server-data kind (e.g., `"atlas.time_series"`, `"atlas.control_narrative"`, `"aura.evidence"`). This allows consumers to identify and handle different server-data projections appropriately.
+- `kind`: A string identifier for the server-data kind (e.g., `"metrics.time_series"`, `"control.narrative"`, `"audit.evidence"`). This allows consumers to identify and handle different server-data projections appropriately.
 - `val`: The schema definition, following the same patterns as `Args` and `Return`—either a function with `Attribute()` calls, a Goa user type, or a primitive type.
 
 **Audience routing (`Audience`*):**
@@ -652,12 +673,12 @@ Each `ServerData` entry declares an audience that downstream consumers use to ro
 Set the audience inside the `ServerData` DSL block:
 
 ```go
-ServerData("atlas.time_series.chart_points", TimeSeriesServerData, func() {
+ServerData("metrics.time_series.chart_points", TimeSeriesServerData, func() {
     AudienceInternal()
     FromMethodResultField("chart_sidecar")
 })
 
-ServerData("aura.evidence", ArrayOf(Evidence), func() {
+ServerData("audit.evidence", ArrayOf(Evidence), func() {
     AudienceEvidence()
     FromMethodResultField("evidence")
 })
@@ -684,7 +705,7 @@ Tool("get_time_series", "Get time series data", func() {
         Attribute("max_value", Float64, "Maximum value in range")
         Required("summary", "count")
     })
-    ServerData("atlas.time_series", func() {
+    ServerData("metrics.time_series", func() {
         Attribute("data_points", ArrayOf(TimeSeriesPoint), "Full time series data")
         Attribute("metadata", MapOf(String, String), "Additional metadata")
         Required("data_points")
@@ -712,7 +733,7 @@ Tool("get_metrics", "Get device metrics", func() {
         Attribute("point_count", Int, "Number of data points")
         Required("summary", "point_count")
     })
-    ServerData("atlas.metrics", TimeSeriesServerData)
+    ServerData("metrics.query", TimeSeriesServerData)
 })
 ```
 
@@ -745,7 +766,8 @@ Canonical model-visible fields:
 - `truncated` (required, `Boolean`)
 - `total` (optional, `Int`)
 - `refinement_hint` (optional, `String`)
-- `next_cursor` (optional, `String`) when declared via `NextCursor(...)`; this is a runtime continuation reference, not the provider cursor itself
+- `next_cursor` (optional, `String`) when declared via `NextCursor(...)` and
+  exposed by a direct `Cursor` contract
 
 `BoundedResult` is the single source of truth for that contract:
 
@@ -756,15 +778,37 @@ Canonical model-visible fields:
 - successful bounded executions must set `planner.ToolResult.Bounds`
 - the runtime projects provider-owned bounds into encoded `tool_result` JSON, result-hint template data,
 hooks, and stream events
-- for cursor-paged tools, the model-visible `next_cursor` is a short run-, session-, and
-  tool-bound reference; the provider cursor stays private in runtime history
+- `ContinueWith` keeps the provider cursor out of the model contract and
+  exposes a no-argument continuation action only while a single live chain
+  head can continue; exact cursor lineage advances sequential pages and
+  parallel source invocations remain valid. Multiple live heads make the
+  no-argument continuation unavailable. For exported agent tools, `ContinueWith`
+  publishes one composed operation for both the initial query and subsequent
+  pages (direct callers supply the declared page arguments, while agents receive
+  temporary no-argument actions tied to the exact query, and call/result hint
+  templates select the query or page branch via `.Args`)
+- direct `Cursor` exposes the opaque provider cursor in `next_cursor`
 
 ```go
 Tool("list_devices", "List devices with pagination", func() {
     Args(func() {
         Attribute("site_id", String, "Site identifier")
-        Attribute("cursor", String, "Runtime continuation reference returned by the previous page")
         Required("site_id")
+    })
+    Return(func() {
+        Attribute("devices", ArrayOf(Device), "List of devices")
+        Required("devices")
+    })
+    BoundedResult(func() {
+        ContinueWith("continue_devices", "cursor")
+        NextCursor("next_cursor")
+    })
+})
+
+Tool("continue_devices", "Continue the available device results", func() {
+    Args(func() {
+        Attribute("cursor", String)
+        Required("cursor")
     })
     Return(func() {
         Attribute("devices", ArrayOf(Device), "List of devices")
@@ -776,6 +820,14 @@ Tool("list_devices", "List devices with pagination", func() {
     })
 })
 ```
+
+The continuation tool's cursor remains required for execution but is absent
+from its model-facing schema. The runtime advertises the tool only while the
+single live result-chain head has another page. The model
+calls it with `{}`; the runtime supplies the cursor and, when necessary, the
+retained query payload. A planner result may contain at most one call for the
+same dedicated continuation action; it may contain multiple calls to the source
+tool.
 
 Tool-facing return types must not declare `returned`, `total`, `truncated`,
 `refinement_hint`, or `next_cursor` just so the model can see them. Keep the semantic result focused
@@ -820,14 +872,19 @@ result := &planner.ToolResult{
 }
 ```
 
+`agent.Bounds.NextCursor` has type `*string`. Set it only when the generated
+tool spec declares paging, `Truncated` is true, and the pointed-to cursor is
+non-empty. Leave it nil for complete results and non-paged bounded tools; the
+runtime rejects bounds that violate these rules.
+
 When a bounded tool executes:
 
 1. The runtime validates that a successful bounded tool returned `planner.ToolResult.Bounds`.
 2. The runtime merges those bounds into the emitted JSON using model-facing JSON field names generated from `BoundedResult(...)`.
-   When `Bounds.NextCursor` is present, the emitted `next_cursor` is a short continuation reference.
-3. A continuation call contains only that reference. The runtime verifies freshness and scope,
-   restores the original arguments, and injects the private provider cursor; planners, hooks,
-  streams, and UIs receive the model-visible bounds.
+3. For `ContinueWith`, the cursor stays runtime-owned and the dedicated empty
+   action is made available only for one unambiguous live chain head.
+4. For direct `Cursor`, `Bounds.NextCursor` is emitted in `next_cursor` and the
+   model supplies that opaque value on the next call.
 
 Tools can include a display title using the standard `Title()` DSL function:
 
@@ -838,33 +895,6 @@ Tool("web_search", "Search the web", func() {
 })
 ```
 
-### Idempotent
-
-`Idempotent()` marks the current tool as idempotent *within a run transcript*.
-When set, runtimes/planners may treat repeated tool calls with identical arguments
-as redundant and avoid executing them once a successful result already exists in
-the transcript.
-
-**Context**: Inside `Tool`
-
-**When to use**
-
-Use `Idempotent()` only when the tool result is a pure function of its arguments
-for the lifetime of a run transcript (for example, retrieving a documentation
-section by stable identifier).
-
-**When not to use**
-
-Do not mark tools idempotent when their result depends on changing external state
-but the tool payload does not carry a time/version parameter (for example,
-“get current mode” or “get current status” snapshots without an `as_of` input).
-
-**Code generation**
-
-When a tool is marked `Idempotent()`, codegen emits the tag
-`goa-ai.idempotency=transcript` into the generated `tools.ToolSpec.Tags`. This
-tag is consumed by runtimes/planners that implement transcript-aware de-duplication.
-
 ### Confirmation
 
 `Confirmation(dsl)` declares that a tool must be explicitly approved out-of-band before it
@@ -872,9 +902,11 @@ executes. This is intended for **operator-sensitive** tools (writes, deletes, co
 
 **Context**: Inside `Tool`
 
-At generation time, Goa-AI records confirmation policy in the generated tool spec. At runtime, the
-workflow emits a confirmation request using `AwaitConfirmation` and executes the tool only after an
-explicit approval is provided.
+At generation time, Goa-AI records confirmation policy in the generated tool
+spec. At runtime, the workflow ends with a `RunSuspension` whose first pending
+item contains the confirmation request. The continuation workflow executes the
+tool only after the caller submits an explicit approval through
+`AgentClient.Continue`.
 
 Minimal example:
 
@@ -884,17 +916,18 @@ Tool("dangerous_write", "Write a stateful change", func() {
     Return(DangerousWriteResult)
     Confirmation(func() {
         Title("Confirm change")
-        PromptTemplate(`Approve write: set {{ .Key }} to {{ .Value }}`)
-        DeniedResultTemplate(`{"summary":"Cancelled","key":"{{ .Key }}"}`)
+        PromptTemplate(`Approve write: set {{ .key }} to {{ json .value }}`)
+        DeniedResultTemplate(`{"summary":"Cancelled","key":{{ json .key }}}`)
     })
 })
 ```
 
 Notes:
 
-- The runtime owns how confirmation is requested. The built-in confirmation protocol uses a dedicated
-`AwaitConfirmation` await and a `ProvideConfirmation` decision call. See the Runtime guide for the
-expected payloads and execution flow.
+- The runtime owns how confirmation is requested. Render the first pending item
+  when its kind is `confirmation`, then pass an
+  `api.PendingInputResponse{Confirmation: ...}` to `AgentClient.Continue`.
+  See the Runtime guide for the expected payloads and execution flow.
 - Confirmation templates (`PromptTemplate` and `DeniedResultTemplate`) are Go `text/template` strings
 executed with `missingkey=error`. In addition to the standard template functions (e.g. `printf`),
 Goa-AI provides:
@@ -906,6 +939,8 @@ Goa-AI provides:
 ### CallHintTemplate and ResultHintTemplate
 
 `CallHintTemplate(template)` and `ResultHintTemplate(template)` configure display templates for tool invocations and results. Templates are Go text/template strings rendered with typed Go values to produce concise hints shown during and after execution.
+
+For a generated union, select the branch with `Kind` and read its typed value with `Value`: `{{if eq .Choice.Kind "complete"}}{{with .Choice.Value}}{{.Reference}}{{end}}{{end}}`. Invalid selections stop template execution. `Value` preserves empty strings, zero, and false; use `Kind` to determine which branch is present. The typed `AsX` methods return `(value, bool)` for Go callers and cannot be called from Go templates.
 
 **Context**: Inside `Tool`
 
@@ -1104,7 +1139,7 @@ For reminders that depend on runtime conditions, use the planner API instead:
 func (p *MyPlanner) PlanResume(ctx context.Context, input *planner.PlanResumeInput) (*planner.PlanResult, error) {
     // Add a dynamic reminder based on tool results
     for _, tr := range input.ToolOutputs {
-        if tr.Name != "get_time_series" || tr.Error != nil {
+        if tr.Name != specs.GetTimeSeries || tr.Failure != nil {
             continue
         }
         result, err := specs.UnmarshalGetTimeSeriesResult(tr.Result)
@@ -1166,7 +1201,7 @@ Keep the built-in contracts canonical:
 
 - use `Tags` for generic allow/deny and capability filtering,
 - use `Bookkeeping` and `TerminalRun` for accounting and terminal behavior,
-- use `RetryHint` for per-result failure handling,
+- use `ToolFailure` and its `Recovery` action for per-result failure handling,
 - use planner fields such as `SynthesizeAfterTools` for per-batch transitions.
 
 ### BindTo
@@ -1313,7 +1348,9 @@ Tool("set_step_status", "Update step status", func() {
 - Bookkeeping calls contribute zero cost to `MaxToolCalls` and do not change the consecutive-failure counter.
 - Each model-authored tool-call batch is atomic. The runtime admits the whole batch when all budgeted calls fit, or rejects the whole batch when they do not. It never removes individual calls from the provider response.
 - Calls and results remain durable stream/run-log events and remain in the provider transcript. Successful bookkeeping results are omitted only from compact future `ToolOutputs`.
-- A failed bookkeeping result enters a repair turn only when `RetryHint.AllowsRetry()` returns true.
+- A failed bookkeeping result enters another planner turn according to
+  `ToolFailure.Recovery`: correct the same call, replan without that tool, or
+  finish.
 - Unknown tools are treated as budgeted; only tools declared `Bookkeeping()` in the DSL (or marked bookkeeping on the runtime `ToolSpec`) are exempt.
 - A bookkeeping-only turn must resolve in the same turn (`TerminalRun()`, `FinalResponse`, `FinalToolResult`, or await/pause).
 
@@ -1341,7 +1378,7 @@ The commit tool can be admitted with no retrieval budget remaining. Once it succ
 
 **Available Policy Functions:**
 
-- `DefaultCaps` – resource limits (tool calls, consecutive failures)
+- `DefaultCaps` – independent limits for tool calls and replacement planner calls
 - `TimeBudget` – simple wall-clock limit for the entire run
 - `Timing` – fine-grained timeouts for budget, planning, and tool activities (advanced)
 - `History` – conversation history management (sliding window or compression)
@@ -1353,7 +1390,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         TimeBudget("2m")
         InterruptsAllowed(true)
@@ -1366,6 +1403,26 @@ Agent("chat", "Conversational runner", func() {
 })
 ```
 
+### Thinking {#thinking-policy}
+
+Declare `Thinking` inside `RunPolicy` to set the default for calls through
+`PlannerModelClient`. Use one `Effort` value and add `Summaries()` to request
+a readable reasoning summary. Use summaries with a supported effort other
+than `none`.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+A non-nil `Request.Thinking` takes precedence over the policy. See
+[reasoning effort](../runtime/#thinking-effort) for supported choices and
+migration from numeric budgets.
+
 ### DefaultCaps
 
 `DefaultCaps(opts...)` applies capability caps to prevent runaway loops and enforce execution limits.
@@ -1376,14 +1433,18 @@ Agent("chat", "Conversational runner", func() {
 RunPolicy(func() {
     DefaultCaps(
         MaxToolCalls(8),
-        MaxConsecutiveFailedToolCalls(3),
+        MaxRecoveryTurns(3),
     )
 })
 ```
 
 **MaxToolCalls(n)**: Sets the maximum number of budgeted tool invocations allowed per run. Tools declared `Bookkeeping()` are exempt from this cap and do not count toward `n`. When the budget is exhausted, the runtime stops scheduling budgeted calls and finalizes the run through the planner with termination reason `tool_cap`.
 
-**MaxConsecutiveFailedToolCalls(n)**: Sets the maximum consecutive failed tool calls before abort. Prevents infinite retry loops.
+**MaxRecoveryTurns(n)**: Sets the maximum number of replacement planner calls
+the runtime may schedule after rejected tool or model output. Successful
+budgeted tool work starts a fresh allowance. The terminal finalization call
+used after exhaustion is not a replacement attempt and does not count toward
+`n`. When omitted, the runtime allows three recovery turns.
 
 ### TimeBudget
 
@@ -1530,7 +1591,12 @@ Agent("assistant", "Conversational assistant", func() {
 
 ### History
 
-`History(dsl)` defines how the runtime manages conversation history before each planner invocation. History policies transform the message history while preserving:
+`History(dsl)` defines how the runtime prepares conversation history for each
+`Complete` or `Stream` request a planner makes through a runtime model client.
+Reading `Messages` or deciding without a model call does no history work. See
+[Preparing conversation messages](../runtime/#preparing-conversation-messages)
+for the full contract. History policies transform the messages while
+preserving:
 
 - System prompts at the start of the conversation
 - Logical turn boundaries (user + assistant + tool calls/results as atomic units)
@@ -1564,7 +1630,14 @@ Compression summarizes older turns using a model while keeping a bounded exact t
 - `CompressAtTurns(n)` and `CompressAtMaxInputTokens(n)` decide when summarization runs. If both are set, either trigger may start compression.
 - `KeepMaxTurns(n)` and `KeepMaxInputTokens(n)` decide which newest complete turns remain exact after summarization. If both are set, both retention caps apply.
 
-Token budgets are counted at runtime through the configured history model because tokenization is model-specific. `KeepMaxInputTokens` never truncates a turn; the runtime walks backward from the newest turn and keeps only complete turns that fit the budget.
+Token budgets are counted at runtime through the destination model's counter
+because tokenization is model-specific; `HistoryModel` only writes summaries.
+Each count evaluates a complete candidate request, replacing only `Messages`
+while preserving the planner's selected model, tools, thinking, cache,
+structured output, and output options. `CompressAtMaxInputTokens` is exclusive:
+a request exactly at the threshold fits; a larger request triggers compression.
+`KeepMaxInputTokens` never truncates a turn; the runtime walks backward from the
+newest turn and keeps only complete turns that fit.
 
 ```go
 RunPolicy(func() {
@@ -1590,7 +1663,17 @@ At least one `CompressAt...` trigger and at least one `KeepMax...` retention bud
 
 **HistoryModel Requirement:**
 
-When using compression, you must supply a `model.Client` via the generated `HistoryModel` field on the agent config. The runtime uses this client with `ModelClassSmall` to summarize older turns and, when a token budget is configured, to count the provider-visible request. Token-budget compression requires the history model to implement `model.TokenCounter` with exact counts; the Bedrock adapter does this with Bedrock's native `CountTokens` API.
+When using compression, you must supply a `model.Client` via the generated
+`HistoryModel` field on the agent config. The runtime uses `HistoryModel` (with
+`ModelClassSmall` by default, or `WithModelClass`) only to summarize older
+turns. When a token budget is configured, the destination model client's
+`model.TokenCounter` counts the actual request. Counts must be exact unless
+`HistoryCompressionConfig.AllowEstimatedTokens` explicitly permits that
+destination counter's declared estimates; an estimate does not guarantee
+provider context-window fit or billing accuracy. Bedrock uses Runtime
+`CountTokens` where available, and requires `bedrock.Options.MantleTokenCounter`
+for Claude Opus 4.7, Opus 4.8, Opus 5, Sonnet 5, and Mythos 5, which use AWS's
+separate Mantle count endpoint.
 
 ```go
 // Generated agent config includes HistoryModel when compression is configured.
@@ -1677,7 +1760,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         Timing(func() {
             Budget("5m")
@@ -1703,7 +1786,7 @@ Goa-AI provides DSL functions for declaring Model Context Protocol (MCP) servers
 
 ### MCP
 
-`MCP(name, version, opts...)` enables MCP support for the current service. It configures the service to expose tools, resources, and prompts via the MCP protocol.
+`MCP(name, version)` enables MCP support for the current service. It configures the service to expose tools, resources, and prompts via the MCP protocol.
 
 **Context**: Inside `Service`
 
@@ -1711,7 +1794,10 @@ Goa-AI provides DSL functions for declaring Model Context Protocol (MCP) servers
 Service("calculator", func() {
     Description("Calculator MCP server")
     
-    MCP("calc", "1.0.0", ProtocolVersion("2025-06-18"))
+    MCP("calc", "1.0.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
     
     Method("add", func() {
         Payload(func() {
@@ -1728,18 +1814,11 @@ Service("calculator", func() {
 })
 ```
 
+URL values use Goa’s native `Param("payload_field:url_name")` mapping. They remain outside tool and prompt arguments while retaining each method’s types and validation. See [URL values and mapped attributes](../mcp-integration/#url-values-and-mapped-attributes).
+
 ### ProtocolVersion
 
-`ProtocolVersion(version)` configures the MCP protocol version supported by the server. It returns a configuration function for use with `MCP`.
-
-**Context**: Option argument to `MCP`
-
-```go
-Service("calculator", func() {
-    // Specify protocol version as an option
-    MCP("calc", "1.0.0", ProtocolVersion("2025-06-18"))
-})
-```
+Goa-AI implements one protocol revision. `MCP(name, version)` uses the framework default; `version` identifies your server. The `ProtocolVersion` DSL option has been removed. Regenerate clients and servers together when upgrading.
 
 ### Tool (in Method Context)
 
@@ -1756,7 +1835,6 @@ Method("search", func() {
     })
     Result(func() {
         Attribute("results", ArrayOf(String), "Search results")
-        Required("results")
     })
     Tool("search", "Search documents by query")
 })
@@ -1801,11 +1879,9 @@ Agent("helper", "", func() {
 `FromExternalMCP` requires inline `Tool(...)` declarations because the external
 server's schemas do not come from the local Goa design.
 
-### Resource and WatchableResource
+### Resource
 
 `Resource(name, uri, mimeType)` marks a method as an MCP resource provider.
-
-`WatchableResource(name, uri, mimeType)` marks a method as a subscribable resource.
 
 **Context**: Inside `Method` (service must have MCP enabled)
 
@@ -1814,108 +1890,127 @@ Method("readme", func() {
     Result(String)
     Resource("readme", "file:///docs/README.md", "text/markdown")
 })
-
-Method("system_status", func() {
-    Result(func() {
-        Attribute("status", String, "Current system status")
-        Attribute("uptime", Int, "Uptime in seconds")
-        Required("status", "uptime")
-    })
-    WatchableResource("status", "status://system", "application/json")
-})
 ```
 
-### StaticPrompt and DynamicPrompt
+### ResourceTemplate, Prompt, ResourceCompletion, PromptCompletion, ToolContent
+
+`ResourceTemplate` binds a parameterized URI to a typed read method. `Prompt` binds a method that returns prompt messages. `ResourceCompletion` and `PromptCompletion` bind typed argument suggestions. `ToolContent` selects a typed rich-content field beside the tool’s structured result. These contracts use the same Goa design and generation workflow as ordinary service methods.
+
+### SubscriptionSource and dynamic catalogs {#resourcesubscription}
+
+`SubscriptionSource()` selects one server-streaming method for an MCP service's
+authorized resource, Task and catalog changes. The source first acknowledges
+the accepted selection, then identifies changes until cancellation or closure.
+Native credentials, scopes, mapped URL fields and endpoint middleware retain
+their ordinary Goa behavior. Generated code reads changed jobs through configured
+observation methods and sends complete snapshots. Shared transport owns ordering
+and request correlation. Replace the removed `ResourceSubscription()` declaration
+and regenerate; its old name has no compatibility alias.
+
+`ToolCatalog()` and `PromptCatalog()` bind ordinary unary methods that return
+authenticated pages of declared names. `ResourceCatalog()` and
+`ResourceTemplateCatalog()` bind pages of typed descriptors. Their optional
+cursor and next-cursor fields provide pagination. The common subscription source
+can advertise and emit their list changes; fixed catalogs do not gain change
+notifications. `ResourceReader()` selects one exact-URI read method independently
+of whether resources appear in a catalog.
+
+### InputExchange
+
+`InputExchange(continuationField, outcomeField)` binds an existing method's
+optional continuation object to a required complete/input-required result union.
+Typed pending requests describe forms or consent to open URLs. Goa expressions
+supply field names, descriptions, constraints and generated answer decoding.
+Only the completed branch enters the advertised tool result. The service owns
+continuation integrity and authorization on every round; state and host answers
+remain outside model arguments.
+
+This same declaration works for MCP calls, native agent `BindTo` execution and
+registry providers. The runtime suspends the exact unfinished call and resumes
+after a typed host response. See [additional input](../mcp-integration/#additional-input-and-asynchronous-tasks)
+and the [complete declaration](https://github.com/goadesign/goa-ai/blob/main/docs/dsl.md#additional-input-from-mcp-methods).
+
+### TaskExchange
+
+`TaskExchange(read, answer, cancel)` selects three existing methods for a creator's
+durable job lifecycle. The creator owns accepted work before returning its
+identifier. Read exposes working, input-required, complete, failed or cancelled
+state; answer and cancel acknowledge intent. Subsequent reads establish effects.
+The generator emits protocol metadata and typed conversions; service persistence
+and the configured workflow engine own completion. Ordinary `InputExchange`
+may request host input before job creation.
+
+Only completed domain output enters tool history. A subscription source can send
+full Task updates through the same observation method. See [asynchronous Tasks](../mcp-integration/#additional-input-and-asynchronous-tasks)
+and [native job declarations](https://github.com/goadesign/goa-ai/blob/main/docs/dsl.md#native-job-tools).
+
+### ToolUI, ToolVisibility and ToolMetadata
+
+Inside an MCP tool declaration, `ToolUI(uri)` names an existing same-server
+`ui://` HTML resource with media type `text/html;profile=mcp-app`. Ordinary
+resource methods serve its contents. `ToolVisibility("model")`,
+`ToolVisibility("app")`, or both select callers; omission permits both. App-only
+tools stay outside generated model catalogs. `ToolMetadata(field)` selects a
+typed completed-result object for host data, separately from model content and
+structured output. The framework supplies server identity and rejects authored
+fields that would replace it.
+
+The application host owns app permissions and browser isolation. See
+[MCP Apps](../mcp-integration/#mcp-apps) and the
+[maintained browser host](https://github.com/goadesign/goa-ai/tree/main/integration_tests/apps).
+
+### SkillCatalog, SkillLookup and ResourceDirectory
+
+`SkillCatalog()` and `SkillLookup()` bind complete Skill pages and exact entry
+lookup to ordinary unary methods. Both require `ResourceReader()`. Entries contain
+required URI, complete open JSON frontmatter, and a native untagged union of a
+stable manifest or the string `dynamic`. Stable manifest entries require exact
+URI, SHA-256 digest and raw byte size. Generated adapters validate entries and
+directory membership before publication without fetching files.
+
+Optional `ResourceDirectory()` binds immediate-child directory pages with URI
+and cursor inputs. Only a declared directory method advertises that capability.
+Directory pages cannot expand a host's retained Skill manifest. Unknown Skill,
+file or directory requests use declared `invalid_params` errors.
+
+The consuming host retains origin and complete entries with its model context,
+verifies fetched and cached bytes using `mcp.VerifySkillFile`, and owns activation
+and local execution consent. Discovery does not grant tools. See
+[MCP Skills](../mcp-integration/#mcp-skills) and the
+[complete server and host contract](https://github.com/goadesign/goa-ai/blob/main/docs/mcp_skills.md).
+
+### StaticPrompt
 
 `StaticPrompt(name, description, messages...)` adds a static prompt template.
 
-`DynamicPrompt(name, description)` marks a method as a dynamic prompt generator.
-
-**Context**: Inside `Service` (static) or `Method` (dynamic)
+**Context**: Inside `Service`
 
 ```go
 Service("assistant", func() {
     MCP("assistant-mcp", "1.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
     
-    // Static prompt
     StaticPrompt("greeting", "Friendly greeting",
-        "system", "You are a helpful assistant",
+        "user", "You are a helpful assistant",
         "user", "Hello!")
-    
-    // Dynamic prompt
-    Method("code_review", func() {
-        Payload(func() {
-            Attribute("language", String, "Programming language")
-            Attribute("code", String, "Code to review")
-            Required("language", "code")
-        })
-        Result(ArrayOf(Message))
-        DynamicPrompt("code_review", "Generate code review prompt")
-    })
 })
 ```
-
-### Notification and Subscription
-
-`Notification(name, description)` marks a method as an MCP notification sender.
-
-`Subscription(resourceName)` marks a method as a subscription handler for a watchable resource.
-
-**Context**: Inside `Method` (service must have MCP enabled)
-
-```go
-Method("progress_update", func() {
-    Payload(func() {
-        Attribute("task_id", String, "Task identifier")
-        Attribute("progress", Int, "Progress percentage (0-100)")
-        Required("task_id", "progress")
-    })
-    Notification("progress", "Task progress notification")
-})
-
-Method("subscribe_status", func() {
-    Payload(func() {
-        Attribute("uri", String, "Resource URI to subscribe to")
-        Required("uri")
-    })
-    Result(String)
-    Subscription("status") // Links to WatchableResource named "status"
-})
-```
-
-### SubscriptionMonitor
-
-`SubscriptionMonitor(name)` marks the current method as a server-sent events (SSE) monitor for subscription updates. The method streams subscription change events to connected clients.
-
-**Context**: Inside `Method` (service must have MCP enabled)
-
-```go
-Method("watch_subscriptions", func() {
-    StreamingResult(func() {
-        Attribute("resource", String, "Resource URI that changed")
-        Attribute("event", String, "Event type (created, updated, deleted)")
-        Required("resource", "event")
-    })
-    SubscriptionMonitor("subscriptions")
-})
-```
-
-**When to use SubscriptionMonitor:**
-
-- When clients need real-time updates about subscription changes
-- For implementing SSE endpoints that push subscription events
-- When building reactive UIs that respond to resource changes
 
 ### Complete MCP Server Example
 
 ```go
 var _ = Service("assistant", func() {
-    Description("Full-featured MCP server example")
+    Description("MCP server example")
     
-    MCP("assistant-mcp", "1.0.0", ProtocolVersion("2025-06-18"))
+    MCP("assistant-mcp", "1.0.0")
+    JSONRPC(func() {
+        POST("/mcp")
+    })
     
     StaticPrompt("greeting", "Friendly greeting",
-        "system", "You are a helpful assistant",
+        "user", "You are a helpful assistant",
         "user", "Hello!")
     
     Method("search", func() {
@@ -1926,7 +2021,6 @@ var _ = Service("assistant", func() {
         })
         Result(func() {
             Attribute("results", ArrayOf(String), "Search results")
-            Required("results")
         })
         Tool("search", "Search documents by query")
     })
@@ -1936,38 +2030,6 @@ var _ = Service("assistant", func() {
         Resource("readme", "file:///README.md", "text/markdown")
     })
     
-    Method("get_status", func() {
-        Result(func() {
-            Attribute("status", String)
-            Attribute("updated_at", String)
-        })
-        WatchableResource("status", "status://system", "application/json")
-    })
-    
-    Method("subscribe_status", func() {
-        Payload(func() { Attribute("uri", String) })
-        Result(String)
-        Subscription("status")
-    })
-    
-    Method("review_code", func() {
-        Payload(func() {
-            Attribute("language", String)
-            Attribute("code", String)
-            Required("language", "code")
-        })
-        Result(ArrayOf(Message))
-        DynamicPrompt("code_review", "Generate code review prompt")
-    })
-    
-    Method("notify_progress", func() {
-        Payload(func() {
-            Attribute("task_id", String)
-            Attribute("progress", Int)
-            Required("task_id", "progress")
-        })
-        Notification("progress", "Task progress update")
-    })
 })
 ```
 
@@ -2071,7 +2133,6 @@ var MyTools = Toolset("my-tools", FromRegistry(CorpRegistry, "data-tools"))
 // With additional configuration
 var ConfiguredTools = Toolset(FromRegistry(CorpRegistry, "data-tools"), func() {
     Version("1.2.3")
-    Tags("data", "etl")
 })
 ```
 
@@ -2086,6 +2147,12 @@ var PinnedTools = Toolset("stable-tools", FromRegistry(CorpRegistry, "data-tools
     Version("1.2.3")
 })
 ```
+
+Consume a named `Toolset(FromRegistry(...))` with `Use`, or consume a whole `Registry` directly. Add `Deferred()` inside `Use` for native tool search. Generated agents resolve current contracts once per planning activity. Connect already-built clustered registry and Pulse clients using `rt.RegisterRegistry` before runs; `Definition()` and `NewClient(rt)` have no catalog arguments.
+
+Providers publish generated `ToolSchemas()` including confirmation, pagination, field metadata, and server-only data. Dynamic service tools use those saved contracts; agent/control integration stays compiled. Named sources must exist and match a version pin; whole registries may be empty. Duplicate/overlapping consumption and inline or exported registry tool declarations are rejected.
+
+See [Tool search and dynamic catalogs](../tool-search/) for current source resolution, generated contracts, provider behavior, and migration.
 
 ### PublishTo
 

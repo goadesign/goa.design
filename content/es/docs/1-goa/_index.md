@@ -1,128 +1,134 @@
 ---
-title: "Marco de Goa"
+title: "Goa: servicios a partir de un diseño"
 linkTitle: "Goa"
 weight: 1
-description: "Design-first API development with automatic code generation for Go microservices."
+description: "Define tu contrato API en Go una sola vez. Genera servidores HTTP, gRPC y JSON-RPC, clientes tipados, validación y especificaciones OpenAPI 3."
 llm_optimized: true
-content_scope: "Complete Goa Documentation"
-aliases:
 ---
 
-## Resumen
+Goa genera APIs de servicios Go a partir de un único contrato tipado en Go. Declaras tipos de entrada, restricciones de validación, mapeos de errores y transportes HTTP, gRPC o JSON-RPC en `design/*.go`; `goa gen` compila la capa de transporte, los clientes y las especificaciones OpenAPI / Protobuf dentro de `gen/`. Tú solo escribes la lógica de negocio detrás de una interfaz estándar de Go.
 
-Goa es un framework de diseño para construir microservicios en Go. Define tu API usando el potente DSL de Goa, y deja que Goa genere el código, la documentación y las librerías cliente.
+- **Empieza en 5 minutos:** **[Crea un servicio HTTP funcional](quickstart/)** (`go install goa.design/goa/v3/cmd/goa@latest`, requiere Go 1.27+)
+- **¿Usas Claude Code, Codex o Cursor?** Sigue el **[flujo con agentes de programación](../ai-development/)** (`npx skills add goadesign/goa --skill goa-service-designer`)
 
-### Características principales
+{{< anchors "introducción" "por-qué-ayuda-a-los-agentes-de-programación" "cómo-funciona" >}}
 
-- **Diseño-Primero** - Define tu API usando un potente DSL antes de escribir el código de implementación
-- **Generación de código** - Genera automáticamente código de servidor, cliente y documentación
-- **Seguridad de tipos** - Seguridad de tipos de extremo a extremo desde el diseño hasta la implementación
-- **Multi-Transporte** - Soporte para HTTP y gRPC desde un único diseño
-- **Validación** - Validación de peticiones integrada basada en su diseño
-- **Documentación** - Especificaciones OpenAPI autogeneradas
+## De un contrato a un endpoint en marcha
 
-## Cómo funciona Goa
-
-Goa sigue un flujo de trabajo en tres fases que separa el diseño de la API de la implementación, garantizando la coherencia y reduciendo la repetición de tareas.
-
-{{< figure src="/images/diagrams/GoaWorkflow.svg" alt="Goa three-phase workflow: Design → Generate → Implement" class="img-fluid" >}}
-
-### Fase 1: Diseño (Tú escribes)
-
-En la fase de diseño, defines tu API usando el DSL de Goa en archivos Go (típicamente en un directorio `design/`):
-
-- **Tipos**: Define estructuras de datos con reglas de validación
-- **Servicios**: Agrupan métodos relacionados
-- **Métodos**: Definir operaciones con cargas útiles y resultados
-- **Transportes**: Asignar métodos a puntos finales HTTP y/o procedimientos gRPC
-- **Seguridad**: Definir esquemas de autenticación y autorización
-
-**Lo que creas**: `design/*.go` archivos que contienen la especificación de tu API como código Go.
-
-### Fase 2: Generar (Automatizado)
-
-Ejecuta `goa gen` para generar automáticamente todo el código boilerplate:
-
-```bash
-goa gen myservice/design
-```
-
-**Lo que crea Goa** (en el directorio `gen/`):
-- Andamiaje de servidor con enrutamiento y validación de peticiones
-- Librerías cliente seguras
-- Especificaciones OpenAPI/Swagger
-- Definiciones de búfer de protocolo (para gRPC)
-- Codificadores/decodificadores de transporte
-
-**Importante**: Nunca edites archivos en `gen/` - se regeneran cada vez que ejecutas `goa gen`.
-
-### Fase 3: Implementar (Usted escribe)
-
-Escribe tu lógica de negocio implementando las interfaces de servicio generadas:
-
-```go
-// service.go - You write this
-type helloService struct{}
-
-func (s *helloService) SayHello(ctx context.Context, p *hello.SayHelloPayload) (string, error) {
-    return fmt.Sprintf("Hello, %s!", p.Name), nil
-}
-```
-
-**Lo que creas**: Archivos de implementación de servicios que contienen tu lógica de negocio real.
-
-### What's Hand-Written vs Auto-Generated
-
-| Tu Escribes | Goa Genera |
-|-----------|---------------|
-| `design/*.go` - Definiciones de API | `gen/` - Todo el código de transporte |
-| `service.go` - Lógica de negocio | Especificaciones OpenAPI |
-| `cmd/*/main.go` - Puesta en marcha del servidor | Definiciones de búfer de protocolo |
-| Pruebas y middleware personalizado | Validación de peticiones |
-
-## Guías de documentación
-
-| Guía | Descripción | ~Tokens |
-|-------|-------------|---------|
-| [Inicio rápido](quickstart/) | Instalación de Goa y creación de su primer servicio | ~1.100 |
-| [Referencia DSL](dsl-reference/) | Referencia completa del lenguaje de diseño de Goa | ~2.900 |
-| [Generación de código](code-generation/) | Entender el proceso de generación de código de Goa | ~2.100 |
-| [Guía HTTP](http-guide/) | Características del transporte HTTP, enrutamiento y patrones | ~1.700 |
-| [Guía gRPC](grpc-guide/) | Características del transporte gRPC y streaming | ~1.800 |
-| [Tratamiento de errores](error-handling/) | Definir y gestionar errores | ~1.800 |
-| [Interceptores](interceptors/) | Interceptores y patrones de middleware | ~1.400 |
-| [Producción](production/) | Observabilidad, seguridad y despliegue | ~1.300 |
-
-**Sección total:** ~14.500 tokens
-
-## Ejemplo rápido
+### 1. Diseña el contrato (`design/catalog.go`) {#phase-1-design-you-write}
 
 ```go
 package design
 
 import . "goa.design/goa/v3/dsl"
 
-var _ = Service("hello", func() {
-    Method("sayHello", func() {
-        Payload(String, "Name to greet")
-        Result(String, "Greeting message")
+var LookupPayload = Type("LookupPayload", func() {
+    Field(1, "sku", String, "Product SKU", func() {
+        Pattern("^[A-Z0-9-]+$")
+        Example("BOOK-1")
+    })
+    Required("sku")
+})
+
+var Product = Type("Product", func() {
+    Field(1, "sku", String, "Product SKU")
+    Field(2, "name", String, "Display name")
+    Field(3, "price_cents", Int, "Price in cents", func() { Minimum(0) })
+    Required("sku", "name", "price_cents")
+})
+
+var _ = Service("catalog", func() {
+    Error("not_found", ErrorResult, "SKU does not exist")
+
+    Method("lookup", func() {
+        Payload(LookupPayload)
+        Result(Product)
+        Error("not_found")
         HTTP(func() {
-            GET("/hello/{name}")
+            GET("/products/{sku}")
+            Response("not_found", StatusNotFound)
         })
     })
 })
 ```
 
-Generar y ejecutar:
+*(Para exponer gRPC o JSON-RPC desde el mismo método, añade `GRPC(func() {})` con `protoc`, `protoc-gen-go`, `protoc-gen-go-grpc` y `--grpc-port 8081`, o `JSONRPC(func() {})`. Consulta la [guía de gRPC](grpc-guide/).)*
+
+### 2. Genera el código de transporte y validación (`gen/`) {#phase-2-generate-automated}
 
 ```bash
-goa gen hello/design
-goa example hello/design
-go run ./cmd/hello
+go mod init example.com/catalog
+go get goa.design/goa/v3@v3.36.0
+go mod tidy
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa example example.com/catalog/design
 ```
 
-## Empezando
+`goa gen` escribe `gen/` (versionado en Git, nunca se edita a mano): decodificadores de peticiones que rechazan SKUs no válidos antes de ejecutar tu manejador, servidores `net/http` estándar con enrutamiento y validación generados en Go, clientes Go tipados y de línea de comandos, `gen/http/openapi3.yaml` + `openapi3.2.yaml` y la interfaz Go que implementa tu servicio:
 
-Empieza con la guía [Quickstart](quickstart/) para instalar Goa y construir tu primer servicio en minutos.
+```go
+// gen/catalog/service.go — Code generated by goa, DO NOT EDIT.
+type Service interface {
+    Lookup(context.Context, *LookupPayload) (*Product, error)
+}
+```
 
-Para una cobertura completa de DSL, consulte la [Referencia DSL](dsl-reference/).
+`goa example` crea una sola vez el arranque `cmd/catalog` y un `catalog.go` inicial sin sobrescribir ediciones posteriores.
+
+### 3. Implementa la lógica de negocio y ejecuta (`catalog.go`) {#phase-3-implement-you-write}
+
+Sustituye el `catalog.go` inicial por tu manejador:
+
+```go
+package catalogapi
+
+import (
+    "context"
+    "fmt"
+
+    catalog "example.com/catalog/gen/catalog"
+)
+
+type catalogsrvc struct{}
+
+func NewCatalog() catalog.Service { return &catalogsrvc{} }
+
+func (s *catalogsrvc) Lookup(
+    ctx context.Context, p *catalog.LookupPayload,
+) (*catalog.Product, error) {
+    if p.Sku != "BOOK-1" {
+        return nil, catalog.MakeNotFound(
+            fmt.Errorf("unknown sku %q", p.Sku),
+        )
+    }
+    return &catalog.Product{
+        Sku: "BOOK-1", Name: "The Go Book", PriceCents: 3800,
+    }, nil
+}
+```
+
+Descarga las dependencias restantes e inicia el servidor (`go mod tidy && go run ./cmd/catalog --http-port 8080`), y haz una consulta:
+
+```text
+$ curl -i http://localhost:8080/products/BOOK-1
+HTTP/1.1 200 OK
+{"sku":"BOOK-1","name":"The Go Book","price_cents":3800}
+```
+
+Cuando cambias un campo o método en `design/catalog.go` y vuelves a ejecutar `goa gen`, el compilador de Go señala de inmediato cualquier manejador o llamada desfasada.
+
+## Qué mantienes tú frente a qué genera Goa {#whats-hand-written-vs-auto-generated}
+
+| Tú y tu agente mantenéis (`design/`, `internal/`) | `goa gen` genera (`gen/`, regenerado en cada cambio) |
+| --- | --- |
+| Tipos de dominio, restricciones y rutas de transporte en `design/` | Tipos Go, interfaces `Service` y puntos de extensión de middleware |
+| Reglas de negocio, autorización y persistencia | Enrutamiento HTTP, gRPC y JSON-RPC, códecs y validación de entrada |
+| Idempotencia, transacciones de base de datos y pruebas de comportamiento | Clientes Go tipados, clientes CLI, OpenAPI 2/3/3.2 y especificaciones Protobuf |
+
+La validación generada aplica reglas estructurales (`Required`, `Pattern`, `Minimum`, `Enum`) en el borde del transporte. La autorización, el control por tenant y los invariantes de dominio pertenecen a la implementación y las pruebas de tu servicio.
+
+{{< anchors "añade-capacidades-de-ia" "guías" >}}
+
+## Amplía tus servicios a MCP y agentes de IA
+
+[Goa-AI](../2-goa-ai/) amplía los mismos archivos `design/*.go` con declaraciones de servidores `MCP(...)`, `Toolset`s tipados vinculados a métodos Goa mediante `BindTo`, salidas estructuradas `Completion` y flujos de agentes duraderos sobre Temporal.

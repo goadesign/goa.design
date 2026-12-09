@@ -1,277 +1,386 @@
 {{ define "main" }}
-<section class="section-goa-ai-hero">
-    <div class="goa-ai-hero-bg"></div>
-    <div class="goa-ai-hero-curves"></div>
-    <div class="goa-ai-hero-curves-extra"></div>
-    <div class="container">
-        <div class="goa-ai-hero-content">
-            <div class="goa-ai-badge">
-                <span class="badge-new">{{ T "goa_ai_hero_badge" }}</span>
-                <span class="badge-text">{{ T "goa_ai_hero_badge_text" }}</span>
-            </div>
-            <h2 class="goa-ai-hero-title">
-                <span class="title-gradient">{{ T "goa_ai_hero_title_1" }}</span>
-                <span class="title-light">{{ T "goa_ai_hero_title_2" }}</span>
-            </h2>
-            <p class="goa-ai-hero-lead">{{ T "goa_ai_hero_description" }}</p>
-            <ul class="goa-ai-hero-features-list">
-                <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/" }}#design-first-agents" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_design" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-                <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/mcp-integration/" }}" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_mcp" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-                <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/" }}#tool-registries" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_registries" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-                <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/" }}#run-trees-composition" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_runtrees" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-                <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/" }}#structured-streaming" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_streaming" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-            <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/" }}#temporal-durability" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_durability" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-                <li>
-                    <a href="{{ relref . "/docs/2-goa-ai/toolsets/" }}#async-and-durable-execution" class="hero-feature-item">
-                        <span class="feature-text">{{ T "goa_ai_hero_feature_async" }}</span>
-                        <i class="fas fa-arrow-right feature-arrow"></i>
-                    </a>
-                </li>
-            </ul>
-            <div class="goa-ai-hero-cta">
-                <a href="{{ relref . "/docs/2-goa-ai/" }}" class="btn btn-goa-ai-primary">
-                    <span>{{ T "goa_ai_hero_cta_primary" }}</span>
-                    <i class="fas fa-rocket ms-2"></i>
-                </a>
-                <a href="{{ relref . "/docs/2-goa-ai/quickstart/" }}" class="btn btn-goa-ai-secondary">
-                    <span>{{ T "goa_ai_hero_cta_secondary" }}</span>
-                    <i class="fas fa-arrow-right ms-2"></i>
-                </a>
-            </div>
-        </div>
-        <div class="goa-ai-hero-visual">
-            <div class="visual-orbit">
-                <div class="orbit-ring ring-1"></div>
-                <div class="orbit-ring ring-2"></div>
-                <div class="orbit-ring ring-3"></div>
-                <div class="orbit-center">
-                    <i class="fas fa-robot"></i>
-                </div>
-                <div class="orbit-node node-1"><i class="fas fa-cog"></i></div>
-                <div class="orbit-node node-2"><i class="fas fa-code"></i></div>
-                <div class="orbit-node node-3"><i class="fas fa-database"></i></div>
-            </div>
-        </div>
-    </div>
-    <div class="goa-ai-hero-particles"></div>
-    <a href="#goa-hero" class="scroll-indicator" aria-label="Scroll to next section">
-        <i class="fas fa-chevron-down"></i>
-    </a>
-</section>
+<div class="goa-home goa-home--landing">
+  <section class="home-hero site-width" aria-labelledby="home-title">
+    <div class="home-hero__grid">
+      <div class="home-hero__copy">
+        <h1 id="home-title">
+          <span class="home-h1-lead">{{ T "home_heading" }}</span>
+          <span class="home-h1-accent">{{ T "home_heading_second" }}</span>
+        </h1>
+        <p class="home-lead">{{ T "home_lead" }}</p>
 
-<section id="goa-hero" class="td-box td-box--primary td-box--gradient hero-section">
-    <div class="goa-hero-curves"></div>
-    <div class="goa-hero-curves-extra"></div>
-    <div class="container text-center">
-        <div class="hero-logo">
-            <img src="{{ "img/avatar.svg" | relURL }}" alt="Goa Design Logo" class="goa-avatar" loading="lazy" decoding="async">
-        </div>
-        <h1 class="display-1">{{ T "hero_title" }}</h1>
-        <p class="lead mb-3">{{ T "hero_description" | safeHTML }}</p>
-        <ul class="goa-hero-features-list">
-            <li>
-                <a href="{{ relref . "/docs/1-goa/dsl-reference/" }}" class="hero-feature-item">
-                    <span class="feature-text">{{ T "goa_hero_feature_design" }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="{{ relref . "/docs/1-goa/code-generation/" }}" class="hero-feature-item">
-                    <span class="feature-text">{{ T "goa_hero_feature_codegen" }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="{{ relref . "/docs/1-goa/http-guide/" }}" class="hero-feature-item">
-                    <span class="feature-text">{{ T "goa_hero_feature_transports" }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="{{ relref . "/docs/1-goa/dsl-reference/" }}#validation" class="hero-feature-item">
-                    <span class="feature-text">{{ T "goa_hero_feature_validation" }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="{{ relref . "/docs/1-goa/code-generation/" }}#openapi-generation" class="hero-feature-item">
-                    <span class="feature-text">{{ T "goa_hero_feature_docs" }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="{{ relref . "/docs/1-goa/interceptors/" }}" class="hero-feature-item">
-                    <span class="feature-text">{{ T "goa_hero_feature_extensible" }}</span>
-                </a>
-            </li>
-        </ul>
-        <div class="goa-hero-cta">
-            <a href="{{ relref . "/docs/1-goa/" }}" class="btn btn-lg btn-secondary">
-                {{ T "goa_hero_cta_primary" }} <i class="fas fa-book ms-2"></i>
-            </a>
-            <a href="{{ relref . "/docs/1-goa/quickstart/" }}" class="btn btn-lg btn-outline-light">
-                {{ T "get_started" }} <i class="fas fa-arrow-right ms-2"></i>
-            </a>
-        </div>
-    </div>
-    <a href="#why-goa" class="scroll-indicator" aria-label="Scroll to next section">
-        <i class="fas fa-chevron-down"></i>
-    </a>
-</section>
-
-<section id="why-goa" class="section-why">
-    <div class="container">
-        <div class="text-center">
-            <h2>{{ T "why_goa_title" }}</h2>
-        </div>
-        <div class="features-container">
-            <div class="row features-grid">
-                <div class="col-md-4">
-                    <div class="feature-item text-center">
-                        <i class="fas fa-fast-forward"></i>
-                        <h4>{{ T "why_goa_type_safe_title" }}</h4>
-                        <p>{{ T "why_goa_type_safe_desc" }}</p>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="feature-item text-center">
-                        <i class="fas fa-bolt"></i>
-                        <h4>{{ T "why_goa_boilerplate_title" }}</h4>
-                        <p>{{ T "why_goa_boilerplate_desc" }}</p>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="feature-item text-center">
-                        <i class="fas fa-rocket"></i>
-                        <h4>{{ T "why_goa_production_title" }}</h4>
-                        <p>{{ T "why_goa_production_desc" }}</p>
-                    </div>
-                </div>
+        <div id="designer-skill" class="home-cmd skill-install">
+          <div class="home-cmd__meta">
+            <div class="highbay-prefix-switch home-setup-switch" role="group" aria-label="{{ T "highbay_install_method_label" }}">
+              <button type="button" class="highbay-mgr-btn home-setup-btn" data-home-cmd="skill" aria-pressed="true">{{ T "home_setup_tab_skill" }}</button>
+              <button type="button" class="highbay-mgr-btn home-setup-btn" data-home-cmd="go" aria-pressed="false">{{ T "home_setup_tab_go" }}</button>
             </div>
+            <span class="copy-install-status" role="status"></span>
+            <a class="home-cmd__guide" href="{{ relref . "/docs/ai-development/" }}#install-the-skill">{{ T "home_skill_docs" }} →</a>
+          </div>
+          <div class="home-cmd__bar">
+            <span class="home-cmd__dollar" aria-hidden="true">$</span>
+            <pre class="home-cmd__pre" tabindex="0"><code id="skill-command" data-cmd-skill="npx skills add goadesign/goa --skill goa-service-designer" data-cmd-go="go install goa.design/goa/v3/cmd/goa@latest">npx skills add goadesign/goa --skill goa-service-designer</code></pre>
+            <button type="button" id="home-step1-copy" class="copy-install" command="--copy" commandfor="skill-command" aria-label="{{ T "home_skill_copy" }}" data-label-skill="{{ T "home_skill_copy" }}" data-label-go="{{ T "home_go_copy" }}" data-copy-target="skill-command" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+          </div>
         </div>
-    </div>
-</section>
 
-<section class="section section-sponsors">
-    <div class="container-fluid">
-        <div class="text-center">
-            <h2>{{ T "sponsors_title" }}</h2>
+        <div class="hero-actions home-hero__actions">
+          <a class="goa-button" href="{{ relref . "/docs/1-goa/quickstart/" }}">{{ T "home_service_cta" }}</a>
+          <a class="goa-button chorus-button-quiet" href="{{ relref . "/docs/2-goa-ai/quickstart/" }}">{{ T "home_agent_cta" }}</a>
+          <div class="home-gh-links" role="group" aria-label="GitHub">
+            <i class="fa-brands fa-github" aria-hidden="true"></i>
+            <a href="https://github.com/goadesign/goa" aria-label="GitHub: Goa">Goa<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
+            <span class="home-gh-sep" aria-hidden="true">·</span>
+            <a href="https://github.com/goadesign/goa-ai" aria-label="GitHub: Goa-AI">Goa-AI<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
+          </div>
         </div>
-        <div class="sponsor-grid">
-            {{ range .Site.Params.sponsors }}
-            <div class="sponsor-item">
-                <div class="sponsor-card">
-                    <div class="sponsor-card-grid">
-                        <div class="sponsor-logo-col">
-                            <a href="{{ .url }}" class="sponsor-logo">
-                                <img src="{{ .image }}" alt="{{ .name }}">
-                            </a>
-                        </div>
-                        <div class="sponsor-content-col">
-                            <div class="sponsor-info">
-                                <p class="text-muted">{{ T (printf "sponsor_%s_desc" .id) | safeHTML }}</p>
-                                <a href="{{ .url }}" class="btn btn-link ps-0">
-                                    {{ T (printf "sponsor_%s_link" .id) }} <i class="fas fa-arrow-right ms-1"></i>
-                                </a>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+      </div>
+
+      <div class="home-hero__studio">
+        <div class="home-studio">
+          <div class="home-studio__src">
+            <div class="home-studio__bar">
+              <span class="home-studio__filename">design/catalog.go</span>
+              <span class="home-studio__tag">{{ T "home_studio_src_meta" }}</span>
             </div>
-            {{ end }}
-        </div>
-    </div>
-</section>
+            {{ highlight `var LookupPayload = Type("LookupPayload", func() {
+    Field(1, "sku", String, func() { Pattern("^[A-Z0-9-]+$") })
+    Required("sku")
+})
+var _ = Service("catalog", func() {
+    MCP("catalog", "1.0.0"); JSONRPC(func() { POST("/mcp") })
+    Method("lookup", func() {
+        Payload(LookupPayload); Result(Product)
+        HTTP(func() { GET("/products/{sku}") }); GRPC(func() {})
+        Tool("lookup", "Find a product by SKU")
+    })
+    Agent("assistant", "Find products", func() {
+        Use("products", func() {
+            Tool("lookup", "Find a product by SKU", func() {
+                Args(LookupPayload); Return(Product); BindTo("lookup")
+            })
+        })
+    })
+})` "go" "" }}
+          </div>
 
-<section class="section-trust">
-    <div class="container">
-        <div class="text-center">
-            <h2>{{ T "trust_section_title" }}</h2>
-            <p class="trust-subtitle">{{ T "trust_section_subtitle" }}</p>
-        </div>
-        <div class="logos-grid">
-            <div class="row g-0 align-items-center justify-content-center">
-                {{ range .Site.Params.companies }}
-                <div class="col-lg-2 col-md-3 col-6">
-                    <div class="company-logo">
-                        <img src="{{ .logo | relURL }}" alt="{{ .name }}" class="img-fluid">
-                    </div>
-                </div>
-                {{ end }}
+          <div class="home-studio__pipe">
+            <span class="home-studio__pipe-cmd">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2.5v10M4.5 9 8 12.5 11.5 9"/></svg>
+              <code>goa gen example.com/catalog/design</code>
+            </span>
+            <span class="home-studio__badge">{{ T "home_studio_gen_badge" }}</span>
+          </div>
+
+          <div class="home-studio__out">
+            <div class="home-studio__tabbar">
+              <div class="home-studio__tabs" role="tablist" aria-label="{{ T "home_studio_tabs_label" }}">
+                <button type="button" role="tab" id="studio-tab-http" class="home-studio__tab" aria-controls="studio-panel-http" data-panel="studio-panel-http" data-file="gen/http/catalog/server/encode_decode.go" aria-selected="true" tabindex="0">HTTP</button>
+                <button type="button" role="tab" id="studio-tab-grpc" class="home-studio__tab" aria-controls="studio-panel-grpc" data-panel="studio-panel-grpc" data-file="gen/grpc/catalog/pb/goagen_catalog_catalog.proto" aria-selected="false" tabindex="-1">gRPC</button>
+                <button type="button" role="tab" id="studio-tab-mcp" class="home-studio__tab" aria-controls="studio-panel-mcp" data-panel="studio-panel-mcp" data-file="tools/list · inputSchema" aria-selected="false" tabindex="-1">MCP</button>
+                <button type="button" role="tab" id="studio-tab-agent" class="home-studio__tab" aria-controls="studio-panel-agent" data-panel="studio-panel-agent" data-file="gen/catalog/agents/assistant/agent.go" aria-selected="false" tabindex="-1">{{ T "home_studio_tab_agent" }}</button>
+                <button type="button" role="tab" id="studio-tab-openapi" class="home-studio__tab" aria-controls="studio-panel-openapi" data-panel="studio-panel-openapi" data-file="gen/http/openapi3.2.yaml" aria-selected="false" tabindex="-1">OpenAPI</button>
+              </div>
+              <span id="home-studio-file" class="home-studio__file">gen/http/catalog/server/encode_decode.go</span>
             </div>
-        </div>
-    </div>
-</section>
 
-<!-- Scroll Position Restoration -->
+            <div class="home-studio__panels">
+              <div role="tabpanel" id="studio-panel-http" aria-labelledby="studio-tab-http">
+                <div class="home-studio__panel-inner">
+                  {{ highlight `func DecodeLookupRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*catalog.LookupPayload, error) {
+    return func(r *http.Request) (*catalog.LookupPayload, error) {
+        var payload *catalog.LookupPayload
+        sku := mux.Vars(r)["sku"]
+        var err error
+        err = goa.MergeErrors(err, goa.ValidatePattern("sku", sku, "^[A-Z0-9-]+$"))
+        if err != nil {
+            return payload, err
+        }
+        return NewLookupPayload(sku), nil
+    }
+}` "go" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-grpc" aria-labelledby="studio-tab-grpc" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `service Catalog {
+  rpc Lookup (.catalog.LookupRequest) returns (.catalog.LookupResponse);
+}
+message LookupRequest {
+  optional string sku = 1;
+}
+message LookupResponse {
+  optional string sku = 1;
+  optional string name = 2;
+}` "protobuf" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-mcp" aria-labelledby="studio-tab-mcp" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `{
+  "name": "lookup",
+  "description": "Find a product by SKU",
+  "inputSchema": {
+    "type": "object",
+    "properties": { "sku": { "type": "string", "pattern": "^[A-Z0-9-]+$" } },
+    "required": ["sku"]
+  }
+}` "json" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-agent" aria-labelledby="studio-tab-agent" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `const AgentID agent.Ident = "catalog.assistant"
+const WorkflowName = "catalog.assistant.workflow"
+
+func NewAssistantAgent(cfg AssistantAgentConfig) (*AssistantAgent, error) {
+    if err := cfg.Validate(); err != nil {
+        return nil, err
+    }
+    return &AssistantAgent{Planner: cfg.Planner}, nil
+}
+func NewClient(rt *agentsruntime.Runtime) agentsruntime.AgentClient {
+    return rt.MustClientFor(Definition())
+}` "go" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-openapi" aria-labelledby="studio-tab-openapi" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `openapi: 3.2.0
+paths:
+  /products/{sku}:
+    get:
+      operationId: catalog#lookup
+      parameters:
+        - name: sku
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[A-Z0-9-]+$` "yaml" "" }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-studio__foot">
+            <span>{{ T "home_studio_impl_hint" | markdownify }}</span>
+            <a href="{{ relref . "/docs/ai-development/" }}#one-design-two-entry-points">{{ T "home_studio_walkthrough" }} →</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-proof site-width" aria-label="{{ T "trust_section_title" }}">
+    <div class="home-proof__logos">{{ range .Site.Params.companies }}<a class="home-proof__logo{{ with .logo_shape }} home-proof__logo--{{ . }}{{ end }}" href="{{ .url }}"><img src="{{ .logo | relURL }}" alt="{{ .name }}" width="160" height="44" loading="lazy" decoding="async"></a>{{ end }}</div>
+    <p class="home-proof__facts">{{ T "home_trust_facts" | markdownify }}</p>
+  </section>
+
+  <section class="home-pillars" id="workflow-title" aria-labelledby="pillars-title">
+    <span id="mcp" aria-hidden="true"></span>
+    <span id="compare" aria-hidden="true"></span>
+    <div class="site-width">
+      <div class="home-section-head">
+        <h2 id="pillars-title">{{ T "home_pillars_heading" }}</h2>
+      </div>
+      <div class="home-pillars__grid">
+        <article class="home-pillar">
+          <span class="home-eyebrow">{{ T "home_pillar_goa_eyebrow" }}</span>
+          <h3>Goa</h3>
+          <p class="home-pillar__lead">{{ T "home_service_text" | markdownify }}</p>
+          <ul class="home-pillar__list" role="list">
+            <li><strong>HTTP, gRPC &amp; JSON-RPC</strong><span>{{ T "home_pillar_goa_1" }}</span></li>
+            <li><strong>{{ T "home_pillar_goa_2_label" }}</strong><span>{{ T "home_pillar_goa_2" }}</span></li>
+            <li><strong>{{ T "home_pillar_goa_3_label" }}</strong><span>{{ T "home_pillar_goa_3" }}</span></li>
+          </ul>
+          <div class="home-pillar__links">
+            <a class="home-link-primary" href="{{ relref . "/docs/1-goa/" }}">{{ T "home_service_docs" }} →</a>
+            <a href="https://github.com/goadesign/goa">GitHub</a>
+          </div>
+        </article>
+
+        <article class="home-pillar">
+          <span class="home-eyebrow home-eyebrow--ai">{{ T "home_pillar_ai_eyebrow" }}</span>
+          <h3>Goa-AI</h3>
+          <p class="home-pillar__lead">{{ T "home_agent_text" | markdownify }}</p>
+          <ul class="home-pillar__list" role="list">
+            <li><strong>{{ T "home_pillar_ai_1_label" }}</strong><span>{{ T "home_pillar_ai_1" }}</span></li>
+            <li><strong>{{ T "home_pillar_ai_2_label" }}</strong><span>{{ T "home_pillar_ai_2" }}</span></li>
+            <li><strong>{{ T "home_pillar_ai_3_label" }}</strong><span>{{ T "home_pillar_ai_3" }}</span></li>
+          </ul>
+          <div class="home-pillar__links">
+            <a class="home-link-primary" href="{{ relref . "/docs/2-goa-ai/" }}">{{ T "home_agent_docs" }} →</a>
+            <a href="{{ relref . "/docs/2-goa-ai/mcp-integration/" }}">{{ T "home_mcp_cta" }}</a>
+            <a href="{{ relref . "/docs/2-goa-ai/registry/" }}">{{ T "home_registry_cta" }}</a>
+            <a href="https://github.com/goadesign/goa-ai">GitHub</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="home-leverage">
+        <div class="home-leverage__head">
+          <p class="home-leverage__stat">{{ T "home_leverage_stat" | markdownify }}</p>
+          <a href="{{ relref . "/docs/ai-development/" }}#one-design-two-entry-points">{{ T "home_full_example" }}</a>
+        </div>
+        <div class="home-leverage__bar" aria-hidden="true">
+          <span class="home-leverage__dsl"></span>
+          <span class="home-leverage__gen"></span>
+        </div>
+        <div class="home-leverage__meta">
+          <span>{{ T "home_leverage_dsl" | markdownify }}</span>
+          <span>{{ T "home_leverage_gen" | markdownify }}</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-eco" aria-labelledby="eco-title">
+    <div class="site-width">
+      <div class="home-section-head">
+        <h2 id="eco-title">{{ T "home_eco_heading" }}</h2>
+      </div>
+      <div class="home-eco__grid">
+        <article class="home-product-card">
+          <a class="home-product-card__media" href="{{ relref . "/highbay/" }}" tabindex="-1" aria-hidden="true">
+            <img class="chorus-shot--light" src="{{ "img/highbay/agree-desktop-light.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+            <img class="chorus-shot--dark" src="{{ "img/highbay/agree-desktop-dark.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+          </a>
+          <div class="home-product-card__body">
+            <div class="home-product-card__head">
+              <h3><a href="{{ relref . "/highbay/" }}">Highbay</a></h3>
+              <span class="home-tag">{{ T "home_eco_highbay_tag" }}</span>
+            </div>
+            <p>{{ T "home_eco_highbay" | markdownify }}</p>
+            <a class="home-link-primary" href="{{ relref . "/highbay/" }}">{{ T "home_eco_highbay_cta" }} →</a>
+          </div>
+        </article>
+
+        <article class="home-product-card">
+          <a class="home-product-card__media" href="{{ relref . "/chorus/" }}" tabindex="-1" aria-hidden="true">
+            <img class="chorus-shot--light" src="{{ "img/chorus/dashboard-desktop-light.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+            <img class="chorus-shot--dark" src="{{ "img/chorus/dashboard-desktop-dark.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+          </a>
+          <div class="home-product-card__body">
+            <div class="home-product-card__head">
+              <h3><a href="{{ relref . "/chorus/" }}">Chorus</a></h3>
+              <span class="home-tag">{{ T "home_eco_chorus_tag" }}</span>
+            </div>
+            <p>{{ T "home_eco_chorus" | markdownify }}</p>
+            <a class="home-link-primary" href="{{ relref . "/chorus/" }}">{{ T "home_eco_chorus_cta" }} →</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="home-libs">
+        <div class="home-libs__items">
+          <a href="{{ relref . "/docs/3-ecosystem/pulse/" }}"><strong>Pulse</strong><span>{{ T "home_lib_pulse" }}</span></a>
+          <a href="{{ relref . "/docs/3-ecosystem/clue/" }}"><strong>Clue</strong><span>{{ T "home_lib_clue" }}</span></a>
+          <a href="{{ relref . "/docs/3-ecosystem/model/" }}"><strong>Model</strong><span>{{ T "home_lib_model" }}</span></a>
+        </div>
+        <a class="home-link-primary" href="{{ relref . "/docs/3-ecosystem/" }}">{{ T "home_ecosystem" }} →</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-closing" aria-labelledby="closing-title">
+    <div class="site-width">
+      <div class="home-closing__cta">
+        <h2 id="closing-title">{{ T "home_closing_heading" }}</h2>
+        <div class="hero-actions home-closing__actions">
+          <a class="goa-button" href="{{ relref . "/docs/1-goa/quickstart/" }}">{{ T "home_service_cta" }}</a>
+          <a class="goa-button chorus-button-quiet" href="{{ relref . "/docs/2-goa-ai/quickstart/" }}">{{ T "home_agent_cta" }}</a>
+          <div id="goa-assistant" class="hero-assistant"><a href="https://gurubase.io/g/goa">{{ T "home_ask_guru" }}</a></div>
+        </div>
+        <div class="home-closing__links">
+          <a href="https://github.com/goadesign/examples">{{ T "home_examples" }}</a>
+          <a href="https://github.com/goadesign/goa/discussions">{{ T "home_discussions" }}</a>
+          <a href="https://gophers.slack.com/messages/goa">Gophers Slack</a>
+          <a href="{{ relref . "/docs/contributing/" }}">{{ T "home_contribute" }}</a>
+        </div>
+      </div>
+
+      <div class="support-section home-sponsors">
+        <h3>{{ T "sponsors_title" }}</h3>
+        <div class="sponsor-list">{{ range .Site.Params.sponsors }}<a href="{{ .url }}"><img src="{{ .image | relURL }}" alt="{{ .name }}" width="1280" height="640" loading="lazy" decoding="async"></a>{{ end }}</div>
+      </div>
+    </div>
+  </section>
+</div>
+
 <script>
-  (function() {
-    // Save scroll position before navigating away
-    var links = document.querySelectorAll('.hero-feature-item, .goa-ai-hero-cta a, .goa-hero-cta a');
-    links.forEach(function(link) {
-      link.addEventListener('click', function() {
-        sessionStorage.setItem('homeScrollPos', window.scrollY.toString());
-      });
+(() => {
+  // Install mode switch (Coding agent vs Go CLI)
+  const step1Copy = document.getElementById('home-step1-copy');
+  const code = document.getElementById('skill-command');
+  const copyStatus = document.querySelector('#designer-skill .copy-install-status');
+  for (const btn of document.querySelectorAll('.home-setup-btn')) {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.homeCmd;
+      for (const b of document.querySelectorAll('.home-setup-btn')) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      }
+      if (code) {
+        const key = mode === 'go' ? 'cmdGo' : 'cmdSkill';
+        if (code.dataset[key]) code.textContent = code.dataset[key];
+      }
+      if (step1Copy) {
+        step1Copy.setAttribute('aria-label', mode === 'go' ? step1Copy.dataset.labelGo : step1Copy.dataset.labelSkill);
+      }
+      if (copyStatus) {
+        copyStatus.textContent = '';
+      }
     });
-    
-    // Restore scroll position when returning via back button
-    if (performance.navigation && performance.navigation.type === 2) {
-      // Back/forward navigation (older API)
-      var savedPos = sessionStorage.getItem('homeScrollPos');
-      if (savedPos) {
-        setTimeout(function() {
-          window.scrollTo(0, parseInt(savedPos, 10));
-        }, 0);
+  }
+
+  // Hero compiler output tabs (accessible tablist with selection-follows-focus keyboard nav)
+  const tabs = Array.from(document.querySelectorAll('.home-studio__tab'));
+  const fileEl = document.getElementById('home-studio-file');
+  function selectTab(nextTab, moveFocus) {
+    for (const tab of tabs) {
+      const active = tab === nextTab;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.setAttribute('tabindex', active ? '0' : '-1');
+      const panel = document.getElementById(tab.dataset.panel);
+      if (panel) {
+        panel.hidden = !active;
       }
     }
-    
-    // Modern API for back/forward cache
-    window.addEventListener('pageshow', function(event) {
-      if (event.persisted) {
-        var savedPos = sessionStorage.getItem('homeScrollPos');
-        if (savedPos) {
-          setTimeout(function() {
-            window.scrollTo(0, parseInt(savedPos, 10));
-          }, 0);
-        }
+    if (fileEl && nextTab.dataset.file) {
+      fileEl.textContent = nextTab.dataset.file;
+    }
+    if (typeof nextTab.scrollIntoView === 'function') {
+      nextTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (moveFocus) nextTab.focus();
+  }
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    tab.addEventListener('click', () => selectTab(tab, false));
+    tab.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        selectTab(tabs[(i + 1) % tabs.length], true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        selectTab(tabs[(i - 1 + tabs.length) % tabs.length], true);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        selectTab(tabs[0], true);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        selectTab(tabs[tabs.length - 1], true);
       }
     });
-  })();
+  }
+})();
 </script>
-
-<!-- Gurubase Widget - theme controlled by theme-toggle.js -->
-<script>
-  // Set initial Gurubase widget theme based on current theme
-  (function() {
-    var theme = document.documentElement.getAttribute('data-theme') || 'light';
-    var lightMode = theme === 'light' ? 'true' : 'false';
-    document.write('<script async src="https://widget.gurubase.io/widget.latest.min.js" data-widget-id="_pjRcK9Q0wT6zr7y_Xtz1j5nAreWPNoI8P_2WwDyAuc" data-text="Ask AI" data-margins=\'{"bottom": "1rem", "right": "1rem"}\' data-light-mode="' + lightMode + '" id="guru-widget-id"><\/script>');
-  })();
-</script>
-
+{{ partial "guru-widget.html" . }}
 {{ end }}

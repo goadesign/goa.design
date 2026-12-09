@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: DSL Reference
-weight: 2
-description: "Complete reference for Goa's design language - data modeling, services, methods, HTTP/gRPC mapping, and security."
+weight: 70
+description: "Reference for Goa's Go DSL: types, validations, services, methods, HTTP/gRPC/JSON-RPC mappings, and security schemes."
 llm_optimized: true
 aliases:
 ---
@@ -69,6 +70,59 @@ var Team = Type("Team", func() {
     Attribute("members", ArrayOf(Person))
 })
 ```
+
+Use `ArrayOfRequired` when every item must be present. This matters for
+primitive values and primitive aliases as well as objects: an incoming JSON or
+JSON-RPC array containing `null` is rejected, while zero values such as `""`,
+`0`, and `false` remain valid items.
+
+```go
+var Alias = Type("Alias", String)
+
+var Names = ArrayOfRequired(Alias, func() {
+    MinLength(1)
+})
+```
+
+#### OneOf
+
+`OneOf` declares alternatives where exactly one branch may be selected. Mark
+the `OneOf` attribute required when the caller must select a branch.
+
+```go
+var Lifecycle = Type("Lifecycle", func() {
+    OneOf("state", func() {
+        Attribute("active", Active)
+        Attribute("inactive", Empty)
+    })
+    Required("state")
+})
+```
+
+A required `OneOf` rejects no selected branch, a typed branch wrapper whose
+value is nil, and a selected nil message, byte slice, or `Any` value. A selected
+nonnil empty message remains valid. Generated constructors, setters, accessors,
+and `Kind` methods keep the branch storage private and enforce one selected
+branch. Generated unions also expose `Value() (any, error)` for Go templates
+(`{{if eq .State.Kind "active"}}{{with .State.Value}}{{.Name}}{{end}}{{end}}`),
+preserving empty strings, `0`, and `false` while failing template execution when
+an invalid branch is read.
+
+In HTTP and JSON-RPC JSON encodings, `OneOf` defaults to the `{type, value}`
+envelope. You can customize the JSON wire representation inside `OneOf`:
+
+- **Flat object unions (`Meta("oneof:json:flatten")`)**: When every branch is an
+  object type, `Meta("oneof:json:flatten")` writes the selected branch's fields
+  directly beside the discriminator field (`{"type":"active","id":"123"}`), and
+  optional `Meta("oneof:type:field", "kind")` renames the discriminator key.
+- **Untagged JSON unions (`Meta("oneof:json:untagged")`)**: When branches have
+  distinct JSON kinds (string, number, boolean, array, object),
+  `Meta("oneof:json:untagged")` encodes the selected value directly without a
+  discriminator wrapper.
+
+When a `OneOf` branch references a `ResultType` with `View("...")`, generated
+HTTP, gRPC, and JSON-RPC codecs and OpenAPI schemas honor that view. In gRPC
+services, `OneOf` branches may also use `ArrayOf` and `MapOf` collections.
 
 #### Maps
 
@@ -659,13 +713,13 @@ Errors can be defined at three levels:
 
 | Scope | Availability | Use Case |
 |-------|--------------|----------|
-| API-level | All services | Common errors (unauthorized, rate limited) |
+| API-level | Reusable definition; selected explicitly by a service or method | Common errors (unauthorized, rate limited) |
 | Service-level | All methods in service | Domain errors (not found, invalid state) |
 | Method-level | Single method only | Operation-specific errors |
 
 ### API-Level Errors
 
-Define once, use everywhere:
+Define once, select where returned:
 
 ```go
 var _ = API("myapi", func() {
@@ -685,6 +739,11 @@ var _ = API("myapi", func() {
         Response("unauthorized", CodeUnauthenticated)
         Response("rate_limited", CodeResourceExhausted)
     })
+})
+
+var _ = Service("users", func() {
+    // Select the API-level definition for this service.
+    Error("unauthorized")
 })
 ```
 
@@ -769,19 +828,26 @@ For errors needing additional context:
 
 ```go
 var ValidationError = Type("ValidationError", func() {
-    Field(1, "name", String, "Error name", func() {
-        Meta("struct:error:name")  // Required for custom error types
-    })
-    Field(2, "message", String, "Error message")
-    Field(3, "field", String, "Field that failed validation")
-    Field(4, "value", Any, "Invalid value provided")
-    Required("name", "message", "field")
+    Field(1, "message", String, "Error message")
+    Field(2, "field", String, "Field that failed validation")
+    Field(3, "value", Any, "Invalid value provided")
+    Required("message", "field")
 })
 
 Method("create", func() {
     Error("validation_error", ValidationError, "Input validation failed")
 })
 ```
+
+One named error does not need a discriminator field. When one type backs more
+than one named error, add `ErrorName("name", String, ...)`, make `name`
+required, and set it to the Goa error name before returning the value.
+
+Goa adds `Error`, `ErrorName`, and `GoaErrorName` methods only to the exact type
+passed to `Error`. Named types nested inside it remain ordinary types. If the
+exact type is also a payload or result, or uses `struct:pkg:path`, Goa emits it
+once and puts the error methods beside that declaration. `ErrorResult` remains
+Goa's built-in service error and is not emitted as an authored custom type.
 
 **See also:**
 - [Error Handling Guide](error-handling/) — Complete error handling patterns
@@ -908,6 +974,25 @@ Body(func() {
     Attribute("age:a")   // age attribute from "a" field in JSON
 })
 ```
+
+To map wire field names on a shared named object type for a specific HTTP
+service—including nested fields inside payloads, results, errors, arrays, maps,
+and unions—declare `BodyFieldName` inside the service's `HTTP` block:
+
+```go
+var _ = Service("billing", func() {
+    HTTP(func() {
+        BodyFieldName(Address, "postal_code:postalCode", "country_code:countryCode")
+    })
+    // methods using Address in payloads, results, or errors...
+})
+```
+
+### URL-Encoded Form Requests {#form-requests}
+
+Add `FormRequest()` in a method’s `HTTP` expression to generate `application/x-www-form-urlencoded` request codecs. The remaining body must be a nonempty object of primitive fields or primitive arrays. Existing `Param`, `Header`, and `Body` mappings still apply, including `Attribute("label:display_name", String)` for a different form key. Responses keep their existing encoding.
+
+[See the HTTP guide for a complete example, encoding rules, and deployment guidance.](http-guide/#form-requests)
 
 ---
 

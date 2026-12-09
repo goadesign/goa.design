@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: "プロダクション"
 linkTitle: "プロダクション"
-weight: 8
+weight: 70
 description: "Temporal による耐久性のあるワークフロー、UI へのイベントストリーミング、適応型レート制限、システムリマインダー。"
 llm_optimized: true
 aliases:
@@ -29,7 +30,7 @@ aliases:
 
 ### 概要
 
-`features/model/middleware` パッケージは、モデルクライアント境界に挿入する **AIMD（Additive Increase / Multiplicative Decrease）スタイルの適応型レートリミッター**を提供します。トークンコストを見積もり、キャパシティが利用可能になるまで呼び出し元をブロックし、プロバイダーからのレート制限シグナルに応じて tokens-per-minute バジェットを自動調整します。
+`features/model/middleware` package は、検証済み model client の下に置く **AIMD（Additive Increase / Multiplicative Decrease）スタイルの適応型 rate limiter** を提供します。provider に正確な input-token count を問い合わせ、その capacity が利用可能になるまで caller を block し、provider の throttling に応じて input-tokens-per-minute budget を調整します。token を推定せず、output quota は計量しません。
 
 ### AIMD 戦略
 
@@ -51,41 +52,38 @@ aliases:
 ```go
 import (
     "context"
-    "os"
 
-    "goa.design/goa-ai/features/model/openai"
     "goa.design/goa-ai/features/model/middleware"
     "goa.design/goa-ai/runtime/agent/runtime"
 )
 
 func main() {
     ctx := context.Background()
+    rt := runtime.New(runtimeStore) // host が所有する runtime storage
 
-    // Create the adaptive rate limiter
-    // Parameters: context, rmap (nil for local), key, initialTPM, maxTPM
-    limiter := middleware.NewAdaptiveRateLimiter(
-        ctx,
-        nil,     // nil = process-local limiter
-        "",      // key (unused when rmap is nil)
-        60000,   // initial tokens per minute
-        120000,  // maximum tokens per minute
-    )
-
-    // Create your underlying model client
-    modelClient, err := openai.New(openai.Options{
-        APIKey:       os.Getenv("OPENAI_API_KEY"),
-        DefaultModel: "gpt-5-mini",
-        HighModel:    "gpt-5",
-        SmallModel:   "gpt-5-nano",
+    // Vertex Gemini exposes the exact CountTokens operation required by the limiter.
+    modelClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
+        ProjectID:    "my-gcp-project",
+        Location:     "us-central1",
+        DefaultModel: "gemini-2.5-flash",
     })
     if err != nil {
         panic(err)
     }
 
-    // Wrap with rate limiting middleware
-    rateLimitedClient := limiter.Middleware()(modelClient)
+    limiter := middleware.NewAdaptiveRateLimiter(
+        ctx,
+        nil,     // process-local limiter
+        "",      // unused for a process-local limiter
+        60000,   // initial input tokens per minute
+        120000,  // maximum input tokens per minute
+    )
 
-    rt := runtime.New()
+    rateLimitedClient, err := limiter.Middleware()(modelClient)
+    if err != nil {
+        panic(err)
+    }
+
     if err := rt.RegisterModel("default", rateLimitedClient); err != nil {
         panic(err)
     }
@@ -108,59 +106,57 @@ func main() {
     ctx := context.Background()
 
     // Create a Pulse replicated map backed by Redis
-    rm, err := rmap.NewMap(ctx, "rate-limits", rmap.WithRedis(redisClient))
+    rm, err := rmap.Join(ctx, "rate-limits", redisClient)
     if err != nil {
         panic(err)
     }
+    defer rm.Close()
 
-    // Create cluster-aware limiter
-    // All processes sharing this map and key coordinate their budgets
     limiter := middleware.NewAdaptiveRateLimiter(
         ctx,
         rm,
-        "claude-sonnet",  // shared key for this model
+        "vertex:gemini",  // shared key for this model family
         60000,            // initial TPM
         120000,           // max TPM
     )
 
-    // Wrap your client as before
-    rateLimitedClient := limiter.Middleware()(bedrockClient)
+    rateLimitedClient, err := limiter.Middleware()(vertexClient)
+    if err != nil {
+        panic(err)
+    }
 }
 ```
 
-クラスタ対応制限を使うと:
+replicated-map の read／write が成功している間:
 - **バックオフがグローバルに伝播**: どれか 1 つのプロセスが `ErrRateLimited` を受けると、全プロセスがバジェットを減らします
 - **プロービングが協調される**: 成功リクエストが共有バジェットを増やします
 - **自動リコンシリエーション**: 外部変更を監視し、ローカルリミッターを更新します
 
-### トークン見積もり
+nil map または空 key を渡すと、意図して process-local limiter を作ります。両方を設定したものの shared key がなく、middleware が seed できない場合も process-local operation へ fallback します。startup 後に shared backoff／probe update が失敗しても model call 自体は失敗しません。その process は後続の replicated-map event で reconcile されるまで、local adaptive budget を使い続けます。cluster-wide coordination が必要なら Redis availability を監視してください。
 
-リミッターは単純なヒューリスティックでリクエストコストを見積もります:
-- テキストパートと文字列ツール結果の文字数を数える
-- おおよそ「3 文字 ≒ 1 トークン」でトークン数に換算する
-- システムプロンプトやプロバイダーオーバーヘッドとして 500 トークンのバッファを加算する
+### 正確な token count
 
-この見積もりは、過少カウントを避けるために意図的に保守的です。
+limiter は capacity を予約する前に、wrapped client の `CountTokens` operation を呼びます。`Exact=true` を要求し、推定はしません。
+
+Vertex Gemini は native count operation を公開します。Bedrock は対応箇所で Runtime `CountTokens` を使いますが、structured-output request と、別の AWS Mantle endpoint を必要とする Claude Opus 4.7、Sonnet 5、Mythos 5 などでは `model.ErrTokenCountingUnsupported` を返します。remote gateway が counting を保つのは `gateway.NewCountingRemoteClient` で構築した場合だけです。OpenAI には native token counter がありません。
+
+counting 非対応の client も wrap 自体は成功します。最初の `Complete` または `Stream` call が inference 前に `model.ErrTokenCountingUnsupported` を返します。
+
+limiter は成功した unary call または正常な stream end の後に上向き probe を行い、terminal `model.ErrRateLimited` の後に backoff します。terminal outcome に到達せず stream を開閉した場合は capacity を変更しません。
 
 ### ランタイムとの統合
 
 レート制限したクライアントを Goa-AI runtime に配線します。
 
 ```go
-// Create limiters for each model you use
-claudeLimiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 60000, 120000)
-gptLimiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 90000, 180000)
-
-// Wrap underlying clients
-claudeClient := claudeLimiter.Middleware()(bedrockClient)
-gptClient := gptLimiter.Middleware()(openaiClient)
-
-// Configure runtime with rate-limited clients
-rt := runtime.New(runtime.WithEngine(temporalEng))
-if err := rt.RegisterModel("claude", claudeClient); err != nil {
+vertexLimiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 60000, 120000)
+limitedVertex, err := vertexLimiter.Middleware()(vertexClient)
+if err != nil {
     panic(err)
 }
-if err := rt.RegisterModel("gpt-4", gptClient); err != nil {
+
+rt := runtime.New(runtimeStore, runtime.WithEngine(temporalEng))
+if err := rt.RegisterModel("gemini", limitedVertex); err != nil {
     panic(err)
 }
 ```
@@ -191,18 +187,7 @@ if err := rt.RegisterModel("gpt-4", gptClient); err != nil {
 
 ### 監視
 
-メトリクスとログでレートリミッターの挙動を追跡します。
-
-```go
-// The limiter logs backoff events at WARN level
-// Monitor for sustained throttling by tracking:
-// - Wait time distribution (how long requests queue)
-// - Backoff frequency (how often 429s occur)
-// - Current TPM vs. initial TPM
-
-// Example: export current capacity to Prometheus
-currentTPM := limiter.CurrentTPM()
-```
+wrapped client 周辺の telemetry で model-call latency と terminal `model.ErrRateLimited` error を測定します。replicated map を使う場合は Redis も監視します。shared-state initialization や update が失敗すると、middleware は意図して process-local budget で model call を続行するためです。
 
 ### ベストプラクティス
 
@@ -246,8 +231,8 @@ import (
 
 promptClient, err := clientmongo.New(clientmongo.Options{
     Client:     mongoClient,
-    Database:   "aura",
-    Collection: "prompt_overrides", // 任意（既定は prompt_overrides）
+    Database:   "assistant",
+    Collection: "prompt_overrides", // optional (default is prompt_overrides)
 })
 if err != nil {
     panic(err)
@@ -259,6 +244,7 @@ if err != nil {
 }
 
 rt := runtime.New(
+    runtimeStore,
     runtime.WithEngine(temporalEng),
     runtime.WithPromptStore(promptStore),
 )
@@ -266,20 +252,27 @@ rt := runtime.New(
 
 ### Override 解決順序とロールアウト
 
-override の優先順位は決定的です。
+override は、セッション ID が設定されている場合はリクエストのセッション ID と一致し、
+かつ override のすべてのラベルが同じ値でリクエストに含まれるときに適用されます。
+複数の override が適用される場合、ランタイムは次の順で 1 つを選びます。
 
-1. `session` スコープ
-2. `facility` スコープ
-3. `org` スコープ
-4. グローバルスコープ
-5. ベースライン spec（override が存在しない場合）
+1. セッション ID を持つ override が、セッションなしの override より優先される
+2. それ以外では、ラベルの多い override が優先される
+3. それ以外では、新しい override が優先される
+
+適用される override がない場合、ランタイムはベースライン spec を描画します。
+具体例は [プロンプト管理](../prompt-management/#concepts) を、必要な
+`goa.design/goa-ai` の固定バージョンは[バージョン要件](../prompt-management/#version-prerequisite)を参照してください。
 
 推奨ロールアウト手順:
 
 - まず新しいベースライン prompt spec を登録する
-- override は広いスコープ（`org`）から開始し、`facility`/`session` へ絞ってカナリア展開する
+- 次に `account=acme` のような 1 つのラベルだけの広いスコープで override を展開し、
+  カナリアとして `account=acme, region=eu` や特定セッションなどの狭いスコープを追加する
 - `prompt_rendered` イベントと `model.Request.PromptRefs` で実効バージョンを追跡する
-- 同一スコープにより新しい override を書く（またはスコープ固有 override を削除する）ことでロールバックする
+- 同じスコープにより新しい override を保存するか、そのスコープをちょうどリセットして、
+  より広い override またはベースラインが再び適用されるようにしてロールバックする。
+  リセットはそのスコープの override を完全に削除する
 
 ---
 
@@ -313,7 +306,7 @@ Temporal は Goa-AI エージェントに耐久実行を提供します。エー
 | ツール呼び出しがタイムアウト | run 失敗（または手動対処） | バックオフ付き自動リトライ |
 | レート制限（429） | run 失敗 | バックオフして自動リトライ |
 | ネットワーク分断 | 進捗が部分的に失われる | 再接続後に再開 |
-| run 中にデプロイ | 実行中 run が失敗 | ワーカーをドレインし、新ワーカーが再開 |
+| run 中にデプロイ | 実行中 run が失敗 | 既存 workflow は保持された互換 worker を使い続け、新規 workflow は昇格済み version を使う |
 
 ### インストール
 
@@ -348,7 +341,7 @@ Goa-AI は実行バックエンドを `Engine` インタフェースの背後に
 
 ```go
 // Default: no external dependencies
-rt := runtime.New()
+rt := runtime.New(storageinmem.New())
 ```
 
 **Temporal エンジン**（本番）:
@@ -356,24 +349,30 @@ rt := runtime.New()
 ```go
 import (
     runtimeTemporal "goa.design/goa-ai/runtime/agent/engine/temporal"
-    "go.temporal.io/sdk/client"
-
-    // 生成されたツール specs 集約。
-    // 生成パッケージは次を提供します: func Spec(tools.Ident) (*tools.ToolSpec, bool)
-    specs "<module>/gen/<service>/agents/<agent>/specs"
+    temporalclient "go.temporal.io/sdk/client"
+    "go.temporal.io/sdk/worker"
+    "go.temporal.io/sdk/workflow"
 )
 
+const releaseBuildID = "git-sha-or-image-digest"
+
 temporalEng, err := runtimeTemporal.NewWorker(runtimeTemporal.Options{
-    ClientOptions: &client.Options{
+    ClientOptions: &temporalclient.Options{
         HostPort:  "127.0.0.1:7233",
         Namespace: "default",
-        // 必須: goa-ai の workflow 境界コントラクトを強制します。
-        // Tool results and server-data cross workflow boundaries as canonical JSON bytes
-        // (for example api.ToolEvent payloads), not decoded planner.ToolResult values.
-        DataConverter: runtimeTemporal.NewAgentDataConverter(specs.Spec),
     },
     WorkerOptions: runtimeTemporal.WorkerOptions{
         TaskQueue: "orchestrator.chat",
+        Options: worker.Options{
+            DeploymentOptions: worker.DeploymentOptions{
+                UseVersioning: true,
+                Version: worker.WorkerDeploymentVersion{
+                    DeploymentName: "assistant",
+                    BuildID:        releaseBuildID,
+                },
+                DefaultVersioningBehavior: workflow.VersioningBehaviorPinned,
+            },
+        },
     },
 })
 if err != nil {
@@ -381,17 +380,69 @@ if err != nil {
 }
 defer temporalEng.Close()
 
-rt := runtime.New(runtime.WithEngine(temporalEng))
+rt := runtime.New(runtimeStore, runtime.WithEngine(temporalEng))
 ```
 
+### ランタイムストレージの所有者
+
+`runtime.New` には一つの `storage.Store` が必要です。プロダクションでは、一つのホストサービスがセッション状態、ランのメタデータ、継続用チェックポイント、変更不可の記録を格納するデータベースを所有します。エージェントワーカーは型付き API を通してそのサービスを呼び、自分で同じ collection に接続しません。
+
+プロダクトデータはプロダクトサービスが引き続き所有します。たとえば、別のサービスが Goa-AI のランタイムストアを所有していても、チャットサービスはトランスクリプト、評価、検索用フィールドを保持します。
+
+[Memory & Sessions](../memory-sessions/#store-lifecycle-changes-and-records-together)
+は storage contract 全体を定義しています。lifecycle change と record はまとめて
+保存し、完全に同じ retry には受理済みの結果を返します。新しい child には running
+の parent が必要です。保存済み event の JSON は厳密に検証し、キャンセル理由の
+由来も正確に保ちます。[Runtime](../runtime/#ensuring-a-final-record-and-its-delivery)
+は engine history が閉じた後に host が最終 run event を検証して配信する方法を
+定義します。各 worker で同じ規則を作り直さず、規則を所有する runtime store に
+実装してください。
+
+`session.Store` と `runlog.Store` からの変更は、storage 全体を協調して
+切り替える必要があります。新 runtime が書き込む前に、既存の run metadata、
+checkpoint、record が統合された `storage.Store` contract を満たしていなければ
+なりません。storage owner と、それを呼ぶすべての worker をまとめて deploy
+します。旧 split-store writer と新 integrated-store writer を同時に動かしては
+いけません。
+
+traffic のない状態で、temporary database job または pod から disposable migration
+program を実行します。この program は host application が所有し、通常 release には
+含めず、cutover の検証後に削除します。
+
+1. runtime database を backup し、writer がないことを確認します。
+2. verification mode で migration を実行し、拒否された record をすべて修正します。
+3. conversion を適用し、schema、index、session、run metadata、現在の形式の checkpoint、
+   immutable record を検証します。
+4. storage owner と全 worker をまとめて deploy し、migration program を削除します。
+
+この物理 storage の変換は suspension 形式を変換しません。保存済み work は別途、
+[現在の continuation contract](../runtime/#外部入力と-workflow-continuation)
+を満たす必要があります。完了済み history と保存済み tool result は保持してください。
+
+conversion 開始後の rollback は database 全体の restore です。partial conversion の
+database に旧 writer を接続してはいけません。
+
+`ClientOptions.DataConverter` を設定しないでください。Temporal engine は custom converter を拒否し、すべての worker と client が同じ永続 contract を使うよう Goa-AI の bounded converter を自ら install します。
+
+### Temporal payload contract
+
+workflow または activity の各 argument list には、encode 後の aggregate limit `engine.MaxPayloadBytes`（1 MiB）があります。converter は encode 前に、depth が 64 level を超える value graph または visited value が 100,000 を超える graph も拒否します。oversized data を truncate しません。
+
+`planner.ToolResult` は in-process value で、Temporal boundary を越えられません。workflow は代わりに正規 JSON byte を持つ `api.ToolEvent` を運びます。有効な tool result が 1 MiB を超え得る場合、tool executor は application-owned storage に保存し、型付き reference を返さなければなりません。runtime が黙って result を置き換えることはありません。
+
 ### Timing と Activity Retry
+
+Goa-AI は各 agent workflow を一度だけ開始します。以前の実行がすでに tool を
+呼んだり最終 record を保存したりしている可能性があるため、失敗後に workflow
+全体を最初から実行し直しません。耐久性は workflow history のリプレイと、
+planner、tool、hook、storage の各 activity の再試行によって実現します。
 
 DSL は semantic run budget、つまり run 全体にどれだけ時間を使えるか、planner attempt と tool attempt がどれだけ実行できるかを表します。
 
 ```go
 Agent("operator", "Production operations agent", func() {
     RunPolicy(func() {
-        DefaultCaps(MaxToolCalls(20), MaxConsecutiveFailedToolCalls(3))
+        DefaultCaps(MaxToolCalls(20), MaxRecoveryTurns(3))
         Timing(func() {
             Budget("5m")
             Plan("45s")
@@ -430,6 +481,74 @@ temporalEng, err := runtimeTemporal.NewWorker(runtimeTemporal.Options{
 ### ワーカーのセットアップ
 
 ワーカーは task queue をポーリングし、workflow/activity を実行します。登録された各エージェントに対してワーカーは自動的に開始されるため、ほとんどのケースで手動設定は不要です。
+
+### 透過的なロールアウト
+
+Temporal の durability と透過的な release は別の保証です。Temporal は workflow history を保存します。deployment は、その history が使われている間、互換性のある worker code と必要な downstream service を利用可能に保たなければなりません。
+
+上の設定は worker を [Temporal Worker Deployment Versioning](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning) に参加させます。`releaseBuildID` は 1 つの immutable binary または container image を識別しなければなりません。異なる workflow code に build ID を再利用したり、`latest` のような mutable tag を使ったりしないでください。
+
+worker version は次の順序で release します。
+
+1. 保持中の全 worker version と並べて新 worker を起動する。
+2. 新 process が readiness を通過し、Temporal への registration に成功するまで待つ。
+3. 新しい Worker Deployment Version を current にする。Temporal は新規 workflow をそこへ割り当て、既存 workflow は開始時の version に pinned されたままにする。
+4. worker process が API も提供する場合、通常の API traffic は current ready build だけへ route する。古い pod は Temporal 用に生かすが、新規 API request は送らない。API deployment を分ける設計も有効だが必須ではない。
+5. Temporal が drained と報告した後だけ古い version を削除する。pod が停止したことは、その code を必要とする workflow がない証明にはならない。
+
+受理されたユーザー入力は、それぞれ最上位の Goa-AI ワークフローを開始します。人間や外部からの入力が必要になると、Goa-AI は非公開のチェックポイントを保存して、そのワークフローを終了します。新しい回答や通常のクリーンアップのワークフローは、ワーカーのバージョンを明示的に指定しません。Temporal はワーカーへのディスパッチ時に current を選び、継続処理の準備時点では特定のバージョンを約束しません。その後の実行はワーカーに設定されたバージョニング動作に従います。上記の pinned 設定では、最初のワークフロータスク以降、実際の処理は割り当てられたバージョンに固定されます。復旧では、以前の明示的な実行先も含め、公開済みのリクエストと設定をそのまま再利用し、再試行で実行先を選び直しません。
+
+完了済みツールの入力と結果は、元のシリアライズされた形式のまま履歴の証拠として保持されます。その読み取りに現在の結果コーデックや完了済みツールの存続は必要ありません。一方、保留中の操作と保存済みチェックポイントでは、入力、結果、意味の契約に互換性が必要です。保留中の書き込みを別の意味で解釈したり、履歴を再構築するために完了済みの処理を繰り返したりしてはいけません。
+
+現在の runtime が受理するのは `goa-ai.run-suspension.v15` だけで、それ以前の形式は
+拒否します。互換性のない upgrade では、worker を重ねて動かすこの手順ではなく、
+以下の「生成 contract の変更」に従ってください。
+
+application の残りの部分も、同じ overlap 中に availability を保つ必要があります。
+
+- downstream Service には常に 1 つ以上の ready endpoint が必要です。readiness-gated rolling replacement を使います。`Recreate` rollout は gap を作ります。
+- downstream API は retained worker と current worker の両方からの call を受け付けなければなりません。
+- database migration は古い version が drained になるまで両 release を支える必要があります。古い code が schema を使わなくなる前に置き換えず、expand-then-contract sequence を使います。
+- 1 process が API traffic と Temporal work の両方を提供する場合、traffic selector は Temporal が retained worker へ到達する仕組みとは別に current build を識別しなければなりません。
+
+#### registry-backed tool provider
+
+Goa-AI tool provider も readiness-gated rolling replacement に対応します。同じ生成 schema と admission revision を持つ provider replica は同じ registry admission に参加し、overlap できます。どちらかが変わる場合、old admission が authority を持つ間、replacement provider は生存したまま registration を retry します。old provider は新しい call の claim を止め、受理済み work を確定し、lease を release してから new admission が実行可能になります。そのため、異なる 2 つの tool contract が同じ toolset を同時に提供することはありません。
+
+active toolset に healthy provider がないとき、有効な `CallTool` request は既存 execution deadline 内で待ちます。request publication は、call を append する同じ Redis operation で選択 provider を検証します。health check 後に old provider が draining を始めた場合、未 publish の call は deadline を延長せず replacement を選び直します。provider assignment が永久に固定されるのは publication 成功時だけです。caller cancellation が終了させるのはその transport attempt だけで、完全に同じ retry は未 publish call を続行できます。deadline expiry は通常の durable `call_not_admitted` decision を記録します。
+
+registry が所有するのは provider health であり deployment intent ではありません。rollout handoff と別の provider outage を区別できないため、同じ bounded wait が両方に適用されます。pod 名や version string を調べず、model に retry を求めません。この contract により、互換性のない provider generation の overlap を許さず、consumer は provider change に 1 つの rolling release policy を使えます。
+
+release 中も registry client、server、provider は互換 wire protocol を使う必要があります。envelope を互換性なく変更する必要がある場合、まず両形式を受理する code を release してください。registry は rolling overlap 中に protocol version を negotiate しません。
+
+Worker Deployment Versioning は workflow replay を保護します。dependency が利用不能、API が非互換、checkpoint が非互換な場合から workflow を保護するものではありません。
+
+#### 生成 contract の変更
+
+生成 agent、completion package、永続 runtime payload を互換性なく変更する場合、上記の mixed-version 手順を適用しません。全 agent と completion を再生成し、影響を受ける work を drain または停止して、runtime、worker、caller を 1 回の coordinated release で deploy します。Goa-AI は生成 runtime contract の dual-read mode を提供しません。
+
+プランナーが質問、確認、外部ツールの入力を待つときは、プロバイダーの
+`ModelToolCallID` を保持します。ワークフローは中断を保存する前に、別の
+`ToolCallID` を割り当てます。保存された回復状態には、入力を求めたときに
+提示した選択肢も含まれます。チェックポイント、ゲートウェイ、サービスワーカーの
+更新とロールバックの順序は、[v0.91.0 への更新手順](../provider-operations/#upgrade-v091)に従ってください。
+
+完了済みの履歴と保存されたツールの結果は保持します。物理ストレージの変換が
+必要な場合は、ホストが別途行います。
+
+#### release の検証
+
+次の check がすべて通るまで release を透過的とみなさないでください。
+
+- promotion 前に開始した workflow が元の build で完了する。
+- 新しい workflow が current build で開始して完了する。
+- promotion 前に作られた external-input request が、promotion 後に新しい workflow として正常に続行する。
+- API traffic が current ready build だけに到達する。
+- Temporal が drained と報告するまで old worker が ready のままである。
+- replacement 中、各 downstream Service に ready endpoint が残る。
+- observation window に新しい workflow failure、container restart、readiness gap がない。
+
+1 turn につき 1 workflow と cross-workflow event identity の contract は [External Input and Workflow Continuations](../runtime/#外部入力と-workflow-continuation) を参照してください。
 
 ### ベストプラクティス
 
@@ -494,7 +613,7 @@ case stream.PlannerThought:
 case stream.ToolStart:
     // e.Data.ToolCallID, e.Data.ToolName, e.Data.Payload
 case stream.ToolEnd:
-    // e.Data.Result, e.Data.Error, e.Data.ResultPreview
+    // e.Data.Result, e.Data.Failure, e.Data.ResultPreview
 case stream.ChildRunLinked:
     // e.Data.ToolName, e.Data.ToolCallID, e.Data.ChildRunID, e.Data.ChildAgentID
 case stream.RunStreamEnd:
@@ -504,32 +623,76 @@ case stream.RunStreamEnd:
 
 ### 例: SSE Sink
 
+HTTP ハンドラーで対象の実行へのアクセスを認可し、
+`Content-Type: text/event-stream` を設定してから、このシンクを使います。
+その実行に属する型付きランタイムイベントを渡してください。ランタイムの
+グローバルシンクはバックエンドに置きます。既定の Pulse サブスクライバーは
+JSON ペイロードを返すため、イベントの型に合わせて検証してから公開フィールドを
+選ぶか、`pulsestream.SubscriberOptions.Decoder` に信頼済みの型付きデコーダーを
+設定してください。
+
 ```go
+import (
+    "context"
+    "encoding/json"
+    "fmt"
+    "net/http"
+
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
 type SSESink struct {
     w http.ResponseWriter
 }
 
+type publicRunEvent struct {
+    Type       string `json:"type"`
+    RunID      string `json:"run_id"`
+    Text       string `json:"text,omitempty"`
+    ToolCallID string `json:"tool_call_id,omitempty"`
+    CallRunID  string `json:"call_run_id,omitempty"`
+    ToolName   string `json:"tool_name,omitempty"`
+    ChildRunID string `json:"child_run_id,omitempty"`
+    Status     string `json:"status,omitempty"`
+}
+
 func (s *SSESink) Send(ctx context.Context, event stream.Event) error {
+    if err := ctx.Err(); err != nil {
+        return err
+    }
+
+    public := publicRunEvent{Type: string(event.Type()), RunID: event.RunID()}
     switch e := event.(type) {
     case stream.AssistantReply:
-        fmt.Fprintf(s.w, "data: assistant: %s\n\n", e.Data.Text)
-    case stream.PlannerThought:
-        if e.Data.Note != "" {
-            fmt.Fprintf(s.w, "data: thinking: %s\n\n", e.Data.Note)
-        }
+        public.Text = e.Data.Text
     case stream.ToolStart:
-        fmt.Fprintf(s.w, "data: tool_start: %s\n\n", e.Data.ToolName)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
     case stream.ToolEnd:
-        fmt.Fprintf(s.w, "data: tool_end: %s status=%v\n\n",
-            e.Data.ToolName, e.Data.Error == nil)
+        public.ToolCallID = e.Data.ToolCallID
+        public.CallRunID = e.Data.CallRunID
+        public.ToolName = e.Data.ToolName
+        public.Status = "completed"
+        if e.Data.Failure != nil {
+            public.Status = "failed"
+        }
     case stream.ChildRunLinked:
-        fmt.Fprintf(s.w, "data: child_run_linked: %s child=%s\n\n",
-            e.Data.ToolName, e.Data.ChildRunID)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
+        public.ChildRunID = e.Data.ChildRunID
     case stream.RunStreamEnd:
-        fmt.Fprintf(s.w, "data: run_stream_end: %s\n\n", e.RunID())
+    default:
+        return nil
     }
-    s.w.(http.Flusher).Flush()
-    return nil
+
+    raw, err := json.Marshal(public)
+    if err != nil {
+        return fmt.Errorf("encode public event: %w", err)
+    }
+    if _, err := fmt.Fprintf(s.w, "data: %s\n\n", raw); err != nil {
+        return fmt.Errorf("write SSE event: %w", err)
+    }
+    return http.NewResponseController(s.w).Flush()
 }
 
 func (s *SSESink) Close(ctx context.Context) error {
@@ -539,7 +702,7 @@ func (s *SSESink) Close(ctx context.Context) error {
 
 ### セッションストリームの購読（Pulse）
 
-プロダクションでは UI はセッションストリーム（`session/<session_id>`）を購読し、`run_id` でフィルタして描画します。アクティブ run の `run_stream_end` を観測したら SSE/WebSocket を終了します。
+本番環境では、信頼済みホストが Redis Streams 上の Pulse などの共有バスからセッションストリーム (`session/<session_id>`) を読み取ります。`run_id` で絞り込み、選んだフィールドをアプリケーションの公開イベント契約を通じて UI に送ります。ホストが対象の実行の `run_stream_end` を受け取ったら、SSE または WebSocket の接続を閉じます。
 
 ### グローバルな Stream Sink
 
@@ -547,13 +710,15 @@ func (s *SSESink) Close(ctx context.Context) error {
 
 ```go
 rt := runtime.New(
-    runtime.WithStream(pulseSink), // or your custom sink
+    runtimeStore,
+    runtime.WithStream(pulseSink, stream.RuntimeHostProfile()),
 )
 ```
 
-runtime はデフォルトの `stream.Subscriber` をインストールします。これは:
-- hook イベントを `stream.Event` にマップし
-- **デフォルト `StreamProfile`**を使用して、アシスタント返信、プランナー思考、ツール start/update/end、await、usage、workflow、`child_run_linked`、および終端マーカー `run_stream_end` を出力します
+ランタイムはプロファイルを使って `stream.Subscriber` のイベントを選びます。
+`RuntimeHostProfile` には、信頼済みホスト向けの推論の逐次出力と、プロバイダーの
+メッセージがそのまま含まれます。ブラウザーへ送る前に、アプリケーションの公開用
+イベントに許可されたフィールドだけをコピーしてください。
 
 ### Stream Profile
 
@@ -561,23 +726,20 @@ runtime はデフォルトの `stream.Subscriber` をインストールします
 
 | プロファイル | 用途 | 含まれるイベント |
 |-------------|------|------------------|
-| `UserChatProfile()` | エンドユーザー向けチャット UI | アシスタント返信、ツール start/end、workflow 完了 |
+| `RuntimeHostProfile()` | 信頼済みのランタイムホスト | プロバイダーのメッセージを含む全イベント |
 | `AgentDebugProfile()` | 開発者デバッグ | プランナー思考を含むすべて |
 | `MetricsProfile()` | 観測性パイプライン | usage と workflow のみ |
 
 **組み込みプロファイルの使用:**
 
 ```go
-// User-facing chat: replies, tool status, completion
-profile := stream.UserChatProfile()
+// 信頼済みホスト向けのイベント。プロバイダーのメッセージを含む
+profile := stream.RuntimeHostProfile()
 
-// Debug view: everything including planner thoughts
-profile := stream.AgentDebugProfile()
-
-// Metrics pipeline: just usage and workflow events
-profile := stream.MetricsProfile()
-
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 **カスタムプロファイル:**
@@ -586,16 +748,17 @@ sub, _ := stream.NewSubscriberWithProfile(sink, profile)
 // Fine-grained control over which events to emit
 profile := stream.StreamProfile{
     Assistant:  true,
-    Thoughts:   false,  // Skip planner thinking
     ToolStart:  true,
     ToolUpdate: true,
     ToolEnd:    true,
-    Usage:      false,  // Skip usage events
     Workflow:   true,
     ChildRuns:  true,   // Include parent tool → child run links
 }
 
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 カスタムプロファイルは次のような場合に有用です:
@@ -616,22 +779,23 @@ Goa-AI は次を提供します:
 典型的な配線は次の通りです。
 
 ```go
-pulseClient := pulse.NewClient(redisClient)
-s, err := pulseSink.NewSink(pulseSink.Options{
+import (
+    pulsestream "goa.design/goa-ai/features/stream/pulse"
+    "goa.design/goa-ai/runtime/agent/runtime"
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
-    // Optional: override stream naming (defaults to `session/<SessionID>`).
-    StreamID: func(ev stream.Event) (string, error) {
-        if ev.SessionID() == "" {
-            return "", errors.New("missing session id")
-        }
-        return fmt.Sprintf("session/%s", ev.SessionID()), nil
-    },
 })
-if err != nil { log.Fatal(err) }
+if err != nil {
+    return err
+}
 
 rt := runtime.New(
+    runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(s),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 ```
 
@@ -926,7 +1090,3 @@ User: What should I do next?
 - トランスクリプト永続化のために [Memory & Sessions](./memory-sessions/) を読む
 - agent-as-tool パターンとして [Agent Composition](./agent-composition/) を読む
 - ツール実行モデルとして [Toolsets](./toolsets/) を読む
-
-
-
-

@@ -1,0 +1,124 @@
+/* Header banner and flex-column viewport sizing for /chorus/demo/ */
+body {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  overflow: hidden;
+}
+
+.app-shell {
+  flex: 1 1 0;
+  min-block-size: 0;
+  block-size: auto;
+}
+
+.stage-column,
+.plan-pane:not(.is-sheet),
+.plan-pane:not(.is-sheet) .plan-surface {
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+@media (min-width: 768px) {
+  .sidebar {
+    block-size: 100%;
+    min-block-size: 0;
+  }
+}
+
+.demo-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: safe center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 7px 16px;
+  background: var(--bg-elevated);
+  border-block-end: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.demo-banner-copy {
+  display: flex;
+  align-items: safe center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-inline-size: 0;
+  color: var(--text-secondary);
+}
+
+.demo-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.demo-banner-actions {
+  display: inline-flex;
+  align-items: safe center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.demo-link,
+.demo-cta,
+.demo-reset {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 24px;
+  min-block-size: 28px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.demo-link {
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.demo-link:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.demo-reset {
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.demo-reset:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.demo-cta {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border: 1px solid transparent;
+}
+
+.demo-cta:hover {
+  background: var(--accent-hover);
+}
+
+@media (max-width: 640px) {
+  .demo-banner-copy,
+  .demo-back-prefix {
+    display: none;
+  }
+}

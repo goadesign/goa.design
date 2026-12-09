@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: Guía gRPC
-weight: 5
-description: "Complete guide to gRPC transport in Goa - service design, streaming patterns, error handling, and Protocol Buffer integration."
+weight: 30
+description: "Mapeo de servicios y mensajes, RPCs unarios y en streaming, códigos de estado y Protocol Buffers generados."
 llm_optimized: true
 aliases:
 ---
@@ -36,6 +37,7 @@ El soporte gRPC de Goa incluye:
 | Bytes | bytes |
 | ArrayOf | repeated |
 | MapOf | map |
+| OneOf | oneof (incluidas ramas `ArrayOf` y `MapOf` envueltas en mensajes generados) |
 
 ---
 
@@ -338,11 +340,29 @@ func (s *chatService) Connect(ctx context.Context, stream chat.ConnectServerStre
 }
 ```
 
+### Actualizar clientes de streaming anteriores
+
+Los clientes de streaming generados por la versión actual de Goa identifican el protocolo en
+los metadatos de la solicitud y envían una envoltura tipada cuando un método
+tiene `Payload` y `StreamingPayload`. Un servidor puede aceptar temporalmente
+clientes generados por el protocolo anterior añadiendo estos metadatos al nivel
+de API, servicio o método:
+
+```go
+Meta("grpc:stream:compat", "v1")
+```
+
+Actualice primero los servidores, después los clientes y elimine los metadatos
+cuando todos los clientes usen el protocolo actual. Este modo de compatibilidad
+solo admite clientes anteriores cuyo payload único contiene valores primitivos
+o arreglos de valores primitivos; use el protocolo actual para payloads de
+objetos, mapas o uniones.
+
 ---
 
 ## Tratamiento de errores
 
-**Recapitulación del diseño**: Los errores se definen a nivel de diseño utilizando el DSL `Error` en el ámbito de la API, servicio o método. Ver [Referencia DSL: Tratamiento de errores](dsl-reference/#error-handling-design-level) para patrones de diseño. Esta sección cubre el mapeo de códigos de estado específico de gRPC.
+**Recapitulación del diseño**: Los errores se definen a nivel de diseño utilizando el DSL `Error` en el ámbito de la API, servicio o método. Ver [Referencia DSL: Tratamiento de errores](dsl-reference/#tratamiento-de-errores-nivel-de-diseño) para patrones de diseño. Esta sección cubre el mapeo de códigos de estado específico de gRPC.
 
 ### Códigos de Estado
 
@@ -419,6 +439,11 @@ func (s *users) CreateUser(ctx context.Context, p *users.CreateUserPayload) (*us
     return user, nil
 }
 ```
+
+Cuando un método de servicio devuelve un error no controlado que ya contiene un
+estado gRPC (por ejemplo, un error `codes.DeadlineExceeded` o `codes.Unavailable`
+ascendente), el servidor gRPC generado conserva ese código de estado y sus
+detalles de estado ordenados en lugar de sobrescribirlo con un fallo genérico `Unknown`.
 
 ---
 
@@ -542,7 +567,7 @@ var _ = Service("calculator", func() {
 ## Ver también
 
 - [Referencia DSL: Streaming](dsl-reference/#streaming) - Patrones de streaming a nivel de diseño
-- [Referencia DSL: Tratamiento de errores](dsl-reference/#error-handling-design-level) - Definiciones de errores a nivel de diseño
+- [Referencia DSL: Tratamiento de errores](dsl-reference/#tratamiento-de-errores-nivel-de-diseño) - Definiciones de errores a nivel de diseño
 - [Guía HTTP](http-guide/) - Características del transporte HTTP
 - [Guía de manejo de errores](error-handling/) - Patrones completos de manejo de errores
 - [Documentación de Clue](../3-ecosystem/clue/) - Interceptores gRPC para observabilidad

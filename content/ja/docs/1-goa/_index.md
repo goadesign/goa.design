@@ -1,129 +1,134 @@
 ---
-title: "ゴア・フレームワーク"
-linkTitle: "ゴア"
+title: "Goa：設計からサービスへ"
+linkTitle: "Goa"
 weight: 1
-description: "Go マイクロサービス向けのデザインファースト API 開発と自動コード生成。"
+description: "Go の API 契約を一度定義するだけで、HTTP・gRPC・JSON-RPC サーバー、型付きクライアント、バリデーション、OpenAPI 3 仕様を自動生成します。"
 llm_optimized: true
-content_scope: "Complete Goa Documentation"
-aliases:
 ---
 
-## 概要
+Goa は単一の型付き Go 契約から Go サービスの API を生成するフレームワークです。ペイロード、バリデーション制約、エラーマッピング、および HTTP・gRPC・JSON-RPC のトランスポート定義を `design/*.go` に記述すると、`goa gen` がトランスポート層、各種クライアント、OpenAPI / Protobuf 仕様を `gen/` にコンパイルします。開発者が書くのは、プレーンな Go インターフェースの背後にあるビジネスロジックだけです。
 
-Goa は Go でマイクロサービスを構築するためのデザインファーストのフレームワークです。Goa の強力な DSL を使って API を定義し、Goa が定型コード、ドキュメント、クライアントライブラリを生成します。
+- **5 分で始める：** **[動く HTTP サービスを構築する](quickstart/)**（`go install goa.design/goa/v3/cmd/goa@latest`、Go 1.27+ が必要）
+- **Claude Code・Codex・Cursor をお使いですか？** **[コーディングエージェントとの開発手順](../ai-development/)**（`npx skills add goadesign/goa --skill goa-service-designer`）へ進んでください
 
-### 主な機能
+{{< anchors "概要" "コーディングエージェントに役立つ理由" "goaの開発手順" >}}
 
-- **設計優先** — 実装コードを書く前に、強力な DSL を使って API を定義します。
-- **コード生成** — サーバー、クライアント、ドキュメントを自動生成します。
-- **型安全性** — 設計から実装までエンドツーエンドで型安全です。
-- **マルチトランスポート** — 1 つの設計から HTTP と gRPC をサポートします。
-- **バリデーション** — 設計に基づくリクエストバリデーションが組み込まれています。
-- **ドキュメント** — OpenAPI 仕様を自動生成します。
+## 1 つの契約から稼働するエンドポイントまで
 
-## Goa の仕組み
-
-Goa は API 設計と実装を分離する 3 フェーズのワークフローを採用しており、一貫性を保ちながら定型コードを削減します。
-
-{{< figure src="/images/diagrams/GoaWorkflow.svg" alt="Goa の 3 フェーズ・ワークフロー：Design → Generate → Implement" class="img-fluid" >}}
-
-### フェーズ 1: 設計（あなたが書く）
-
-設計フェーズでは、Go ファイル上の Goa DSL（通常は `design/` ディレクトリ）で API を定義します。
-
-- **型（Types）**: バリデーションルール付きのデータ構造を定義します。
-- **サービス（Services）**: 関連するメソッドをグループ化します。
-- **メソッド（Methods）**: ペイロードと結果を持つ操作を定義します。
-- **トランスポート（Transports）**: メソッドを HTTP エンドポイントや gRPC プロシージャへマッピングします。
-- **セキュリティ（Security）**: 認証・認可スキームを定義します。
-
-**あなたが作るもの**: API 仕様を Go コードとして表現した `design/*.go` ファイルです。
-
-### フェーズ 2: 生成（自動）
-
-`goa gen` を実行すると、定型コードをすべて自動生成します。
-
-```bash
-goa gen myservice/design
-```
-
-**Goa が作るもの**（`gen/` ディレクトリ配下）:
-
-- リクエストルーティングとバリデーションを備えたサーバースキャフォールド
-- 型安全なクライアントライブラリ
-- OpenAPI/Swagger 仕様
-- Protocol Buffer 定義（gRPC 用）
-- トランスポートのエンコーダー/デコーダー
-
-**重要**: `gen/` 配下のファイルは編集しないでください。`goa gen` を実行するたびに再生成されます。
-
-### フェーズ 3: 実装（あなたが書く）
-
-生成されたサービスインターフェイスを実装して、ビジネスロジックを書きます。
-
-```go
-// service.go - あなたが書く
-type helloService struct{}
-
-func (s *helloService) SayHello(ctx context.Context, p *hello.SayHelloPayload) (string, error) {
-    return fmt.Sprintf("Hello, %s!", p.Name), nil
-}
-```
-
-**あなたが作るもの**: 実際のビジネスロジックを含むサービス実装ファイルです。
-
-### 手書き vs 自動生成
-
-| あなたが書く | Goa が生成する |
-|-----------|---------------|
-| `design/*.go` — API 定義 | `gen/` — すべてのトランスポートコード |
-| `service.go` — ビジネスロジック | OpenAPI 仕様 |
-| `cmd/*/main.go` — サーバー起動 | Protocol Buffer 定義 |
-| テストとカスタムミドルウェア | リクエストバリデーション |
-
-## ドキュメントガイド
-
-| ガイド | 説明 | 〜トークン |
-|-------|-------------|---------|
-| [クイックスタート](quickstart/) | Goa をインストールして、最初のサービスを作成します。 | ~1,100 |
-| [DSL リファレンス](dsl-reference/) | Goa デザイン言語の完全なリファレンスです。 | ~2,900 |
-| [コード生成](code-generation/) | Goa のコード生成プロセスを理解します。 | ~2,100 |
-| [HTTP ガイド](http-guide/) | HTTP トランスポート機能、ルーティング、パターンを扱います。 | ~1,700 |
-| [gRPC ガイド](grpc-guide/) | gRPC トランスポート機能とストリーミングを扱います。 | ~1,800 |
-| [エラーハンドリング](error-handling/) | エラーの定義とハンドリングを扱います。 | ~1,800 |
-| [インターセプター](interceptors/) | インターセプターとミドルウェアのパターンを扱います。 | ~1,400 |
-| [プロダクション](production/) | 観測可能性、セキュリティ、デプロイメントを扱います。 | ~1,300 |
-
-**セクション合計:** ~14,500 トークン
-
-## クイック例
+### 1. 契約を設計する（`design/catalog.go`） {#phase-1-design-you-write}
 
 ```go
 package design
 
 import . "goa.design/goa/v3/dsl"
 
-var _ = Service("hello", func() {
-    Method("sayHello", func() {
-        Payload(String, "Name to greet")
-        Result(String, "Greeting message")
+var LookupPayload = Type("LookupPayload", func() {
+    Field(1, "sku", String, "Product SKU", func() {
+        Pattern("^[A-Z0-9-]+$")
+        Example("BOOK-1")
+    })
+    Required("sku")
+})
+
+var Product = Type("Product", func() {
+    Field(1, "sku", String, "Product SKU")
+    Field(2, "name", String, "Display name")
+    Field(3, "price_cents", Int, "Price in cents", func() { Minimum(0) })
+    Required("sku", "name", "price_cents")
+})
+
+var _ = Service("catalog", func() {
+    Error("not_found", ErrorResult, "SKU does not exist")
+
+    Method("lookup", func() {
+        Payload(LookupPayload)
+        Result(Product)
+        Error("not_found")
         HTTP(func() {
-            GET("/hello/{name}")
+            GET("/products/{sku}")
+            Response("not_found", StatusNotFound)
         })
     })
 })
 ```
 
-生成して実行します：
+*（同じメソッドから gRPC や JSON-RPC も公開する場合は、`GRPC(func() {})`（`protoc`、`protoc-gen-go`、`protoc-gen-go-grpc` と起動時の `--grpc-port 8081` が必要）または `JSONRPC(func() {})` を追加します。[gRPC ガイド](grpc-guide/)を参照してください。）*
+
+### 2. トランスポートとバリデーションを生成する（`gen/`） {#phase-2-generate-automated}
 
 ```bash
-goa gen hello/design
-goa example hello/design
-go run ./cmd/hello
+go mod init example.com/catalog
+go get goa.design/goa/v3@v3.36.0
+go mod tidy
+go run goa.design/goa/v3/cmd/goa gen example.com/catalog/design
+go run goa.design/goa/v3/cmd/goa example example.com/catalog/design
 ```
 
-## はじめに
+`goa gen` は `gen/`（Git にコミットし、手編集は禁止）に以下を出力します：ハンドラー実行前に不正な SKU を拒否するリクエストデコーダー、生成された Go のルーティングとバリデーションを備えた標準 `net/http` サーバー、型付き Go クライアントおよび CLI クライアント、`gen/http/openapi3.yaml` + `openapi3.2.yaml`、そしてサービスが実装する Go インターフェースです。
 
-[クイックスタート](quickstart/) ガイドで Goa をインストールし、最初のサービスを数分で構築しましょう。
+```go
+// gen/catalog/service.go — Code generated by goa, DO NOT EDIT.
+type Service interface {
+    Lookup(context.Context, *LookupPayload) (*Product, error)
+}
+```
 
-包括的な DSL カバーについては [DSL リファレンス](dsl-reference/) を参照してください。
+`goa example` は `cmd/catalog` の起動コードと `catalog.go` の雛形を初回のみ生成し、以降の編集内容を上書きしません。
+
+### 3. ビジネスロジックを実装して起動する（`catalog.go`） {#phase-3-implement-you-write}
+
+生成された `catalog.go` の雛形をハンドラー実装に置き換えます：
+
+```go
+package catalogapi
+
+import (
+    "context"
+    "fmt"
+
+    catalog "example.com/catalog/gen/catalog"
+)
+
+type catalogsrvc struct{}
+
+func NewCatalog() catalog.Service { return &catalogsrvc{} }
+
+func (s *catalogsrvc) Lookup(
+    ctx context.Context, p *catalog.LookupPayload,
+) (*catalog.Product, error) {
+    if p.Sku != "BOOK-1" {
+        return nil, catalog.MakeNotFound(
+            fmt.Errorf("unknown sku %q", p.Sku),
+        )
+    }
+    return &catalog.Product{
+        Sku: "BOOK-1", Name: "The Go Book", PriceCents: 3800,
+    }, nil
+}
+```
+
+残りの依存モジュールを取得してサーバーを起動し（`go mod tidy && go run ./cmd/catalog --http-port 8080`）、リクエストを送ります：
+
+```text
+$ curl -i http://localhost:8080/products/BOOK-1
+HTTP/1.1 200 OK
+{"sku":"BOOK-1","name":"The Go Book","price_cents":3800}
+```
+
+`design/catalog.go` のフィールドやメソッドを変更して `goa gen` を再実行すると、型が合わなくなったすべてのハンドラーと呼び出し元を Go コンパイラが即座に検出します。
+
+## 開発者が担う範囲と Goa が生成する範囲 {#whats-hand-written-vs-auto-generated}
+
+| 開発者とコーディングエージェントが管理（`design/`、`internal/`） | `goa gen` が自動生成（`gen/`、変更のたびに再生成） |
+| --- | --- |
+| `design/` 内のドメイン型、制約、トランスポートルート | Go の型、`Service` インターフェース、エンドポイントミドルウェアフック |
+| ビジネスルール、認可、永続化 | HTTP・gRPC・JSON-RPC のルーティング、コーデック、入力バリデーション |
+| 冪等性、データベーストランザクション、振る舞いのテスト | 型付き Go クライアント、CLI クライアント、OpenAPI 2/3/3.2、Protobuf 仕様 |
+
+生成されたバリデーションは、トランスポート境界で構造的な制約（`Required`、`Pattern`、`Minimum`、`Enum`）を強制します。認可、テナント境界の検査、ドメイン不変条件はサービス実装とテストで担保します。
+
+{{< anchors "ai機能を追加する" "ガイド" >}}
+
+## サービスを MCP サーバーや AI エージェントへ拡張する
+
+[Goa-AI](../2-goa-ai/) は同じ `design/*.go` ファイルを拡張し、`MCP(...)` サーバー宣言、`BindTo` で Goa メソッドにバインドされた型付き `Toolset`、構造化出力 `Completion`、そして Temporal 上で動く永続エージェントワークフローを追加できます。

@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: Guida gRPC
-weight: 5
-description: "Complete guide to gRPC transport in Goa - service design, streaming patterns, error handling, and Protocol Buffer integration."
+weight: 30
+description: "Mapping di servizi e messaggi, RPC unarie e in streaming, codici di stato e Protocol Buffers generati."
 llm_optimized: true
 aliases:
 ---
@@ -36,6 +37,7 @@ Il supporto gRPC di Goa include:
 | Bytes | bytes |
 | ArrayOf | ripetuto |
 | MapOf | map | map |
+| OneOf | oneof (inclusi i rami `ArrayOf` e `MapOf` racchiusi in messaggi generati) |
 
 ---
 
@@ -338,11 +340,29 @@ func (s *chatService) Connect(ctx context.Context, stream chat.ConnectServerStre
 }
 ```
 
+### Aggiornare i client di streaming precedenti
+
+I client di streaming generati dalle versioni correnti di Goa identificano il
+protocollo nei metadati della richiesta e inviano una busta tipizzata quando un
+metodo ha sia `Payload` sia `StreamingPayload`. Un server può accettare
+temporaneamente client generati dal protocollo precedente aggiungendo questi
+metadati a livello di API, servizio o metodo:
+
+```go
+Meta("grpc:stream:compat", "v1")
+```
+
+Aggiorna prima i server, poi i client, e rimuovi i metadati quando tutti i
+client usano il protocollo corrente. Questa modalità di compatibilità supporta
+solo client precedenti il cui payload singolo contiene valori primitivi o array
+di valori primitivi; usa il protocollo corrente per payload di oggetti, mappe o
+unioni.
+
 ---
 
 ## Gestione degli errori
 
-> **Ripresa della progettazione**: Gli errori sono definiti a livello di progetto usando il DSL `Error` a livello di API, servizio o metodo. Vedere [DSL Reference: Error Handling] (dsl-reference/#error-handling-design-level) per i modelli di progettazione. Questa sezione tratta la mappatura dei codici di stato specifici di gRPC.
+> **Ripresa della progettazione**: Gli errori sono definiti a livello di progetto usando il DSL `Error` a livello di API, servizio o metodo. Vedere [DSL Reference: Error Handling] (dsl-reference/#gestione-degli-errori-livello-di-progettazione) per i modelli di progettazione. Questa sezione tratta la mappatura dei codici di stato specifici di gRPC.
 
 ### Codici di stato
 
@@ -419,6 +439,11 @@ func (s *users) CreateUser(ctx context.Context, p *users.CreateUserPayload) (*us
     return user, nil
 }
 ```
+
+Quando un metodo di servizio restituisce un errore non gestito che contiene già uno
+stato gRPC (ad esempio, un errore upstream `codes.DeadlineExceeded` o
+`codes.Unavailable`), il server gRPC generato preserva tale codice di stato e i
+relativi dettagli ordinati invece di sovrascriverli con un errore generico `Unknown`.
 
 ---
 
@@ -542,7 +567,7 @@ var _ = Service("calculator", func() {
 ## Vedi anche
 
 - [DSL Reference: Streaming](dsl-reference/#streaming) - Modelli di streaming a livello di progettazione
-- [DSL Reference: Error Handling](dsl-reference/#error-handling-design-level) - Definizioni di errore a livello di progettazione
+- [DSL Reference: Error Handling](dsl-reference/#gestione-degli-errori-livello-di-progettazione) - Definizioni di errore a livello di progettazione
 - [Guida HTTP](http-guide/) - Caratteristiche del trasporto HTTP
 - [Guida alla gestione degli errori](error-handling/) - Modelli completi di gestione degli errori
 - [Documentazione Clue](../3-ecosystem/clue/) - Intercettori gRPC per l'osservabilità

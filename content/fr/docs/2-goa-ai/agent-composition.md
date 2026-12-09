@@ -1,6 +1,7 @@
 ---
+nav_group: guides
 title: Composition de l'agent
-weight: 5
+weight: 30
 description: "Learn how to compose agents using agent-as-tool patterns, run trees, and streaming topology."
 llm_optimized: true
 aliases:
@@ -87,10 +88,11 @@ import (
     planner "example.com/tutorial/gen/orchestrator/agents/planner"
     orchestrator "example.com/tutorial/gen/orchestrator/agents/orchestrator"
     "goa.design/goa-ai/runtime/agent/runtime"
+    storageinmem "goa.design/goa-ai/runtime/agent/storage/inmem"
 )
 
 func main() {
-    rt := runtime.New()
+    rt := runtime.New(storageinmem.New())
     ctx := context.Background()
     
     // Register planning agent
@@ -122,6 +124,110 @@ func main() {
 
 ---
 
+## Définitions d'agent générées
+
+La génération de code produit une seule `AgentDefinition` immuable pour chaque
+agent. Cette définition contient le nom du workflow, la file de tâches par
+défaut, les contrats des outils, les labels obligatoires, la politique de
+complétion et les définitions de tous les agents enfants accessibles par des
+outils fournis par des agents.
+
+Les appelants et les helpers générés pour enregistrer les workers utilisent la
+même définition. Le code écrit à la main fournit le planificateur, les
+exécuteurs d'outils et les réglages des activités ; il ne doit pas répéter la
+route, la file, l'identifiant d'un agent enfant, les contrats de ses outils ni
+les labels obligatoires. Ainsi, l'appelant et le worker interprètent la
+conception de la même manière. Une exécution donnée peut choisir une autre file
+avec `WithTaskQueue`.
+
+---
+
+## Agents configurés dynamiquement {#dynamic-agent-tools}
+
+Une configuration d'agent sauvegardée peut devenir un outil sans enregistrer un
+nouveau worker pour chaque configuration. Le registre conserve le contrat de
+l'outil, l'identifiant d'un exécuteur existant et une référence immuable à la
+configuration. Le runtime lance cet exécuteur comme workflow enfant, avec suivi
+de progression, annulation et demandes de saisie humaine.
+
+### Enregistrer une configuration sauvegardée
+
+Chaque `genregistry.ToolSchema` doit déclarer `ConsumerContract.Kind: "agent"`,
+un contrat complet d'entrée et de résultat, ainsi qu'un `AgentToolTarget` :
+
+```go
+&genregistry.AgentToolTarget{
+    Executor:      "generic.agent",
+    Workflow:      "generic.workflow",
+    Queue:         "generic.queue",
+    Configuration: "support/revisions/7",
+}
+```
+
+L'application gère le prompt, le choix du modèle et la politique des outils
+référencés. Conservez cette révision jusqu'à la préparation des enfants des
+appels acceptés. Le modèle fournit les arguments métier ; il ne choisit ni le
+worker ni la révision.
+
+Enregistrez les déclarations complètes avec le client généré du registre :
+
+```go
+registered, err := registryClient.RegisterAgentToolset(ctx,
+    &genregistry.AgentToolsetDeclaration{
+        Name:  "support",
+        Tools: declarations,
+    },
+)
+if err != nil {
+    return err
+}
+```
+
+Répéter un enregistrement actif identique réussit. Pour le modifier, fournissez
+le `registered.RegistrationToken` actuel dans `ExpectedRegistrationToken` de
+`*genregistry.ReplaceAgentToolsetPayload`. Un jeton périmé renvoie
+`admission_conflict`. `Unregister` retire la déclaration de la découverte ;
+`ReplaceAgentToolset` peut la réactiver avec son jeton actuel.
+
+Ces outils natifs d'agents n'ont besoin ni d'un bail de fournisseur Pulse ni d'un
+ping de santé. L'enregistrement ne démarre ni ne déploie le worker. `CallTool` et
+`CallResolvedTool` refusent ces outils : le runtime consommateur lance le workflow
+enfant. Les enregistrements de services et d'agents natifs ne peuvent pas se
+remplacer mutuellement.
+
+### Préparer l'enfant sur un worker autorisé
+
+Enregistrez `AgentToolResolver` sur le worker fournisseur avant de sceller le runtime ou
+de soumettre du travail. Sa signature est `func(context.Context,
+genregistry.ExecutionInvocation, string, *runtime.ToolCall)
+(*runtime.AgentToolConfiguration, error)`. Il reçoit l’invocation originale, la
+référence immuable et l’appel validé. Il renvoie `History` obligatoire, étiquettes,
+politique et, éventuellement, métadonnées et références de prompts.
+
+```go
+configuration := &runtime.AgentToolConfiguration{
+    History: runtime.LiteralAgentHistory(messages),
+    Labels: labels,
+    Policy: policy,
+}
+```
+
+Consultez [Opérations exécutées par le fournisseur](../provider-operations/) pour les démarrages, la configuration, les résultats typés et la mise à niveau.
+
+### Renvoyer le résultat sélectionné
+
+`planner.PlanInput.ParentTool` et `planner.PlanResumeInput.ParentTool` portent le
+contrat de résultat sélectionné pour la délégation et les opérations directes. Le
+planificateur renvoie `planner.FinalToolResult` conforme au contrat ; du texte seul est
+refusé. Utilisez `FinalToolResult` pour le résultat typé et `Final` pour le texte.
+Consultez les événements paginés seulement pour l’historique de diagnostic.
+
+### Mettre à niveau avant de publier
+
+Consultez [Opérations exécutées par le fournisseur](../provider-operations/) pour les démarrages, la configuration, les résultats typés et la mise à niveau.
+
+---
+
 ## Passthrough : Transfert d'outils déterministe
 
 Pour les outils exportés qui doivent contourner entièrement le planificateur et passer directement à une méthode de service, utilisez `Passthrough`. Ceci est utile lorsque :
@@ -138,7 +244,7 @@ Pour les outils exportés qui doivent contourner entièrement le planificateur e
 | Outils de journalisation/audit | ✓ | | Outils nécessitant un raisonnement LLM
 | Outils nécessitant un raisonnement LLM | | ✓ | | Outils nécessitant un raisonnement LLM | ✓ | | Outils nécessitant un raisonnement LLM
 | Outils nécessitant un raisonnement LLM
-| Outils pouvant nécessiter des tentatives avec indices | | ✓ |
+| Outils dont l'échec peut permettre une correction | | ✓ |
 
 ### Déclaration DSL
 
@@ -186,7 +292,7 @@ Goa-AI modélise l'exécution comme un **arbre d'exécutions et d'outils** :
 - **Run** - une exécution d'un agent :
   - Identifié par un `RunID`
   - Décrit par `run.Context` (RunID, SessionID, TurnID, labels, caps)
-  - Suivi durable via `runlog.Store` (journal append-only; pagination par curseur)
+  - Le `storage.Store` fourni par l’application enregistre durablement l’état de l’exécution et ses enregistrements immuables dans la même opération
 
 - **Session** - une conversation ou un flux de travail couvrant une ou plusieurs exécutions :
   - `SessionID` regroupe des runs liés (par exemple, chat multi-tours)
@@ -201,6 +307,31 @@ Le moteur d'exécution maintient cette arborescence à l'aide de :
 
 - `run.Handle` - une poignée légère avec `RunID`, `AgentID`, `ParentRunID`, `ParentToolCallID`
 - Les agents en tant qu'outils et les enregistrements de jeux d'outils qui **créent toujours de véritables exécutions enfant** pour les agents imbriqués (pas de hacks cachés en ligne)
+
+Avant l’exécution d’un planificateur enfant, `storage.Store.StartChildRun`
+enregistre ensemble le lien vers le parent, les métadonnées de l’enfant et son
+premier enregistrement. Pour un parent sans session, `StartOneShotChildRun`
+effectue la même opération sans inventer de session. Le premier appel exige que
+le parent existe, soit sans session et encore actif. Une nouvelle tentative
+exacte reste valide après la fin du parent, car le lien est déjà enregistré ;
+une tentative modifiée ou un nouvel enfant après cette fin est refusé.
+
+Si l’enregistrement de l’outil parent rend un prompt pour l’enfant, le runtime
+prépare ce prompt dans une activité avant de démarrer le workflow enfant.
+L’activité renvoie exactement un succès ou un échec. Le succès contient
+uniquement les messages exacts et les événements de rendu enregistrés dans
+l’historique du workflow. Le workflow déduit l’identité de l’exécution enfant,
+de la session, du parent, de l’outil et des étiquettes depuis l’appel d’outil
+original déjà enregistré, au lieu d’accepter cette identité depuis l’activité.
+Le replay utilise donc le texte d’origine et ne lit jamais une version plus
+récente du prompt dans le stockage.
+
+Les identifiants des workflows enfants Temporal sont dérivés de manière déterministe à partir
+de l'identifiant d'exécution parent et de l'identifiant exact d'appel d'outil du runtime
+(`NestedRunIDForToolCall`) sous la forme d'une empreinte SHA-256 hexadécimale de longueur fixe
+de 64 caractères. Cela permet de distinguer les appels parallèles au même agent imbriqué tout en
+limitant la longueur de l'identifiant de workflow le long de chaînes d'agents profondément imbriquées ;
+une version qui modifie cette dérivation n'est pas compatible avec les workflows enfants déjà en cours.
 
 ---
 
@@ -227,7 +358,7 @@ Ce `RunLink` permet :
 
 ## Flux détenu par la session
 
-Goa-AI publie les événements `stream.Event` dans un unique **flux détenu par la session** :
+Goa-AI publie les événements `stream.Event` pour l’hôte de l’application dans un unique **flux détenu par la session** :
 
 - `session/<session_id>`
 
@@ -236,49 +367,37 @@ Ce flux contient les événements pour toutes les exécutions de la session, y c
 - `child_run_linked` : relie un appel d’outil parent (`tool_call_id`) à l’exécution enfant (`child_run_id`)
 - `run_stream_end` : marqueur explicite signifiant « plus aucun événement visible ne sera émis pour cette exécution »
 
-Les consommateurs s’abonnent **une fois par session** et ferment SSE/WebSocket lorsqu’ils observent `run_stream_end` pour le `run_id` actif.
+Configurez `stream.RuntimeHostProfile()` côté producteur avec `runtime.WithStream`.
+L’hôte de confiance s’abonne à `session/<session_id>` et envoie ses propres
+événements publics au navigateur. Il ferme la connexion au navigateur lorsqu’il
+reçoit `run_stream_end` pour l’exécution active.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt, ok := <-events:
-        if !ok {
-            return
-        }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+Pour arrêter un abonnement Pulse, annulez son contexte parent et continuez
+à lire les deux canaux jusqu’à leur fermeture. Signalez les erreurs reçues
+pendant la fermeture. Consultez l’[exemple d’abonnement Pulse](../runtime/#consommation-dun-flux-de-session-pulse).
 
 ---
 
 ## Profils de flux
 
-`stream.StreamProfile` décrit quels types d’événements sont émis pour une audience.
+`stream.StreamProfile` sélectionne les types d’événements transmis au récepteur.
 
 ### Structure StreamProfile
 
 ```go
 type StreamProfile struct {
     Assistant          bool // assistant_reply
+    AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
+    PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -293,34 +412,35 @@ type StreamProfile struct {
 
 Goa-AI fournit des profils intégrés pour les cas d’utilisation courants :
 
-- `stream.DefaultProfile()` émet tous les types d’événements.
-- `stream.UserChatProfile()` convient aux interfaces utilisateur finales.
-- `stream.AgentDebugProfile()` convient aux vues de débogage/développeur.
-- `stream.MetricsProfile()` n’émet que `Usage` et `Workflow`.
+- `stream.RuntimeHostProfile()` alimente un hôte de confiance qui conserve, rejoue ou présente l’activité de l’agent.
+- `stream.AgentDebugProfile()` transmet les mêmes événements privés à des outils de diagnostic à accès restreint.
+- `stream.MetricsProfile()` émet uniquement les événements `Usage` et `Workflow` pour la télémétrie.
+
+L’hôte crée ses propres événements publics à partir des champs autorisés pour
+le navigateur. Il peut, par exemple, publier le texte des réponses et les liens
+vers les exécutions enfants. Les messages exacts d’`AssistantTurn` peuvent
+contenir des données privées du fournisseur même si `Thoughts` est désactivé.
 
 Dans le modèle de streaming détenu par la session, il n’y a pas de souscriptions séparées pour les exécutions enfants. `child_run_linked` sert à construire l’arbre d’exécution et à attacher les événements à la bonne carte tout en consommant un seul flux `session/<session_id>`.
 
 ### Câblage des profils aux abonnés
 
-Appliquer des profils lors de la création d'abonnés à des flux :
+Passez un récepteur et un profil explicite à `stream.NewSubscriber`.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -331,45 +451,76 @@ if err != nil {
 Pour des besoins spécifiques, créez des profils personnalisés en définissant des champs individuels :
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// Activité des outils, état du workflow et liens vers les exécutions enfants.
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// Exclure les événements d’utilisation du récepteur d’un hôte de confiance.
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### Lignes directrices pour la sélection des profils
 
-| Audience | Profil recommandé | Justification |
+| Audience | Événements ou profil | Justification |
 |----------|------------------|---------------|
-| UI chat utilisateur final | `UserChatProfile()` | Structure épurée avec des cartes d'agents imbriquées |
+| UI chat utilisateur final | Événements publics de l’application | Affiche les réponses et les cartes d’agents à partir des champs retenus |
 | Console d'administration/débogage | `AgentDebugProfile()` | Visibilité complète des outils, attentes et phases |
 | Métriques/facturation | `MetricsProfile()` | Événements minimaux pour l'agrégation |
-| Audit | `DefaultProfile()` | Enregistrement complet avec champs de corrélation par exécution |
-| Tableaux de bord en temps réel | Personnalisé (workflow + usage) | Suivi de l'état et des coûts uniquement |
+| Journal d’audit de confiance | `RuntimeHostProfile()` | Corrèle les événements par exécution avec un accès restreint |
+| Tableaux de bord en temps réel | `MetricsProfile()` | Suivi de l’état et des coûts |
 
-Les applications choisissent le profil lors du câblage des puits et des ponts (par exemple, Pulse, SSE, WebSocket) :
-- Les interfaces de dialogue en ligne restent propres et structurées (cartes imbriquées pilotées par `child_run_linked`)
-- Les consoles de débogage peuvent voir le détail complet dans le même flux de session
-- Les pipelines de métrologie voient juste assez pour agréger l'utilisation et les statuts
+---
+
+## Erreurs de validation et récupération
+
+Les appels d'outils du modèle qui ne respectent pas le schéma n'entrent pas
+dans le mécanisme de récupération. Le client de modèle validé les refuse sous
+la forme `model.OutputValidationError`, puis le planificateur ou le runtime
+renvoie `planner.OutputContractError` avant l'exécution de tout exécuteur ou
+code de service. Pour les appels créés par le planificateur avec
+`planner.NewToolRequest`, les erreurs d'encodage sont renvoyées directement au
+code du planificateur.
+
+### Origine des informations de récupération
+
+Un `ToolFailure` ne peut apparaître qu'après qu'un appel produit par le modèle
+a réussi la validation et que le runtime l'a admis. Son exécuteur ou la
+frontière du domaine peut alors renvoyer un échec récupérable accompagné de
+problèmes de champs structurés. Lorsque cet échec sélectionne
+`RecoveryCorrectCall`, le runtime fournit au tour suivant du planificateur
+l'entrée originale produite par le modèle et l'exemple généré. Un appel qui ne
+provient pas du modèle ne peut pas demander la correction du même appel.
+
+### Conséquences pratiques
+
+- Les interfaces utilisateur peuvent afficher les problèmes de champs et les
+  exemples provenant des échecs récupérables admis.
+- Les planificateurs peuvent poser une question ciblée et effectuer un appel
+  corrigé lorsque `RecoveryCorrectCall` l'autorise.
+
+L’hôte applique le profil à son récepteur et convertit les informations de
+récupération admises en événements d’interface propres à l’application.
 
 ---
 
 ## Concevoir des interfaces utilisateur avec des arbres d'exécution
 
-Étant donné l'arbre d'exécution + le modèle de flux, une interface utilisateur de chat typique peut.. :
+Les identifiants et les liens permettent de présenter l’arbre d’exécution dans une interface de chat.
 
-1. S’abonner au flux de session (`session/<session_id>`) avec un profil chat utilisateur.
-2. Suivre l’exécution active (`active_run_id`) et rendre :
+1. S’abonner à `session/<session_id>` depuis l’hôte de confiance et envoyer
+   au navigateur les événements publics de l’application.
+2. Suivre l’exécution active (`active_run_id`) et créer les événements publics à partir de :
    - Réponses de l’assistant (`assistant_reply`)
    - Cycle de vie des outils (`tool_start`/`tool_update`/`tool_end`)
    - Liens d’exécutions enfants (`child_run_linked`) comme **cartes d’agent** imbriquées par `child_run_id`

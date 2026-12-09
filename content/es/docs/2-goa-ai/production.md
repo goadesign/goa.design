@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: "Producción"
 linkTitle: "Producción"
-weight: 8
+weight: 70
 description: "Configura Temporal para workflows duraderos, transmite eventos a las UIs, aplica limitación de tasa adaptativa y utiliza recordatorios del sistema."
 llm_optimized: true
 aliases:
@@ -29,7 +30,11 @@ Todos los proveedores de modelos aplican límites de tasa. Supéralos y tus peti
 
 ### Visión general
 
-El paquete `features/model/middleware` proporciona un **limitador de tasa adaptativo estilo AIMD** que se sitúa en la frontera del cliente de modelo. Estima el coste en tokens, bloquea a los llamadores hasta que hay capacidad disponible y ajusta automáticamente su presupuesto de tokens por minuto en respuesta a las señales de limitación de tasa de los proveedores.
+El paquete `features/model/middleware` proporciona un **limitador de tasa
+adaptativo estilo AIMD** bajo el cliente de modelo validado. Pide al proveedor
+el recuento exacto de tokens de entrada, bloquea a los llamadores hasta que haya
+capacidad y ajusta su presupuesto de tokens de entrada por minuto cuando el
+proveedor limita el tráfico. Nunca estima tokens ni mide cuotas de salida.
 
 ### Estrategia AIMD
 
@@ -51,41 +56,31 @@ Crea un único limitador por proceso y envuelve tu cliente de modelo:
 ```go
 import (
     "context"
-    "os"
 
-    "goa.design/goa-ai/features/model/openai"
     "goa.design/goa-ai/features/model/middleware"
     "goa.design/goa-ai/runtime/agent/runtime"
 )
 
 func main() {
     ctx := context.Background()
+    rt := runtime.New(runtimeStore) // almacenamiento del runtime propiedad del host
 
-    // Crea el limitador de tasa adaptativo
-    // Parámetros: context, rmap (nil para local), key, initialTPM, maxTPM
-    limiter := middleware.NewAdaptiveRateLimiter(
-        ctx,
-        nil,     // nil = limitador local al proceso
-        "",      // clave (no utilizada cuando rmap es nil)
-        60000,   // tokens por minuto iniciales
-        120000,  // máximo de tokens por minuto
-    )
-
-    // Crea tu cliente de modelo subyacente
-    modelClient, err := openai.New(openai.Options{
-        APIKey:       os.Getenv("OPENAI_API_KEY"),
-        DefaultModel: "gpt-5-mini",
-        HighModel:    "gpt-5",
-        SmallModel:   "gpt-5-nano",
+    // Vertex Gemini proporciona el recuento exacto que exige el limitador.
+    modelClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
+        ProjectID:    "my-gcp-project",
+        Location:     "us-central1",
+        DefaultModel: "gemini-2.5-flash",
     })
     if err != nil {
         panic(err)
     }
 
-    // Envuelve con el middleware de limitación de tasa
-    rateLimitedClient := limiter.Middleware()(modelClient)
+    limiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 60000, 120000)
+    rateLimitedClient, err := limiter.Middleware()(modelClient)
+    if err != nil {
+        panic(err)
+    }
 
-    rt := runtime.New()
     if err := rt.RegisterModel("default", rateLimitedClient); err != nil {
         panic(err)
     }
@@ -108,59 +103,65 @@ func main() {
     ctx := context.Background()
 
     // Crea un mapa replicado de Pulse respaldado por Redis
-    rm, err := rmap.NewMap(ctx, "rate-limits", rmap.WithRedis(redisClient))
+    rm, err := rmap.Join(ctx, "rate-limits", redisClient)
     if err != nil {
         panic(err)
     }
+    defer rm.Close()
 
     // Crea un limitador consciente del clúster
     // Todos los procesos que compartan este mapa y clave coordinan sus presupuestos
     limiter := middleware.NewAdaptiveRateLimiter(
         ctx,
         rm,
-        "claude-sonnet",  // clave compartida para este modelo
+        "vertex:gemini",  // clave compartida para esta familia de modelos
         60000,            // TPM inicial
         120000,           // TPM máximo
     )
 
     // Envuelve tu cliente como antes
-    rateLimitedClient := limiter.Middleware()(bedrockClient)
+    rateLimitedClient, err := limiter.Middleware()(vertexClient)
+    if err != nil {
+        panic(err)
+    }
 }
 ```
 
-Cuando se utiliza limitación consciente del clúster:
+Mientras las lecturas y escrituras del mapa replicado funcionen:
 - **El backoff se propaga globalmente**: cuando cualquier proceso recibe `ErrRateLimited`, todos los procesos reducen su presupuesto
 - **El sondeo se coordina**: las peticiones exitosas incrementan el presupuesto compartido
 - **Reconciliación automática**: los procesos vigilan los cambios externos y actualizan sus limitadores locales
 
-### Estimación de tokens
+Un mapa nulo o una clave vacía crea deliberadamente un limitador local al
+proceso. Si el estado compartido no se puede iniciar o actualizar, las llamadas
+al modelo siguen usando el presupuesto adaptativo local hasta que un evento
+posterior del mapa vuelva a sincronizarlo. Supervisa Redis cuando necesites
+coordinación entre procesos.
 
-El limitador estima el coste de la petición mediante una heurística simple:
-- Cuenta los caracteres en las partes de texto y en los resultados de herramientas de tipo cadena
-- Convierte a tokens usando ~3 caracteres por token
-- Añade un búfer de 500 tokens para prompts de sistema y sobrecostes del proveedor
+### Recuento exacto de tokens
 
-Esta estimación es intencionadamente conservadora para evitar subestimar.
+El limitador llama a `CountTokens` en el cliente envuelto antes de reservar
+capacidad. Exige `Exact=true` y nunca estima.
+
+Vertex Gemini proporciona una operación nativa. Bedrock devuelve
+`model.ErrTokenCountingUnsupported` cuando no puede contar exactamente, y
+OpenAI no ofrece un contador nativo. Envolver un cliente sin soporte funciona,
+pero su primera llamada `Complete` o `Stream` devuelve ese error antes de la
+inferencia.
 
 ### Integración con el runtime
 
 Conecta los clientes con tasa limitada al runtime de Goa-AI:
 
 ```go
-// Crea limitadores para cada modelo que utilices
-claudeLimiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 60000, 120000)
-gptLimiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 90000, 180000)
-
-// Envuelve los clientes subyacentes
-claudeClient := claudeLimiter.Middleware()(bedrockClient)
-gptClient := gptLimiter.Middleware()(openaiClient)
-
-// Configura el runtime con clientes con tasa limitada
-rt := runtime.New(runtime.WithEngine(temporalEng))
-if err := rt.RegisterModel("claude", claudeClient); err != nil {
+vertexLimiter := middleware.NewAdaptiveRateLimiter(ctx, nil, "", 60000, 120000)
+limitedVertex, err := vertexLimiter.Middleware()(vertexClient)
+if err != nil {
     panic(err)
 }
-if err := rt.RegisterModel("gpt-4", gptClient); err != nil {
+
+rt := runtime.New(runtimeStore, runtime.WithEngine(temporalEng))
+if err := rt.RegisterModel("gemini", limitedVertex); err != nil {
     panic(err)
 }
 ```
@@ -191,18 +192,9 @@ if err := rt.RegisterModel("gpt-4", gptClient); err != nil {
 
 ### Monitorización
 
-Sigue el comportamiento del limitador de tasa con métricas y logs:
-
-```go
-// El limitador registra los eventos de backoff en nivel WARN
-// Monitoriza el estrangulamiento sostenido siguiendo:
-// - Distribución del tiempo de espera (cuánto se encolan las peticiones)
-// - Frecuencia de backoff (con qué frecuencia ocurren los 429)
-// - TPM actual vs. TPM inicial
-
-// Ejemplo: exporta la capacidad actual a Prometheus
-currentTPM := limiter.CurrentTPM()
-```
+Mide la latencia de las llamadas al modelo y los errores terminales
+`model.ErrRateLimited` en la telemetría del cliente envuelto. Supervisa también
+Redis cuando uses un mapa replicado.
 
 ### Buenas prácticas
 
@@ -246,8 +238,8 @@ import (
 
 promptClient, err := clientmongo.New(clientmongo.Options{
     Client:     mongoClient,
-    Database:   "aura",
-    Collection: "prompt_overrides", // opcional (por defecto: prompt_overrides)
+    Database:   "assistant",
+    Collection: "prompt_overrides", // optional (default is prompt_overrides)
 })
 if err != nil {
     panic(err)
@@ -259,6 +251,7 @@ if err != nil {
 }
 
 rt := runtime.New(
+    runtimeStore,
     runtime.WithEngine(temporalEng),
     runtime.WithPromptStore(promptStore),
 )
@@ -266,20 +259,31 @@ rt := runtime.New(
 
 ### Resolución de overrides y despliegue progresivo
 
-La precedencia de overrides es determinista:
+Un override se aplica a una solicitud cuando su ID de sesión, si lo tiene, es
+igual al de la solicitud y cada una de sus etiquetas está en la solicitud con el
+mismo valor. Cuando se aplican varios, el runtime elige uno en este orden:
 
-1. scope `session`
-2. scope `facility`
-3. scope `org`
-4. scope global
-5. prompt spec base (cuando no existe override)
+1. un override con ID de sesión gana a uno sin sesión;
+2. si no, gana el override con más etiquetas;
+3. si no, gana el override más reciente.
+
+Si no se aplica ningún override, el runtime renderiza la prompt spec base. Consulta
+[Gestión de prompts](../prompt-management/#concepts) para ver un ejemplo completo y
+[Requisito de versión](../prompt-management/#version-prerequisite) para la versión
+requerida de `goa.design/goa-ai`.
 
 Estrategia de rollout recomendada:
 
 - Registra primero las nuevas prompt specs base.
-- Despliega los overrides primero con un scope amplio (`org`) y luego restríngelos a `facility`/`session` para canarios.
-- Rastrea las versiones efectivas mediante los eventos `prompt_rendered` y `model.Request.PromptRefs`.
-- Haz rollback escribiendo un override más reciente en el mismo scope (o eliminando overrides específicos de scope para volver al valor por defecto).
+- Despliega un override con un scope amplio, como una sola etiqueta
+  `account=acme`, y luego añade scopes más estrechos, como
+  `account=acme, region=eu` o una sesión, para canarios.
+- Rastrea las versiones efectivas mediante los eventos `prompt_rendered` y
+  `model.Request.PromptRefs`.
+- Haz rollback guardando un override más reciente en el mismo scope, o
+  restableciendo ese scope exacto para que vuelva a aplicarse un override más
+  amplio o la base. El restablecimiento elimina de forma permanente los
+  overrides de ese scope.
 
 ---
 
@@ -345,32 +349,46 @@ Goa-AI abstrae el backend de ejecución detrás de la interfaz `Engine`. Interca
 
 **Motor en memoria** (desarrollo):
 ```go
-// Por defecto: sin dependencias externas
-rt := runtime.New()
+// Default: no external dependencies
+rt := runtime.New(storageinmem.New())
 ```
 
 **Motor Temporal** (producción):
 ```go
 import (
     runtimeTemporal "goa.design/goa-ai/runtime/agent/engine/temporal"
-    "go.temporal.io/sdk/client"
+    temporalclient "go.temporal.io/sdk/client"
+    "go.temporal.io/sdk/worker"
+    "go.temporal.io/sdk/workflow"
 
-    // Agregado generado de especificaciones de tus herramientas.
-    // El paquete generado expone: func Spec(tools.Ident) (*tools.ToolSpec, bool)
+    // Your generated tool specs aggregate.
+    // The generated package exposes: func Spec(tools.Ident) (*tools.ToolSpec, bool)
     specs "<module>/gen/<service>/agents/<agent>/specs"
 )
 
+const releaseBuildID = "git-sha-or-image-digest"
+
 temporalEng, err := runtimeTemporal.NewWorker(runtimeTemporal.Options{
-    ClientOptions: &client.Options{
+    ClientOptions: &temporalclient.Options{
         HostPort:  "127.0.0.1:7233",
         Namespace: "default",
-        // Obligatorio: hace cumplir el contrato de frontera de workflow de goa-ai.
-        // Los resultados de herramientas y server-data atraviesan las fronteras del workflow como bytes JSON canónicos
-        // (por ejemplo, payloads api.ToolEvent), no como valores planner.ToolResult decodificados.
+        // Required: enforce goa-ai's workflow boundary contract.
+        // Tool results and server-data cross workflow boundaries as canonical JSON bytes
+        // (for example api.ToolEvent payloads), not decoded planner.ToolResult values.
         DataConverter: runtimeTemporal.NewAgentDataConverter(specs.Spec),
     },
     WorkerOptions: runtimeTemporal.WorkerOptions{
         TaskQueue: "orchestrator.chat",
+        Options: worker.Options{
+            DeploymentOptions: worker.DeploymentOptions{
+                UseVersioning: true,
+                Version: worker.WorkerDeploymentVersion{
+                    DeploymentName: "assistant",
+                    BuildID:        releaseBuildID,
+                },
+                DefaultVersioningBehavior: workflow.VersioningBehaviorPinned,
+            },
+        },
     },
 })
 if err != nil {
@@ -378,8 +396,49 @@ if err != nil {
 }
 defer temporalEng.Close()
 
-rt := runtime.New(runtime.WithEngine(temporalEng))
+rt := runtime.New(runtimeStore, runtime.WithEngine(temporalEng))
 ```
+
+### Propiedad del almacenamiento del runtime
+
+`runtime.New` requiere un único `storage.Store`. En producción, un solo servicio de la aplicación debe ser propietario de la base de datos que contiene el estado de las sesiones, los metadatos de las ejecuciones, los checkpoints de continuación y los registros inmutables. Los workers de agentes llaman a ese propietario mediante una API tipada; no abren conexiones independientes a sus colecciones.
+
+Los datos del producto siguen perteneciendo al servicio del producto. Por ejemplo, un servicio de chat conserva sus transcripciones, valoraciones y campos de búsqueda aunque otro servicio sea propietario del almacén del runtime de Goa-AI.
+
+[Memoria y sesiones](../memory-sessions/#store-lifecycle-changes-and-records-together)
+define el contrato completo del almacenamiento: los cambios de ciclo de vida y
+sus registros se guardan juntos, los reintentos exactos devuelven el resultado
+aceptado, los hijos nuevos requieren un padre activo, el JSON de eventos
+guardados es estricto y se conserva la procedencia de la cancelación.
+[Runtime](../runtime/#ensuring-a-final-record-and-its-delivery) define cómo los
+hosts validan y entregan los eventos finales después de que se cierre el
+historial del motor. Mantén estas reglas en el almacén del runtime que las
+posee, en lugar de reproducirlas en cada worker.
+
+El cambio desde `session.Store` y `runlog.Store` es un cambio coordinado del
+almacenamiento. Antes de que el nuevo runtime escriba, los metadatos, checkpoints
+y registros existentes deben cumplir el contrato integrado de `storage.Store`.
+Despliega juntos al propietario del almacenamiento y a todos los workers que lo
+llaman. Los escritores antiguos de almacenes separados y los nuevos escritores
+integrados no deben solaparse.
+
+Realiza la conversión sin tráfico con un programa de migración desechable en un
+job o pod temporal de la base de datos. La aplicación host posee ese programa;
+no forma parte del release normal y se elimina tras verificar el cambio.
+
+1. Crea y verifica una copia de seguridad y confirma que no haya writers.
+2. Ejecuta la migración en modo de verificación y corrige cada registro rechazado.
+3. Aplica la conversión y verifica esquema, índices, sesiones, metadatos,
+   checkpoints del formato actual y registros inmutables.
+4. Despliega juntos al propietario y a todos los workers, y elimina el programa.
+
+Esta conversión del almacenamiento físico no traduce los formatos de
+suspensión. El trabajo guardado debe cumplir por separado el
+[contrato actual de continuación](../runtime/#entrada-externa-y-continuaciones-de-workflow).
+Conserva intactos el historial completado y los resultados guardados de herramientas.
+
+Una vez iniciada la conversión, el rollback restaura la copia completa. No
+ejecutes writers antiguos sobre una base parcialmente convertida.
 
 ### Tiempos y reintentos de actividad
 
@@ -387,10 +446,16 @@ Usa el DSL para presupuestos semánticos de ejecución: cuánto puede durar toda
 ejecución, cuánto puede durar un intento de planificación y cuánto puede durar
 un intento de herramienta.
 
+Goa-AI inicia cada workflow de agente una sola vez. No reinicia el workflow
+completo después de un fallo porque un intento anterior puede haber llamado a
+herramientas o guardado un registro final. La durabilidad procede del replay
+del historial y de los reintentos de cada activity de planificación,
+herramienta, hook y almacenamiento.
+
 ```go
 Agent("operator", "Production operations agent", func() {
     RunPolicy(func() {
-        DefaultCaps(MaxToolCalls(20), MaxConsecutiveFailedToolCalls(3))
+        DefaultCaps(MaxToolCalls(20), MaxRecoveryTurns(3))
         Timing(func() {
             Budget("5m")
             Plan("45s")
@@ -435,6 +500,47 @@ canónicos por `ToolCallID` en lugar de repetir efectos laterales irreversibles.
 ### Configuración de workers
 
 Los workers sondean colas de tareas y ejecutan workflows/actividades. Los workers se inician automáticamente para cada agente registrado —en la mayoría de los casos no se necesita configuración manual de workers—.
+
+Cada entrada de usuario aceptada inicia un workflow de Goa-AI de nivel superior.
+Cuando solicita una entrada humana o externa, Goa-AI guarda un checkpoint privado
+y finaliza ese workflow. Un nuevo workflow de respuesta o de limpieza ordinaria
+no fija explícitamente una versión de worker. Temporal selecciona la versión
+actual al despacharlo, sin prometer una versión al preparar la continuación. La
+ejecución posterior sigue el comportamiento de versiones configurado del worker;
+la configuración fijada anterior conserva el trabajo en la versión asignada tras
+su primera tarea de workflow. La recuperación reutiliza la solicitud publicada y
+sus ajustes exactos, incluido un destino explícito anterior, sin seleccionar otro
+destino al reintentar.
+
+Las entradas y los resultados de herramientas completadas siguen siendo evidencia
+histórica en su forma serializada original. Leerla no requiere el codec de
+resultados actual ni que la herramienta completada siga disponible. Las
+operaciones pendientes y el checkpoint guardado siguen necesitando contratos
+compatibles para entradas, resultados y significado. No reinterpretes una
+escritura pendiente ni repitas efectos completados para reconstruir el historial.
+
+El runtime actual solo acepta `goa-ai.run-suspension.v15`; las versiones anteriores de checkpoint
+son rechazadas. Siga [Cambios del contrato generado](#cambios-del-contrato-generado)
+para una actualización incompatible en lugar de este procedimiento de superposición de workers.
+El control de versiones de workers no puede traducir valores almacenados incompatibles.
+
+### Cambios del contrato generado
+
+Cuando cambien de forma incompatible los agentes generados, los paquetes de
+completion o los payloads persistidos del runtime, regenera todos los agentes y
+las completions, drena o detén el trabajo afectado y despliega conjuntamente el
+runtime, los workers y los llamadores. Goa-AI no ofrece lectura dual para los
+contratos generados del runtime.
+
+Cuando un planificador espera una pregunta, una aclaración o una herramienta
+externa, conserva el `ModelToolCallID` del proveedor. El workflow asigna un
+`ToolCallID` de runtime distinto antes de guardar la suspensión. El estado de
+recuperación guardado también conserva las opciones presentadas al pedir la
+entrada. Sigue los [pasos de actualización a v0.91.0](../provider-operations/#upgrade-v091)
+para coordinar checkpoints, gateways y workers de servicio, incluida la reversión.
+
+Conserva el historial completado y los resultados guardados de las herramientas.
+La conversión del almacenamiento físico, si es necesaria, corresponde al host.
 
 ### Buenas prácticas
 
@@ -499,7 +605,7 @@ case stream.PlannerThought:
 case stream.ToolStart:
     // e.Data.ToolCallID, e.Data.ToolName, e.Data.Payload
 case stream.ToolEnd:
-    // e.Data.Result, e.Data.Error, e.Data.ResultPreview
+    // e.Data.Result, e.Data.Failure, e.Data.ResultPreview
 case stream.ChildRunLinked:
     // e.Data.ToolName, e.Data.ToolCallID, e.Data.ChildRunID, e.Data.ChildAgentID
 case stream.RunStreamEnd:
@@ -509,32 +615,75 @@ case stream.RunStreamEnd:
 
 ### Ejemplo: sumidero SSE
 
+Usa este sink dentro de un handler HTTP después de autorizar el acceso a la
+ejecución solicitada y establecer `Content-Type: text/event-stream`. Pásale
+eventos tipados del runtime para esa ejecución. Mantén el sink global en el
+backend. El suscriptor de Pulse predeterminado devuelve payloads JSON.
+Valídalos según el tipo de evento antes de elegir los campos públicos, o
+configura un decodificador tipado de confianza en `pulsestream.SubscriberOptions.Decoder`.
+
 ```go
+import (
+    "context"
+    "encoding/json"
+    "fmt"
+    "net/http"
+
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
 type SSESink struct {
     w http.ResponseWriter
 }
 
+type publicRunEvent struct {
+    Type       string `json:"type"`
+    RunID      string `json:"run_id"`
+    Text       string `json:"text,omitempty"`
+    ToolCallID string `json:"tool_call_id,omitempty"`
+    CallRunID  string `json:"call_run_id,omitempty"`
+    ToolName   string `json:"tool_name,omitempty"`
+    ChildRunID string `json:"child_run_id,omitempty"`
+    Status     string `json:"status,omitempty"`
+}
+
 func (s *SSESink) Send(ctx context.Context, event stream.Event) error {
+    if err := ctx.Err(); err != nil {
+        return err
+    }
+
+    public := publicRunEvent{Type: string(event.Type()), RunID: event.RunID()}
     switch e := event.(type) {
     case stream.AssistantReply:
-        fmt.Fprintf(s.w, "data: assistant: %s\n\n", e.Data.Text)
-    case stream.PlannerThought:
-        if e.Data.Note != "" {
-            fmt.Fprintf(s.w, "data: thinking: %s\n\n", e.Data.Note)
-        }
+        public.Text = e.Data.Text
     case stream.ToolStart:
-        fmt.Fprintf(s.w, "data: tool_start: %s\n\n", e.Data.ToolName)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
     case stream.ToolEnd:
-        fmt.Fprintf(s.w, "data: tool_end: %s status=%v\n\n",
-            e.Data.ToolName, e.Data.Error == nil)
+        public.ToolCallID = e.Data.ToolCallID
+        public.CallRunID = e.Data.CallRunID
+        public.ToolName = e.Data.ToolName
+        public.Status = "completed"
+        if e.Data.Failure != nil {
+            public.Status = "failed"
+        }
     case stream.ChildRunLinked:
-        fmt.Fprintf(s.w, "data: child_run_linked: %s child=%s\n\n",
-            e.Data.ToolName, e.Data.ChildRunID)
+        public.ToolCallID = e.Data.ToolCallID
+        public.ToolName = e.Data.ToolName
+        public.ChildRunID = e.Data.ChildRunID
     case stream.RunStreamEnd:
-        fmt.Fprintf(s.w, "data: run_stream_end: %s\n\n", e.RunID())
+    default:
+        return nil
     }
-    s.w.(http.Flusher).Flush()
-    return nil
+
+    raw, err := json.Marshal(public)
+    if err != nil {
+        return fmt.Errorf("encode public event: %w", err)
+    }
+    if _, err := fmt.Fprintf(s.w, "data: %s\n\n", raw); err != nil {
+        return fmt.Errorf("write SSE event: %w", err)
+    }
+    return http.NewResponseController(s.w).Flush()
 }
 
 func (s *SSESink) Close(ctx context.Context) error {
@@ -544,7 +693,7 @@ func (s *SSESink) Close(ctx context.Context) error {
 
 ### Suscripción al stream de sesión (Pulse)
 
-En producción, las UIs consumen el stream de sesión (`session/<session_id>`) desde un bus compartido (Pulse / Redis Streams) y filtran por `run_id`. Cierra SSE/WebSocket cuando observes `run_stream_end` para la ejecución activa.
+En producción, un host de confianza consume el stream de sesión (`session/<session_id>`) desde un bus compartido como Pulse sobre Redis Streams. Filtra por `run_id` y publica los campos seleccionados para la interfaz a través del contrato público de eventos de la aplicación. Cierra SSE o WebSocket cuando el host observe `run_stream_end` para la ejecución activa.
 
 ### Sumidero global de stream
 
@@ -552,13 +701,15 @@ Para transmitir todas las ejecuciones a través de un sumidero global (por ejemp
 
 ```go
 rt := runtime.New(
-    runtime.WithStream(pulseSink), // o tu sumidero personalizado
+    runtimeStore,
+    runtime.WithStream(pulseSink, stream.RuntimeHostProfile()),
 )
 ```
 
-El runtime instala por defecto un `stream.Subscriber` que:
-- mapea eventos de hook a valores `stream.Event`
-- usa el **`StreamProfile` por defecto**, que emite respuestas del asistente, pensamientos del planner, start/update/end de herramientas, esperas, uso, workflow, enlaces `child_run_linked` y el marcador terminal `run_stream_end`
+El runtime usa el perfil para seleccionar los eventos de su `stream.Subscriber`.
+`RuntimeHostProfile` incluye razonamiento en directo y mensajes exactos del
+proveedor para un host de confianza. Define un formato de evento público y
+copia solo los campos permitidos antes de exponerlos al navegador.
 
 ### Perfiles de stream
 
@@ -566,23 +717,20 @@ No todos los consumidores necesitan todos los eventos. Los **perfiles de stream*
 
 | Perfil | Caso de uso | Eventos incluidos |
 |---------|----------|-----------------|
-| `UserChatProfile()` | UI de chat de usuario final | Respuestas del asistente, start/end de herramientas, finalización del workflow |
+| `RuntimeHostProfile()` | Host de runtime de confianza | Todos los eventos, incluidos los mensajes exactos del proveedor |
 | `AgentDebugProfile()` | Depuración del desarrollador | Todo, incluidos los pensamientos del planner |
 | `MetricsProfile()` | Pipelines de observabilidad | Solo eventos de uso y de workflow |
 
 **Uso de perfiles incorporados:**
 
 ```go
-// Chat para el usuario: respuestas, estado de herramienta, finalización
-profile := stream.UserChatProfile()
+// Eventos para un host de confianza, incluidos los mensajes exactos del proveedor
+profile := stream.RuntimeHostProfile()
 
-// Vista de depuración: todo incluyendo pensamientos del planner
-profile := stream.AgentDebugProfile()
-
-// Pipeline de métricas: solo eventos de uso y workflow
-profile := stream.MetricsProfile()
-
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 **Perfiles personalizados:**
@@ -591,16 +739,17 @@ sub, _ := stream.NewSubscriberWithProfile(sink, profile)
 // Control granular sobre qué eventos emitir
 profile := stream.StreamProfile{
     Assistant:  true,
-    Thoughts:   false,  // Omitir pensamientos del planner
     ToolStart:  true,
     ToolUpdate: true,
     ToolEnd:    true,
-    Usage:      false,  // Omitir eventos de uso
     Workflow:   true,
     ChildRuns:  true,   // Incluir enlaces herramienta padre → ejecución hija
 }
 
-sub, _ := stream.NewSubscriberWithProfile(sink, profile)
+sub, err := stream.NewSubscriber(sink, profile)
+if err != nil {
+    return err
+}
 ```
 
 Los perfiles personalizados son útiles cuando:
@@ -621,22 +770,23 @@ Goa-AI proporciona:
 Cableado típico:
 
 ```go
-pulseClient := pulse.NewClient(redisClient)
-s, err := pulseSink.NewSink(pulseSink.Options{
+import (
+    pulsestream "goa.design/goa-ai/features/stream/pulse"
+    "goa.design/goa-ai/runtime/agent/runtime"
+    "goa.design/goa-ai/runtime/agent/stream"
+)
+
+streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
-    // Opcional: sobrescribe la nomenclatura del stream (por defecto, `session/<SessionID>`).
-    StreamID: func(ev stream.Event) (string, error) {
-        if ev.SessionID() == "" {
-            return "", errors.New("missing session id")
-        }
-        return fmt.Sprintf("session/%s", ev.SessionID()), nil
-    },
 })
-if err != nil { log.Fatal(err) }
+if err != nil {
+    return err
+}
 
 rt := runtime.New(
+    runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(s),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 ```
 

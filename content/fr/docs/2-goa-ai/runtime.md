@@ -1,7 +1,8 @@
 ---
+nav_group: reference
 title: "Temps d'exécution"
 linkTitle: "Temps d'exécution"
-weight: 3
+weight: 100
 description: "Understand how the Goa-AI runtime orchestrates agents, enforces policies, and manages state."
 llm_optimized: true
 aliases:
@@ -16,7 +17,8 @@ Le runtime Goa-AI orchestre la boucle planifier/exécuter/reprendre, applique le
 | DSL + Codegen | Produire des registres d'agents, des spécifications/codecs d'outils, des spécifications/codecs de complétion, des flux de travail, des adaptateurs MCP |
 | Noyau d'exécution | Orchestre la boucle de planification/démarrage/reprise, l'application des politiques, les hooks, la mémoire, le streaming |
 | Adaptateur de moteur de flux de travail | L'adaptateur Temporal implémente `engine.Engine` ; d'autres moteurs peuvent se brancher |
-| Modules de fonctionnalités | Intégrations facultatives (magasins MCP, Pulse, Mongo, fournisseurs de modèles) |
+| Stockage du runtime hôte | Enregistre ensemble la portée de session, l’état d’exécution, les points de reprise et les enregistrements immuables |
+| Modules de fonctionnalités | Intégrations facultatives (MCP, Pulse, mémoire et prompts, fournisseurs de modèles) |
 
 ---
 
@@ -47,15 +49,18 @@ package main
 
 import (
     "context"
+    "time"
 
     chat "example.com/assistant/gen/orchestrator/agents/chat"
     "goa.design/goa-ai/runtime/agent/model"
     "goa.design/goa-ai/runtime/agent/runtime"
+    storageinmem "goa.design/goa-ai/runtime/agent/storage/inmem"
 )
 
 func main() {
     // In-memory engine is the default; pass WithEngine for Temporal or custom engines.
-    rt := runtime.New()
+    store := storageinmem.New()
+    rt := runtime.New(store)
     ctx := context.Background()
     err := chat.RegisterChatAgent(ctx, rt, chat.ChatAgentConfig{Planner: newChatPlanner()})
     if err != nil {
@@ -63,7 +68,7 @@ func main() {
     }
 
     // Sessions are first-class: create a session before starting runs under it.
-    if _, err := rt.CreateSession(ctx, "session-1"); err != nil {
+    if _, err := store.CreateSession(ctx, "session-1", time.Now().UTC()); err != nil {
         panic(err)
     }
 
@@ -89,11 +94,11 @@ DSL et régénérer.
 
 `goa gen` émet `gen/<service>/completions` avec :
 
-- schémas de résultats et types de résultats/unions typés
-- codecs JSON générés et aides à la validation
-- valeurs `completion.Spec` saisies
-- assistants `Complete<Name>(ctx, client, req)` générés
-- Assistants `StreamComplete<Name>(ctx, client, req)` et `Decode<Name>Chunk(chunk)` générés
+- les types de résultat et d'union typés ;
+- les schémas privés et codecs générés du résultat ;
+- les fonctions générées `Complete<Name>(ctx, client, req)` ;
+- les fonctions typées `StreamComplete<Name>(ctx, client, req)` ;
+- `<Name>Example()` lorsque le résultat racine possède un `Example(...)`.
 
 Les services peuvent déclarer des achèvements sans déclarer de `Agent(...)`. Agent
 un échafaudage de démarrage rapide/exemple est émis uniquement pour les services qui possèdent réellement
@@ -117,8 +122,18 @@ if err != nil {
 fmt.Println(resp.Value.Name)
 ```
 
-Les complétions de streaming restent sur la surface brute `model.Streamer` et décodent le
-Morceau canonique final `completion` uniquement :
+Chaque `model.StructuredOutput` de bas niveau exige un nom non vide. Les
+fonctions générées le dérivent du DSL validé. Une complétion unaire effectue
+exactement un appel au modèle. Un JSON invalide renvoie
+`planner.OutputContractError`, non récupérable, et une réponse nil ; aucune
+demande de correction n'est déclenchée. Après un succès,
+`resp.ModelResponse` contient la réponse exacte du fournisseur et son
+utilisation des jetons.
+
+Les complétions en continu renvoient un `completion.Streamer[T]`. `Recv`
+expose des fragments d'aperçu, tandis que `Value()` reste indisponible jusqu'à
+la fin du flux et jusqu'à ce que la réponse terminale concorde avec la
+complétion finale :
 
 ```go
 stream, err := taskcompletion.StreamCompleteDraftFromTranscript(ctx, modelClient, &model.Request{
@@ -140,14 +155,14 @@ for {
     if err != nil {
         panic(err)
     }
-    value, ok, err := taskcompletion.DecodeDraftFromTranscriptChunk(chunk)
-    if err != nil {
-        panic(err)
-    }
-    if ok {
-        fmt.Println(value.Name)
-    }
+    // Render preview completion_delta chunks here when useful.
+    _ = chunk
 }
+value, ok := stream.Value()
+if !ok {
+    panic("completion stream ended without a typed value")
+}
+fmt.Println(value.Name)
 ```
 
 Les aides à la complétion typées sont intentionnellement strictes :
@@ -156,10 +171,14 @@ Les aides à la complétion typées sont intentionnellement strictes :
 - Les noms de complétion sont validés à la limite DSL : 1 à 64 caractères ASCII,
 lettres/chiffres/`_`/`-` uniquement et doit commencer par une lettre ou un chiffre.
 - Les assistants unaires et en streaming rejettent les requêtes activées par les outils et le `StructuredOutput` fourni par l'appelant.
-- Les fournisseurs de streaming émettent des fragments d'aperçu `completion_delta*` plus exactement un morceau canonique `completion`, ou rejettent explicitement la demande.
-- `Decode<Name>Chunk` ignore les morceaux d’aperçu et décode uniquement le `completion` final.
-- Les flux d'achèvement restent sur le chemin direct `model.Streamer` ; ne les acheminez pas via les assistants de streaming du planificateur, qui sont destinés aux événements d'exécution de texte/outil de transcription de l'assistant.
-- Fournisseurs qui n’implémentent pas la surface de sortie structurée `model.ErrStructuredOutputUnsupported`.
+- Les fournisseurs de streaming émettent des fragments d'aperçu
+  `completion_delta` et une réponse terminale canonique cohérente, ou refusent
+  explicitement la demande.
+- Les fournisseurs qui n'implémentent pas la sortie structurée signalent `model.ErrStructuredOutputUnsupported`. Les adaptateurs OpenAI, Anthropic et AWS Bedrock Responses (`text.format` `json_schema` unaire) prennent en charge la sortie structurée.
+- Lorsque le fournisseur atteint la limite de jetons de sortie et que le
+  résultat structuré manque ou est invalide, le client classe l'erreur comme
+  `output_limited`. Un résultat complet qui passe la validation reste
+  utilisable et sa réponse conserve `OutputLimited: true`.
 - Les schémas générés sont canoniques et indépendants du fournisseur ; les adaptateurs de fournisseur peuvent les normaliser sur un sous-ensemble pris en charge, mais doivent échouer explicitement lorsqu'ils ne peuvent pas préserver le contrat déclaré.
 
 ---
@@ -168,19 +187,26 @@ lettres/chiffres/`_`/`-` uniquement et doit commencer par une lettre ou un chiff
 
 Deux rôles utilisent le runtime :
 
-- **Client uniquement** (soumettre des exécutions) : construit un environnement d'exécution avec un moteur compatible client et n'enregistre pas les agents. Utilisez le `<agent>.NewClient(rt)` généré qui transporte l'itinéraire (workflow + file d'attente) enregistré par les travailleurs distants.
+- **Client uniquement** (soumettre des exécutions) : construit un environnement d'exécution avec un moteur compatible client et n'enregistre pas les agents. Utilisez le `<agent>.NewClient(rt)` généré, qui transporte l'`AgentDefinition` générée et partagée avec les workers distants.
 - **Worker** (exécutions d'exécution) : construit un environnement d'exécution avec un moteur capable de fonctionner, enregistre les ensembles d'outils et les agents, puis scelle l'enregistrement afin que l'interrogation ne démarre qu'une fois le registre d'exécution local terminé.
+
+Chaque `AgentDefinition` générée est le contrat complet et immuable d'un agent.
+Elle contient le nom du workflow, la file de tâches par défaut, les contrats des
+outils générés, les labels obligatoires, la politique de complétion et les
+définitions de tous les agents enfants accessibles. Les appelants l'utilisent
+pour valider et diriger le travail avant que le moteur accepte le workflow ; les
+workers utilisent la même valeur pour l'enregistrer. Une exécution donnée peut
+choisir une autre file avec `WithTaskQueue`, mais un enregistrement écrit à la
+main ne doit pas définir une seconde route ni un second graphe d'agents enfants.
 
 ### Exemple client uniquement
 
 ```go
-rt := runtime.New(runtime.WithEngine(temporalClient)) // engine client
+rt := runtime.New(runtimeStore, runtime.WithEngine(temporalClient)) // engine client
 
-// No agent registration needed in a caller-only process
+// The host session service has already created "s1".
+// No agent registration is needed in a caller-only process.
 client := chat.NewClient(rt)
-if _, err := rt.CreateSession(ctx, "s1"); err != nil {
-    panic(err)
-}
 out, err := client.Run(ctx, "s1", msgs)
 ```
 
@@ -189,7 +215,14 @@ out, err := client.Run(ctx, "s1", msgs)
 Utilisez `StartOneShot` et `OneShotRun` lorsque vous souhaitez un travail durable qui n'est pas attaché à une session existante.
 
 - `Start` / `Run` sont de type session : ils nécessitent un `SessionID` concret, participent au cycle de vie de la session et émettent des événements de flux à l'échelle de la session.
-- `StartOneShot` / `OneShotRun` sont sans session : ils ne prennent pas de `SessionID`, n'en créent pas et ajoutent uniquement les événements canoniques du journal d'exécution pour l'introspection par `RunID`.
+- `StartOneShot` / `OneShotRun` sont sans session : ils ne prennent pas de `SessionID` et n'en créent pas. Avant d'exécuter le travail, le stockage intégré enregistre les métadonnées complètes sans session et l'enregistrement `RunStarted`, afin que l'exécution soit consultable par `RunID`.
+- L’application hôte crée les sessions avant le travail ; les runtimes d’agents ne créent, ne terminent et ne suppriment pas les sessions.
+- Le moteur accepte un workflow racine avant que sa première activity enregistre l’exécution. Aucun état `pending` n’est créé avant l’admission.
+- Les démarrages racine, enfant et ponctuel sont des opérations distinctes. Le démarrage enfant enregistre le lien parent ; le démarrage ponctuel enregistre toutes les métadonnées sans session.
+- La demande d’annulation enregistrée et la fermeture d’une suspension gardent
+  leur premier motif. Voir la [résolution des suspensions](../memory-sessions/#suspension-resolution)
+  pour les conflits, les racines déjà fermées et les successeurs admis.
+- La suspension et la fin enregistrent le nouvel état avec l’enregistrement immuable correspondant.
 - `StartOneShot` renvoie immédiatement un `engine.WorkflowHandle`. `OneShotRun` est le wrapper pratique de blocage qui appelle `handle.Wait(ctx)` pour vous.
 
 ```go
@@ -211,6 +244,12 @@ if err != nil {
 fmt.Println(out.RunID)
 ```
 
+La méthode de plus bas niveau `Runtime.RunOneShot` enregistre l’exécution avant
+d’appeler le code de l’application. Lorsque le callback se termine, elle
+enregistre les prompts rendus et le résultat final même si le callback a annulé
+son contexte. Les erreurs temporaires du stockage relancent l’écriture des
+enregistrements déjà préparés sans rappeler le callback.
+
 ### Exemple de travailleur
 
 ```go
@@ -223,7 +262,7 @@ if err != nil {
 }
 defer eng.Close()
 
-rt := runtime.New(runtime.WithEngine(eng))
+rt := runtime.New(runtimeStore, runtime.WithEngine(eng))
 if err := chat.RegisterUsedToolsets(ctx, rt /* executors... */); err != nil {
     panic(err)
 }
@@ -235,18 +274,37 @@ if err := rt.Seal(ctx); err != nil {
 }
 ```
 
----
-
-## Planifier → Exécuter → Reprendre la boucle
-
-1. Le runtime démarre un workflow pour l'agent (en mémoire ou Temporal) et enregistre un nouveau `run.Context` avec `RunID`, `SessionID`, `TurnID`, des étiquettes et des limites de stratégie.
-2. Il appelle le `PlanStart` de votre planificateur avec les messages actuels et le contexte d'exécution.
-3. Il planifie les appels d'outils renvoyés par le planificateur (le planificateur transmet les charges utiles canoniques JSON ; le runtime gère l'encodage/décodage à l'aide des codecs générés).
-4. Il appelle `PlanResume` avec les résultats d'outils survivants visibles par le planificateur ; les outils budgétisés sont visibles par défaut, tandis que les outils de comptabilité ne sont rejoués que lorsque `RetryHint.AllowsRetry()` autorise une réparation. La boucle se répète jusqu'à ce que le planificateur renvoie une réponse finale, un résultat d'outil final, ou qu'un outil `TerminalRun` réussi termine l'exécution. Si la finalisation forcée est active parce que des plafonds ou deadlines ont été atteints, le planificateur peut fermer via des outils terminaux de comptabilité plutôt que par de la prose. Au fur et à mesure que l'exécution progresse, l'exécution avance à travers les valeurs `run.Phase` (`prompted`, `planning`, `executing_tools`, `synthesizing`, phases terminales).
-5. Les hooks et les abonnés au flux émettent des événements (pensées du planificateur, démarrage/mise à jour/fin de l'outil, attentes, utilisation, flux de travail, liens exécutés par l'agent) et, une fois configurés, conservent les entrées de transcription et exécutent les métadonnées.
+Lorsqu'un processus partage son moteur de worker Temporal avec des workflows
+ou des activités d'application natifs, enregistrez-les sur le worker avant
+`rt.Seal(ctx)` en utilisant `eng.RegisterNativeWorkflow`, `eng.RegisterNativeActivity`,
+et inspectez les files d'attente enregistrées avec `eng.RegisteredTaskQueues()`.
 
 ---
 
+## Boucle Planifier → Exécuter → Reprendre
+
+1. Le moteur accepte un workflow pour l'agent, en mémoire ou dans Temporal.
+2. La première activité enregistre l'identité et le premier enregistrement
+   permanent avec `StartRootRun`, `StartChildRun`, `StartOneShotRun` ou
+   `StartOneShotChildRun`. Chaque workflow accepté enregistre `RunStarted`.
+   [Mémoire et sessions](../memory-sessions/#cancellation-provenance) définit
+   les trois façons valides d'enregistrer les motifs et les demandes
+   d'annulation.
+3. Le runtime appelle `PlanStart` avec `Messages` et un `run.Context`
+   contenant `RunID`, `SessionID`, `TurnID`, les libellés et les limites.
+4. Il planifie les appels d'outils renvoyés par le planificateur (le planificateur transmet des charges utiles JSON canoniques ; le runtime gère l'encodage/décodage à l'aide des codecs générés). Un seul `PlanResult` peut combiner des appels d'outils de modèle sélectionnés par le fournisseur avec des appels d'outils déterministes créés par le planificateur dans le même lot.
+5. Il appelle `PlanResume` avec les résultats d'outils survivants visibles par
+   le planificateur. Les outils budgétisés sont visibles par défaut ; les outils
+   comptables ne sont rejoués qu'après un échec dont
+   `ToolFailure.Recovery.Action` demande une récupération. La boucle continue
+   jusqu'à une réponse finale, un résultat d'outil final ou le succès d'un
+   outil `TerminalRun`. Pendant une finalisation imposée par une limite ou un
+   délai, le planificateur peut terminer avec des outils comptables terminaux.
+   L'exécution progresse dans les valeurs `run.Phase` (`prompted`, `planning`,
+   `executing_tools`, `synthesizing` et phases terminales).
+6. Les hooks et les abonnés au flux émettent des événements (pensées du planificateur, démarrage/mise à jour/fin de l'outil, attentes, utilisation, flux de travail, liens exécutés par l'agent) et, une fois configurés, conservent les entrées de transcription et exécutent les métadonnées.
+
+---
 ## Phases d'exécution
 
 Au fur et à mesure qu’une exécution progresse dans la boucle planifier/exécuter/reprendre, elle passe par une série de phases du cycle de vie. Ces phases offrent une visibilité précise de l'état d'avancement d'une exécution, permettant à UIs d'afficher des indicateurs de progression de haut niveau.
@@ -279,7 +337,7 @@ Le runtime émet des événements hook `RunPhaseChanged` pour les phases **non t
 
 Les phases sont distinctes de `run.Status` :
 
-- **Le statut** (`pending`, `running`, `completed`, `failed`, `canceled`, `paused`) correspond à l'état du cycle de vie à granularité grossière stocké dans les métadonnées d'exécution durables.
+- **Le statut** (`running`, `suspended`, `completed`, `failed`, `canceled`) correspond à l'état du cycle de vie à granularité grossière stocké dans les métadonnées d'exécution durables. Il n’existe aucun état `pending` avant l’admission.
 - **Phase** offre une visibilité plus fine sur la boucle d'exécution, destinée aux surfaces de streaming/UX
 
 ### Événements du cycle de vie : changements de phase ou achèvement du terminal
@@ -311,7 +369,7 @@ Pour `status="failed"`, la charge utile du flux comprend :
 - `error_kind` : classificateur stable pour l'UX/la décision (types de fournisseurs comme `rate_limited`, `unavailable` ou types d'exécution comme `timeout`/`internal`)
 - `retryable` : si une nouvelle tentative peut réussir sans modifier l'entrée
 - `error` : message **sécurisé pour l'utilisateur** adapté à l'affichage direct
-- `debug_error` : chaîne d'erreur brute pour les journaux/diagnostics (pas pour UI)
+- `debug_error` : texte de diagnostic de l'erreur ; l'application décide qui peut le voir
 
 **Identité terminale**
 
@@ -329,6 +387,137 @@ d'exécution ne sont pas incluses ; elles restent observables via les
 
 ---
 
+## Diagnostic des erreurs
+
+Goa-AI conserve intégralement les messages de diagnostic et le texte des erreurs
+de fournisseur typées en UTF-8 valide, sans limite de longueur par champ.
+L'application décide ce que son instrumentation enregistre et qui peut le lire
+ou l'afficher. Les spans du planificateur et des activités Temporal reçoivent
+l'erreur originale avant le transport du workflow ou la conversion de l'erreur.
+La relecture du workflow ne réémet pas ces diagnostics. Les résumés destinés à
+l'affichage, la classification, les possibilités de nouvelle tentative et la
+récupération du modèle restent inchangés ; le diagnostic n'est pas une consigne
+de correction pour le modèle.
+
+### Rejets locaux des requêtes au modèle
+
+Utilisez `model.NewRequestValidationError(cause)` uniquement lorsqu'une
+validation de l'application rejette une requête au modèle avant qu'un
+fournisseur ne l'accepte. Un adaptateur de modèle distant peut reconstruire ce
+type à partir de l'erreur explicite de validation des requêtes de son service.
+La cause est obligatoire : `Unwrap()` expose l'erreur originale et `Error()`
+renvoie son diagnostic complet. Ce type ne contient ni nom de fournisseur,
+ni statut HTTP, ni paramètre de nouvelle tentative, ni consigne de récupération.
+
+Ne l'utilisez pas pour les erreurs de réseau, d'observateur, d'annulation ou de
+fournisseur. Les validateurs et adaptateurs existants gardent leur comportement
+sauf si leur responsable marque explicitement un rejet local. Les véritables
+rejets du fournisseur utilisent toujours `model.ProviderError` ; les sorties
+invalides du modèle ou du planificateur conservent leur contrat distinct de
+validation des sorties.
+
+L'exécution se termine avec le type `model_request`, `Retryable: false`, sans
+fournisseur, opération, code fournisseur ni statut HTTP. Le résumé par défaut
+est “The AI request could not be prepared.” L'application peut modifier
+`hooks.PublicErrorModelRequest` au démarrage du processus ; `DebugMessage`
+conserve le diagnostic complet. Ni l'exécution des outils ni les agents
+imbriqués ne transforment cette erreur en nouvelle tentative ou en appel
+supplémentaire au modèle pour la corriger. Le texte déjà publié par un appel
+précédent au modèle dans la même activité du planificateur est conservé avant la
+fin de l'exécution. Un `ApplicationError` Temporal personnalisé renvoyé
+directement conserve la classification et la politique de nouvelle tentative
+existantes de l'application ; ce type ne remplace pas cette erreur extérieure
+explicite.
+
+Temporal enregistre l'erreur sous `goa_ai.request_validation_error`, avec
+`NonRetryable: true` et le diagnostic valide complet dans son message, sans
+détails ni objet de cause. Les lecteurs rejettent une valeur enregistrée qui
+autorise une nouvelle tentative, contient des détails ou une cause, ou présente
+un UTF-8 invalide. L'encodage des diagnostics et les limites externes de taille
+des échecs restent applicables ; aucune nouvelle limite de texte n'est ajoutée.
+Les échecs de fournisseur, de sortie, génériques et d'annulation déjà enregistrés
+ne sont pas réinterprétés.
+
+Mettez les workers à niveau avant que les adaptateurs ne produisent ce type.
+Les anciens workers ne peuvent pas lire sa classification enregistrée et ne
+doivent pas traiter les historiques qui la contiennent, même lors d'un retour à
+une version antérieure. Confiez ces historiques uniquement aux workers mis à
+niveau. Il n'y a ni migration de base de données, ni changement d'API générée,
+ni mode de compatibilité, et la mise à niveau ne reclassifie pas les échecs
+enregistrés auparavant.
+
+### Formats des erreurs enregistrées
+
+Les nouveaux enregistrements `OutputContractFailure`, `ModelOutputRejected` et
+`PlannerOutputRejected` utilisent `ReasonVersion="goa_ai.rejection_reason.v2"`.
+`Reason` conserve le texte exact de la cause sélectionnée, identifié par
+`ReasonSHA256` et `ReasonSize`. Un texte valide laisse `ReasonOmitted` vide ;
+un texte UTF-8 invalide produit un `Reason` vide et
+`ReasonOmitted="invalid_utf8"`. Les nouveaux enregistrements n'utilisent pas
+`size_limit` pour omettre une cause longue.
+
+Les nouveaux échecs Temporal de fournisseur, génériques, de contrat de sortie et
+de type réservé invalide utilisent ces quatre types privés d'erreur applicative :
+
+- `goa_ai.provider_error.v3`
+- `goa_ai.generic_error.v3`
+- `goa_ai.output_contract_error.v3`
+- `goa_ai.invalid_reserved_error.v3`
+
+Le type sélectionne le format des détails enregistrés. Les détails génériques
+et de fournisseur conservent leur propre texte sous forme de chaînes simples,
+séparément du message de diagnostic extérieur. Un texte UTF-8 invalide devient
+un avis explicite de texte indisponible avec l'empreinte et le nombre d'octets
+d'origine, sans caractères de remplacement silencieux. Ces formats ne
+sérialisent pas les causes Go arbitraires, les objets d'erreur du SDK ni les
+détails personnalisés de l'application. Conserver exactement un texte valide
+ne signifie pas stocker des octets arbitraires.
+
+### Limites du transport et de l'application
+
+La limite existante des arguments et résultats complets de workflow continue
+de s'appliquer à la valeur encodée entière, y compris les champs associés.
+Un résultat du planificateur trop volumineux produit un échec explicite de
+budget de transport ; le diagnostic n'est pas enregistré en étant raccourci
+silencieusement.
+
+Les objets d'échec natifs de Temporal utilisent un convertisseur d'échecs du SDK
+distinct, et non le contrôle de taille des arguments et résultats du workflow.
+Goa-AI n'ajoute aucune limite de taille ni vérification préalable pour ces
+échecs natifs. Le `FailureConverter` configuré par l'application, y compris son
+comportement de rejet, reste sous le contrôle de l'application.
+
+Les limites des requêtes et de l'historique Temporal peuvent rejeter les échecs
+volumineux ; l'état de nouvelle tentative d'une activité en attente peut
+conserver un échec raccourci par le serveur. L'instrumentation possède aussi
+ses limites d'échantillonnage, d'exportation et de stockage. La conservation du
+texte par le framework ne garantit ni stockage ni livraison illimités, ni la
+récupération d'un texte précédemment omis.
+
+### Mise à niveau des workers et historiques enregistrés
+
+Les nouveaux lecteurs maintiennent le comportement des rejets sans version et
+v1, ainsi que des types Temporal historiques avec leurs détails v1/v2. Le
+décodage et la relecture ne réécrivent pas ces enregistrements, ne modifient pas
+leurs octets publiés et ne restaurent pas le texte perdu. Les anciennes règles
+d'omission et de validation restent applicables aux anciens formats.
+
+Les échecs terminaux déjà enregistrés conservent leurs octets d'origine. Un
+workflow qui lit d'anciennes métadonnées de rejet mais se termine pour la
+première fois après la mise à niveau écrit le type actuel d'échec terminal.
+Une relecture réussie ne prouve pas que les anciennes et nouvelles commandes
+d'échec terminal ont des détails encodés identiques.
+
+Mettez à niveau les consommateurs de hooks qui valident les enregistrements et
+les workers de workflows et d'activités avant qu'ils reçoivent les nouveaux
+formats. Ne mélangez pas de nouveaux producteurs avec des lecteurs anciens
+incompatibles sur les mêmes files de tâches ; utilisez le routage par version
+de worker ou la procédure vérifiée de vidage et de remplacement de l'application.
+Un retour arrière doit conserver des lecteurs capables de comprendre tous les
+formats déjà écrits. Gardez les décodeurs historiques tant que des
+enregistrements d'exécution ou des historiques de workflow pris en charge en
+ont besoin ; remplacer les workers ne supprime pas cette obligation.
+
 ## Politiques, plafonds et étiquettes
 
 ### Politique d'exécution au moment de la conception
@@ -340,7 +529,7 @@ Agent("chat", "Conversational runner", func() {
     RunPolicy(func() {
         DefaultCaps(
             MaxToolCalls(8),
-            MaxConsecutiveFailedToolCalls(3),
+            MaxRecoveryTurns(3),
         )
         TimeBudget("2m")
         InterruptsAllowed(true)
@@ -350,11 +539,25 @@ Agent("chat", "Conversational runner", func() {
 
 Celui-ci devient un `runtime.RunPolicy` attaché à l'inscription de l'agent :
 
-- **Caps** : `MaxToolCalls` est le nombre total d'appels budgétisés par exécution. Les outils déclarés `Bookkeeping()` ne consomment aucun budget de récupération et ne modifient pas `MaxConsecutiveFailedToolCalls`. Les lots produits par le modèle restent atomiques : les appels comptables ont un coût nul, mais le runtime ne retire jamais un appel individuel pour faire tenir un lot mixte. Les résultats comptables réussis restent hors des futurs `ToolOutputs` compacts.
+- **Caps** : `MaxToolCalls` limite le nombre total d'appels d'outils budgétisés par exécution. `MaxRecoveryTurns` limite les nouveaux appels au planificateur après le rejet d'un résultat d'outil ou d'une réponse du modèle. Le travail budgétisé réussi réinitialise cette allocation sauf si un échec `finish` reste actif ; les pages obtenues ne réinitialisent jamais l'allocation de cet échec. Les outils déclarés `Bookkeeping()` ne consomment aucun de ces budgets.
 - **Budget temps** : `TimeBudget` – budget d'horloge murale pour la course. `FinalizerGrace` (exécution uniquement) – fenêtre réservée en option pour la finalisation.
 - **Interruptions** : `InterruptsAllowed` – option pour la pause/reprise.
 - **Comportement des champs manquants** : `OnMissingFields` – régit ce qui se passe lorsque la validation indique des champs manquants.
-- **Outils terminaux** : les outils déclarés `TerminalRun()` deviennent automatiquement comptables et terminent l'exécution après leur succès ; aucun tour de suivi `PlanResume` n'est planifié. Une validation terminale peut donc être admise sans budget de récupération restant. Pendant la finalisation forcée, le runtime n'admet que les appels terminaux comptables, les exécute dans la fenêtre restante de hard deadline et ferme l'exécution uniquement si chaque effet terminal réussit.
+- **Outils terminaux** : les outils déclarés `TerminalRun()` deviennent
+  automatiquement comptables et terminent l'exécution après leur succès ;
+  aucun tour `PlanResume` supplémentaire n'est planifié. Pendant la
+  finalisation due à un délai ou un plafond, le runtime n'admet que les appels comptables terminaux,
+  les exécute avant l'échéance absolue et ne ferme l'exécution que si tous leurs
+  effets réussissent. Avant l'appel, il écrit la valeur exacte de
+  `planner.TerminationReason` dans `runtime.FinalizationReasonLabel`
+  (`goa-ai.finalization_reason`). Les étiquettes de l'exécution ou de la
+  politique, ainsi que les sorties du planificateur ou du modèle, ne peuvent ni
+  choisir ni remplacer cette valeur. Les appels ordinaires ne la reçoivent pas.
+
+  Les consommateurs d'appels terminaux à limite fixe ou produits par le
+  planificateur, notamment `tool_failure`, utilisent
+  `runtime.FinalizationReasonLabel`. Déployez ensemble les consommateurs et
+  les workers lors d'une modification de ce contrat d'exécution.
 
 ### Remplacements de stratégie d'exécution
 
@@ -363,7 +566,7 @@ Dans certains environnements, vous souhaiterez peut-être renforcer ou assouplir
 ```go
 err := rt.OverridePolicy(chat.AgentID, runtime.RunPolicy{
     MaxToolCalls:                  3,
-    MaxConsecutiveFailedToolCalls: 1,
+    MaxRecoveryTurns: 1,
     InterruptsAllowed:             true,
 })
 ```
@@ -375,7 +578,7 @@ err := rt.OverridePolicy(chat.AgentID, runtime.RunPolicy{
 | Champ | Description |
 | --- | --- |
 | `MaxToolCalls` | Nombre total maximum d'appels d'outils par exécution |
-| `MaxConsecutiveFailedToolCalls` | Échecs consécutifs avant l'abandon |
+| `MaxRecoveryTurns` | Nouveaux appels au planificateur après un résultat rejeté |
 | `TimeBudget` | Budget horloger pour la course |
 | `FinalizerGrace` | Fenêtre réservée à la finalisation |
 | `InterruptsAllowed` | Activer la fonctionnalité pause/reprise |
@@ -390,12 +593,17 @@ Seuls les champs non nuls sont appliqués (et `InterruptsAllowed` lorsque `true`
 
 ### Étiquettes et moteurs de politiques
 
-Goa-AI s'intègre aux moteurs de politiques enfichables via `policy.Engine`. Les stratégies reçoivent les métadonnées de l'outil (ID, balises), le contexte d'exécution (SessionID, TurnID, étiquettes) et les informations `RetryHint` après les échecs de l'outil.
+Goa-AI s'intègre aux moteurs de politiques enfichables via `policy.Engine`. Les
+politiques reçoivent les métadonnées de l'outil (ID, balises), le contexte
+d'exécution (SessionID, TurnID, étiquettes) et le `ToolFailure` structuré après
+un échec d'exécution.
 
 Les étiquettes arrivent dans :
 - `run.Context.Labels` – disponible pour les planificateurs pendant une exécution
-- entrée d'activité d'outil (`api.ToolInput.Labels`) - clonée dans des exécutions d'outils distribuées afin que les activités d'outils observent les mêmes métadonnées d'exécution, à moins que le planificateur ne remplace les étiquettes pour un appel spécifique
-- exécuter les événements du journal (`runlog.Store`) – conservés avec les événements du cycle de vie pour l'audit/la recherche/les tableaux de bord (là où ils sont indexés)
+- entrée d'activité d'outil (`api.ToolInput.Labels`) – clonée dans les
+  exécutions distribuées ; les appels de finalisation reçoivent aussi le motif
+  détenu par le runtime dans `runtime.FinalizationReasonLabel`
+- **Le stockage du runtime** (`storage.Store`) ajoute les enregistrements immuables par `RunID`. Les méthodes de cycle de vie enregistrent l’état, le point de reprise ou l’annulation avec l’enregistrement correspondant.
 - fin d'exécution et instantanés – les étiquettes de départ ressortent à la fin de l'exécution sur `hooks.RunCompletedEvent.Labels` et `run.Snapshot.Labels`, si bien que les hooks de fin et les lecteurs de `GetRunSnapshot` retrouvent l'identité de l'exécution sans suivi hors bande
 
 ### Filtrage des outils par exécution
@@ -422,10 +630,63 @@ out, err := client.Run(ctx, "session-1", messages,
 )
 ```
 
-Le runtime verrouille les tours de réparation des outils restreints lorsqu'un indice de nouvelle tentative est défini
-`RestrictToTool`, de sorte que le planificateur de suivi ne voit que l'outil qui a besoin d'un
-charge utile corrigée. Cela permet de concentrer la réparation de validation et d'empêcher le modèle
-de dériver vers des outils sans rapport.
+Cette stratégie s'applique à toute l'exécution demandée par l'appelant. Les
+échecs d'outils utilisent un contrat distinct : `ToolFailure.Recovery.Action`
+choisit la correction, une nouvelle planification ou la fin, puis le runtime
+impose le catalogue d'outils correspondant au tour suivant.
+
+### Exécution en texte seul
+
+Utilisez `runtime.WithTextOnly(true)` lorsque l'appelant accepte les messages
+ordinaires de l'assistant et les données métier, mais pas une interface
+interactive. Les appels normaux à `Start` et `Run` acceptent cette option.
+Un hôte peut aussi invoquer une opération Agent autorisée et sélectionnée sans
+créer de conversation :
+
+```go
+handle, err := rt.StartOneShotOperation(
+    ctx, "inspect-active-records", operation, arguments, nil, nil,
+    runtime.WithTextOnly(true),
+)
+if err != nil {
+    return err
+}
+output, err := handle.Wait(ctx)
+```
+
+Ici, `operation` est la déclaration complète générée de l'opération Agent et
+`arguments` est du JSON conforme à son schéma généré d'arguments du modèle en
+texte seul, sans contrôles de rendu. Le dernier `nil` est la map memo obligatoire
+du moteur.
+
+`StartOperation` utilise une session existante appartenant à l'hôte ;
+`StartOneShotOperation` ne crée aucune session. Les outils enregistrés d'Agent
+ou de service utilisent `StartToolOperation` ou `StartOneShotToolOperation` avec
+les valeurs sélectionnées de `ResolvedToolset` et `RegisteredInvocation`. Ces
+quatre méthodes acceptent des arguments `RunOption` facultatifs après `memo`,
+mais **seul `WithTextOnly` est pris en charge**. Toute autre option est rejetée
+avant l'envoi, sans modifier l'identité, l'historique, la politique du fournisseur
+ni le routage. Les méthodes correspondantes `EnsureOperationCompletion`,
+`EnsureOneShotOperationCompletion`, `EnsureToolOperationCompletion` et
+`EnsureOneShotToolOperationCompletion` acceptent la même option et exigent la
+restriction utilisée au lancement.
+
+Le contrat généré pour le texte seul omet les contrôles de rendu facultatifs et
+les consignes d'interface ; l'exécution reçoit des contrôles désactivés. Les
+résultats métier en JSON structuré et les consultations d'état des tâches du
+fournisseur restent possibles. Les outils exigeant une interface ou une
+confirmation, les sorties d'interface et les demandes de saisie à l'hôte sont
+rejetés. La restriction s'applique si l'appelant ou la configuration du
+fournisseur l'active ; aucun ne peut désactiver celle de l'autre. Le travail
+enregistré et les exécutions enfants la conservent, tandis que le fournisseur
+reste responsable des règles d'étiquettes et des budgets d'exécution. Sans
+l'option, l'appelant n'ajoute aucune restriction ; la configuration du fournisseur
+reste applicable.
+
+Mettez à niveau les processus d'envoi et les workers des opérations sélectionnées
+avant d'activer cette option ; les anciens workers rejettent la nouvelle
+politique de l'appelant. Aucune régénération de schéma ni migration des données
+enregistrées n'est nécessaire.
 
 ---
 
@@ -450,7 +711,7 @@ dans le DSL. Le contrat d'exécution de ces outils est :
 - les exécutions réussies doivent remplir `planner.ToolResult.Bounds`
 - le runtime projette les limites détenues par le fournisseur dans les `tool_result` JSON émis, indice de résultat
 données de modèle sous `.Bounds`, charges utiles de hook et événements de flux
-- pour les outils paginés par curseur, le fournisseur définit `Bounds.NextCursor` avec son curseur privé ; le `next_cursor` émis est une référence courte liée à l'exécution, la session et l'outil
+- pour les outils paginés, le code fournisseur définit `Bounds.NextCursor` avec le curseur opaque de la page suivante
 
 `tools.ToolSpec.Bounds` utilise les noms JSON visibles par le modèle. Une
 déclaration DSL peut référencer des attributs Goa en lower-camel comme
@@ -463,12 +724,21 @@ Champs projetés canoniques :
 - `truncated` (obligatoire)
 - `total` (facultatif)
 - `refinement_hint` (facultatif)
-- `next_cursor` (facultatif, lorsqu'il est déclaré via `NextCursor(...)`; c'est une référence de continuation du runtime)
+- `next_cursor` (facultatif lorsque `NextCursor(...)` est exposé par un contrat `Cursor` direct)
 
 `planner.ToolResult.Bounds` reste le seul contrat fournisseur lisible par machine.
 Les types de résultats Go créés restent sémantiques et spécifiques au domaine ; ils n'ont pas besoin de
 dupliquez les champs délimités canoniques juste pour que les modèles puissent les voir.
-Un appel de continuation contient uniquement la référence dans le champ de curseur. Le runtime vérifie sa fraîcheur et sa portée, restaure les arguments d'origine et injecte le curseur privé du fournisseur. La référence ne peut être réutilisée ni déplacée vers une autre session ou un autre outil.
+`ContinueWith("continue_tool", "cursor")` déclare la continuation mécanique
+comme une action distincte. Le runtime ne la propose que lorsque l'historique
+contient une seule tête de chaîne active avec un autre curseur. La correspondance
+exacte du curseur fait avancer les pages séquentielles. Les appels source parallèles
+restent valides, mais plusieurs têtes actives rendent l'action sans argument
+indisponible. Le modèle
+l'appelle avec `{}` et le runtime associe le curseur et les champs de requête
+conservés avant l'exécution. Un `Cursor("cursor")` direct garde le contrat
+ouvert : le modèle répète les arguments inchangés avec le curseur opaque renvoyé
+dans `next_cursor`.
 
 Pour les outils `BindTo` basés sur une méthode, le résultat de la méthode de service lié doit toujours
 transporter les champs délimités canoniques afin que l'exécuteur généré puisse construire
@@ -490,27 +760,50 @@ séparément.
 La gestion des invites est native du runtime et versionnée :
 
 - `runtime.PromptRegistry` stocke les enregistrements `prompt.PromptSpec` de base immuables.
-- `runtime.WithPromptStore(prompt.Store)` permet une résolution de remplacement étendue (`session` -> `facility` -> `org` -> global).
+- `runtime.WithPromptStore(prompt.Store)` active les remplacements par portée. Un remplacement s’applique lorsque son ID de session (s’il en a un) et chacun de ses libellés correspondent à la requête. Un remplacement avec session l’emporte sur un remplacement sans session, puis plus de libellés l’emportent sur moins, puis le plus récent l’emporte. Voir [Gestion des prompts](../prompt-management/#concepts) et son [prérequis de version](../prompt-management/#version-prerequisite).
 - Les planificateurs appellent `PlannerContext.RenderPrompt(ctx, id, data)` pour résoudre et afficher le contenu des invites.
-- Le contenu rendu inclut les métadonnées `prompt.PromptRef` pour la provenance ; les planificateurs peuvent les joindre à
-`model.Request.PromptRefs`.
+- Le contenu rendu liste dans `content.Refs` chaque version de prompt utilisée, y compris les prompts composés avec `{{ render "<prompt-id>" . }}`. Placez cette liste sur la `model.Request` qui utilise le texte.
 
 ```go
-content, err := input.Agent.RenderPrompt(ctx, "aura.chat.system", map[string]any{
+content, err := input.Agent.RenderPrompt(ctx, "assistant.system", map[string]any{
     "AssistantName": "Ops Assistant",
 })
 if err != nil {
     return nil, err
 }
 
+system := &model.Message{
+    Role:  model.ConversationRoleSystem,
+    Parts: []model.Part{model.TextPart{Text: content.Text}},
+}
 resp, err := modelClient.Complete(ctx, &model.Request{
-    RunID:      input.RunContext.RunID,
-    Messages:   input.Messages,
-    PromptRefs: []prompt.PromptRef{content.Ref},
+    Messages:   append([]*model.Message{system}, input.Messages...),
+    PromptRefs: content.Refs,
 })
 ```
 
-`PromptRefs` sont des métadonnées d'exécution pour l'audit/la provenance et ne sont pas des champs de charge utile de fil de fournisseur.
+`PromptRefs` indique quelles versions rendues des prompts ont influencé une requête ; il ne fait pas partie du payload du fournisseur. Le runtime le déduit des enregistrements `prompt_rendered` et des liens parent-enfant, sans maintenir une autre liste susceptible de diverger.
+
+Le rendu n’écrit jamais dans le stockage du runtime. Tous les chemins utilisent
+`prompt.RenderRecorder` pour créer le même `prompt.RenderEvent`, avec l’ID, la
+version et la portée du prompt résolu :
+
+- le code de l’application qui rend les messages initiaux transmet
+  `recorder.Events()` avec ces messages via `runtime.WithRenderedPrompts` ;
+- les activités du planificateur renvoient leurs événements avec le résultat ;
+- la préparation du prompt d’un agent enfant s’exécute dans une activité et
+  renvoie le texte rendu et ses événements dans l’entrée de l’enfant ;
+- `RunOneShot` enregistre les rendus effectués par son callback.
+
+Le workflow enregistre chaque événement accepté sous la même forme
+`PromptRendered`. Le chemin initial n’applique pas une règle de rendu
+différente ; il transmet seulement un événement créé avant le démarrage du
+workflow. La préparation de l’enfant s’exécute dans une activité afin que le
+replay Temporal réutilise le texte et les événements déjà présents dans
+l’historique, sans lire une version plus récente du prompt.
+`RenderRecorder.Events` renvoie les rendus terminés dans un ordre stable par ID
+de prompt, version, session et portée. L’ordre de fin de rendus simultanés ne
+peut donc pas modifier la requête exacte de démarrage du workflow.
 
 ---
 
@@ -520,9 +813,23 @@ resp, err := modelClient.Complete(ctx, &model.Request{
 
 - **Les magasins de mémoire** (`memory.Store`) s'abonnent et ajoutent des événements de mémoire durables (messages utilisateur/assistant, appels d'outils, résultats d'outils, notes de planificateur, réflexion) par `(agentID, RunID)`.
 
-- **Exécuter les magasins d'événements** (`runlog.Store`) ajoutez le journal des événements de hook canonique par `RunID` pour l'audit/débogage de UIs et exécutez l'introspection.
+- **Le stockage du runtime** (`storage.Store`) est unique et appartient à
+  l'application hôte. Il ajoute, pour chaque `RunID`, des enregistrements qui ne
+  peuvent plus changer après leur insertion, afin d'alimenter les interfaces
+  d'audit et de débogage et la consultation des exécutions. Ses méthodes de cycle
+  de vie enregistrent l'état, le point de reprise ou la modification
+  d'annulation avec l'enregistrement immuable correspondant en une seule
+  opération.
 
 - Les **récepteurs de flux** (`stream.Sink`, par exemple Pulse ou SSE/WebSocket personnalisé) reçoivent les valeurs `stream.Event` typées produites par le `stream.Subscriber`. Un `StreamProfile` contrôle quels types d'événements sont émis.
+
+  La transcription durable conserve exactement chaque réponse sélectionnée du
+  fournisseur. Lorsqu'un message assistant contient un appel d'outil, son texte
+  reste dans cette transcription pour la relecture auprès du fournisseur, mais
+  n'est pas émis comme réponse visible par l'utilisateur. Les événements d'outil
+  et d'attente présentent cette étape non terminale. Seuls les messages
+  assistant sans appel d'outil produisent des événements de texte assistant
+  validés.
 
 - **Télémétrie** : les flux de travail et les activités des instruments de journalisation, de métriques et de traçage compatibles OTEL de bout en bout.
 
@@ -545,11 +852,20 @@ priorité sur les modèles créés par DSL pour les événements `tool_start` di
 En production, le modèle courant est le suivant :
 
 - publier des événements de flux d'exécution sur Pulse (flux Redis) à l'aide d'un `stream.Sink`
-- abonnez-vous au **flux de session** (`session/<session_id>`) depuis votre diffusion UI (SSE/WebSocket)
+- abonner l'hôte de confiance au **flux de session** (`session/<session_id>`)
 - arrêtez de diffuser une analyse lorsque vous observez `type=="run_stream_end"` pour l'ID d'exécution actif
+
+Le runtime utilise le profil pour sélectionner les événements de son
+`stream.Subscriber`. `RuntimeHostProfile` inclut le raisonnement en direct et
+les messages exacts du fournisseur destinés à un hôte de confiance. Définissez
+un format d'événement public et copiez les seuls champs autorisés avant de les
+transmettre au navigateur.
 
 ```go
 import (
+    "context"
+    "errors"
+
     pulsestream "goa.design/goa-ai/features/stream/pulse"
     "goa.design/goa-ai/runtime/agent/runtime"
     "goa.design/goa-ai/runtime/agent/stream"
@@ -559,38 +875,56 @@ streams, err := pulsestream.NewRuntimeStreams(pulsestream.RuntimeStreamsOptions{
     Client: pulseClient,
 })
 if err != nil {
-    panic(err)
+    return err
 }
 rt := runtime.New(
+    runtimeStore,
     runtime.WithEngine(eng),
-    runtime.WithStream(streams.Sink()),
+    runtime.WithStream(streams.Sink(), stream.RuntimeHostProfile()),
 )
 
-sub, err := streams.NewSubscriber(pulsestream.SubscriberOptions{SinkName: "ui"})
+sub, err := streams.NewSubscriber(pulsestream.SubscriberOptions{SinkName: "host"})
 if err != nil {
-    panic(err)
+    return err
 }
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
+streamCtx, stop := context.WithCancel(ctx)
+defer stop()
+
+events, errs, cancel, err := sub.Subscribe(streamCtx, "session/session-123")
 if err != nil {
-    panic(err)
+    return err
 }
 defer cancel()
 
 activeRunID := "run-123"
-for {
+var streamErr error
+for events != nil || errs != nil {
     select {
     case evt, ok := <-events:
         if !ok {
-            return
+            events = nil
+            continue
         }
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
+        if streamCtx.Err() != nil || evt.RunID() != activeRunID {
+            continue
         }
-        // evt.SessionID(), evt.RunID(), evt.Type(), evt.Payload()
-    case err := <-errs:
-        panic(err)
+        if evt.Type() == stream.EventRunStreamEnd {
+            stop()
+            continue
+        }
+        // Copiez ici les champs autorisés dans le contrat d'événements public.
+    case err, ok := <-errs:
+        if !ok {
+            errs = nil
+            continue
+        }
+        if err != nil {
+            streamErr = errors.Join(streamErr, err)
+            stop()
+        }
     }
 }
+return streamErr
 ```
 
 ---
@@ -598,7 +932,13 @@ for {
 ## Abstraction du moteur
 
 - **En mémoire** : boucle de développement rapide, pas de dépôts externes
-- **Temporal** : exécution durable, relecture, tentatives, signaux, travailleurs ; activités de fil d'adaptateurs et propagation de contexte
+- **Temporal** : exécution durable, relecture, nouvelles tentatives des activités, signaux et workers ; les adaptateurs relient les activités et propagent le contexte
+
+Les workflows d’agent Goa-AI n’ont qu’une tentative. Le runtime relance les
+activités individuelles lorsque leur contrat le permet, mais ne redémarre
+jamais un workflow d’agent complet après un échec. Un tel redémarrage pourrait
+répéter les effets des outils ou entrer en conflit avec l’enregistrement final
+déjà sauvegardé par la première tentative.
 
 ### Synchronisation sémantique vs vivacité du Temporal
 
@@ -606,7 +946,9 @@ Goa-AI maintient le contrat d'exécution public indépendant du moteur :
 
 - `RunPolicy.Timing.Plan` et `RunPolicy.Timing.Tools` sont des budgets de tentatives sémantiques
 - `runtime.WithTiming(...)` remplace ces budgets sémantiques pour une exécution
-- `runtime.WithWorker(...)` est destiné au placement de file d'attente et non au réglage du moteur de flux de travail
+- Les clients générés utilisent la file d'attente par défaut de l'agent. Passez
+  `runtime.WithTaskQueue("orchestrator.chat")` à un appel `Start` ou `Run`
+  lorsqu'une exécution doit utiliser une autre file
 
 Si vous utilisez l'adaptateur Temporal et avez besoin d'un réglage de l'attente en file d'attente ou de l'activité, configurez
 sur le moteur Temporal lui-même :
@@ -639,70 +981,185 @@ if err != nil {
 Cette division maintient les mécanismes de flux de travail derrière la limite Temporal tandis que le
 le temps d'exécution générique reste honnête à la fois sur Temporal et sur le moteur en mémoire.
 
+### Contrats de l’adaptateur de stockage et de fin
+
+Le runtime enregistre une seule activité typée appelée `runtime.store`. Chaque
+`StorageActivityCommand` définit exactement l’un des champs `Append`,
+`RootStart`, `ChildStart`, `OneShotStart`, `OneShotChildStart`, `Cancellation`,
+`Suspension` ou `Terminal`. Le `StorageActivityResult` renvoyé définit exactement le champ
+correspondant et aucun autre. Un stockage personnalisé renvoie
+`storage.ContractError` lorsque répéter la même commande ne peut pas réussir.
+Les pannes temporaires de base de données ou de réseau restent des erreurs
+ordinaires et peuvent être retentées. `runtime.WithStorageActivityTimeout`
+définit le délai Start-to-Close de l’activité et exige une valeur supérieure à
+zéro.
+
+`Engine.QueryRunCompletion` renvoie le `Status` actuel de l’exécution. Une fois
+l’exécution fermée, le même résultat contient aussi son instant stable
+`CompletedAt` et son `Output` final ou son `WorkflowError`.
+`EnsureRunCompletion` utilise `CompletedAt` comme horodatage de l’enregistrement,
+afin que chaque nouvelle tentative envoie la même valeur. L’erreur distincte de
+la méthode indique que le moteur n’a pas pu récupérer ces informations. Il
+n’existe pas de requête de statut séparée.
+
+La préparation du prompt d’un enfant renvoie exactement un `Success` ou un
+`Failure`. Le succès contient uniquement les messages et les informations sur
+les prompts rendus. Le workflow déduit l’identité de l’exécution enfant, de la
+session, du parent, de l’outil et des étiquettes depuis l’appel d’outil original
+déjà enregistré. Le moteur en mémoire copie et limite l’entrée et la sortie et
+applique la même politique de nouvelle tentative que Temporal.
+
 ---
 
 ## Exécuter des contrats
 
 - `SessionID` est requis pour les démarrages de session. `Start` et `Run` échouent rapidement lorsque `SessionID` est vide ou un espace
 - `StartOneShot` et `OneShotRun` sont explicitement sans session. Ils ne nécessitent ni ne créent de session et n'émettent pas d'événements de flux à l'échelle de la session.
+- L’hôte crée les sessions avant de soumettre un travail avec session. Les runtimes d’agents ne créent, ne terminent et ne suppriment pas les sessions
+- Le moteur accepte un workflow racine avant que sa première activité enregistre l’exécution. Le runtime ne crée aucun enregistrement `pending` avant cette acceptation
+- Répéter un démarrage avec le même ID d’exécution et exactement la même
+  requête renvoie le workflow accepté tant que son historique reste
+  interrogeable. Réutiliser l’ID avec une autre entrée est refusé. Après la
+  durée de conservation de l’historique, l’identité permanente de la commande
+  appartient au service produit, pas à Goa-AI
+- Les démarrages racine, enfant et ponctuel utilisent des opérations distinctes. Les démarrages d'enfants enregistrent ensemble le lien parent et le démarrage de l'enfant ; les démarrages ponctuels enregistrent les métadonnées complètes sans session
+- Temporal termine un workflow enfant si son workflow parent se ferme en premier
+- Tout nouvel enfant exige un parent actif. `StartChildRun` et `StartOneShotChildRun` enregistrent chacun le lien parent et le démarrage de l'enfant ensemble. Une nouvelle tentative identique déjà acceptée reste valide après l'arrêt du parent ; une tentative modifiée ou un nouvel enfant est rejeté
+- La demande d’annulation enregistrée et la fermeture d’une suspension gardent
+  leur premier motif. Voir la [résolution des suspensions](../memory-sessions/#suspension-resolution)
+  pour les conflits, les racines déjà fermées et les successeurs admis.
+- La suspension et la fin enregistrent le nouvel état avec l’enregistrement correspondant, qui ne peut plus être modifié
+- Les payloads durables `RunStarted`, `RunSuspended`, `RunCompleted` et `ChildRunLinked` doivent contenir exactement une valeur JSON du type correspondant. Les champs inconnus et les valeurs JSON supplémentaires sont rejetés
 - Les agents doivent être enregistrés avant la première exécution. Le moteur d'exécution rejette l'enregistrement après la première soumission d'exécution avec `ErrRegistrationClosed` pour que les opérateurs du moteur restent déterministes.
-- Les exécuteurs d'outils reçoivent des métadonnées explicites par appel (`ToolCallMeta`) plutôt que des valeurs de pêche de `context.Context`
+- Les exécuteurs d'outils reçoivent des métadonnées explicites par appel
+  (`ToolCallMeta`) plutôt que d'extraire des valeurs de `context.Context`.
+  Leurs étiquettes copient celles de l'exécution et de la politique et ne
+  contiennent `runtime.FinalizationReasonLabel` que pour un appel de
+  finalisation terminale
 - Ne comptez pas sur des solutions de repli implicites ; tous les identifiants de domaine (exécution, session, tour, corrélation) doivent être transmis explicitement
+
+### Garantir l’enregistrement final et sa livraison {#ensuring-a-final-record-and-its-delivery}
+
+Les workflows normaux relancent les écritures de suspension et de fin jusqu’à
+ce que le stockage du runtime les accepte. Un hôte peut utiliser deux commandes
+explicites après la fermeture de l'historique du moteur :
+
+- `Runtime.EnsureRunCompletion(ctx, runID)` enregistre une suspension ou un
+  résultat final manquant tant que l'exécution reste active dans le stockage.
+  Si elle est déjà terminée, ou si un autre résultat final l'emporte pendant
+  l'exécution de la commande, celle-ci valide et livre exactement le résultat
+  enregistré.
+- `Runtime.EnsureChildRunLink(ctx, runID)` valide et livre uniquement le lien
+  parent exact d'une exécution enfant associée à une session. Les hôtes peuvent
+  l'appeler dans l'ordre des parents vers les enfants avant de livrer les
+  résultats finaux des enfants imbriqués.
+
+`EnsureRunCompletion` livre le lien parent avant l'événement final d'un enfant.
+Les clés d'événement stables permettent de répéter sans risque la livraison au
+flux, et un résultat déjà enregistré ne produit pas une nouvelle notification
+locale du cycle de vie. Aucune des deux commandes ne modifie le résultat accepté
+par le stockage.
+
+Les deux commandes exigent `Runtime.WithStream` lorsque le statut de la session
+utilisé pour la livraison est actif. `EnsureChildRunLink` lit le statut actuel
+avec `LoadSessionStatus`. `EnsureRunCompletion` utilise plutôt le
+`SessionStatus` renvoyé avec l’écriture de l’enregistrement final ou sa nouvelle
+tentative identique. Une session nouvellement constatée comme terminée conserve
+ses enregistrements et n’émet rien sur le flux. Si le stockage a accepté
+l’événement pendant que la session était active, cet événement reste à livrer :
+terminer la session pendant les nouvelles tentatives de ce même appel de
+livraison ne l’annule pas.
+
+`EnsureRunCompletion` renvoie `ErrRunCompletionNotReady` lorsque le moteur
+signale encore un workflow actif. Il renvoie `ErrRunCompletionCorrupt` lorsque
+l'historique du moteur ou les données de cycle de vie enregistrées ne peuvent
+pas former un résultat valide unique. Une erreur de lecture de l'historique du
+moteur est renvoyée au code appelant et n'est jamais enregistrée comme échec
+du workflow.
+
+Les méthodes de liste et d'instantané sont en lecture seule et n'appellent
+jamais ces commandes. Ces commandes n'ajoutent aucune migration du schéma de la
+base de données et ne changent aucun format public. Elles modifient toutefois
+l'interface Go des stockages personnalisés, et les enregistrements durables
+existants doivent respecter les formes JSON typées et strictes décrites dans
+[Mémoire et sessions](../memory-sessions/#durable-event-json).
 
 ---
 
-## Pause et reprise
+## Entrées externes et continuations de workflow
 
-Les flux de travail Human-in-loop peuvent suspendre et reprendre les exécutions à l'aide des assistants d'interruption du runtime :
+Chaque suspension enregistrée possède une résolution permanente unique.
+`CancelRun` peut fermer une racine sans travail restant sans nouveau workflow ;
+les Tasks, enfants et opérations distantes conservés utilisent le nettoyage
+durable. Voir [Mémoire et sessions](../memory-sessions/#suspension-resolution)
+pour les courses, motifs d'annulation et la mise à niveau coordonnée du stockage.
+
+Chaque entrée utilisateur acceptée démarre un workflow de premier niveau pour
+ce tour. Le workflow se termine soit avec le résultat final de ce tour, soit
+avec une suspension en attente d'une entrée externe. Les agents imbriqués
+continuent à s'exécuter dans des workflows enfants liés.
+
+Les clarifications, questions structurées, résultats d'outils externes et
+confirmations terminent correctement le workflow courant. Le
+`RunOutput.Suspension` renvoyé contient des demandes `Pending` visibles et un
+point de reprise `Checkpoint` privé. L’application conserve la suspension complète
+dans un stockage serveur fiable et transmet uniquement `Suspension.Pending` à
+l’interface ou au système externe qui doit répondre. Elle ne transmet jamais le
+point de reprise privé à un client non fiable. Aucun workflow Temporal ne reste
+ouvert pendant la décision d'une personne.
+
+Avant de se terminer, Goa-AI enregistre son point de reprise privé sous l'ID de
+l'exécution achevée. L'application doit accepter atomiquement une seule réponse
+afin que deux requêtes concurrentes ne puissent pas continuer le même état.
+Elle démarre ensuite un nouveau workflow avec l'ID de l'exécution précédente,
+un nouvel ID d'exécution, un nouvel ID de tour et une réponse typée :
+
+Si l'acceptation de la réponse doit être enregistrée avec des données produit,
+appelez `PrepareContinuation`, puis `MarshalBinary`, et enregistrez ces octets
+avec la réponse dans une seule transaction. Le processus qui lance le workflow
+charge ces octets, appelle `ParsePreparedRun`, puis transmet la valeur restaurée
+à `StartPrepared`. Utilisez `Continue` uniquement lorsqu'aucune écriture
+applicative ne sépare la validation de la soumission au moteur.
 
 ```go
-import "goa.design/goa-ai/runtime/agent/interrupt"
-
-// Pause
-if err := rt.PauseRun(ctx, interrupt.PauseRequest{
-    RunID: "session-1-run-1",
-    Reason: "human_review",
-}); err != nil {
-    panic(err)
-}
-
-// Resume
-if err := rt.ResumeRun(ctx, interrupt.ResumeRequest{
-    RunID: "session-1-run-1",
-}); err != nil {
-    panic(err)
-}
-```
-
-En coulisses, les signaux de pause/reprise mettent à jour le magasin d'exécution et émettent des événements de hook `run_paused`/`run_resumed` afin que les couches UI restent synchronisées.
-
-### Fournir des résultats d'outils externes
-
-Certaines attentes reprennent avec des **résultats d'outils fournis par un acteur externe** plutôt que par `ExecuteToolActivity` lui-même. Des exemples courants sont les outils appartenant à l'interface utilisateur, tels que les questions structurées ou les services de pont qui collectent les résultats d'un autre système, puis réactivent la sauvegarde.
-
-Utilisez `ProvideToolResults` avec les résultats bruts fournis :
-
-```go
-err := rt.ProvideToolResults(ctx, interrupt.ToolResultsSet{
-    RunID: "run-123",
-    ID:    "await-1",
-    Results: []*api.ProvidedToolResult{
-        {
-            Name:       "chat.ask_question.ask_question",
-            ToolCallID: "toolcall-1",
-            Result:     rawjson.Message(`{"answers":[{"question_id":"topic","selected_ids":["alarms"]}]}`),
+next, err := client.Continue(
+    ctx,
+    "session-1",
+    previous.RunID,
+    "run-124",
+    "turn-2",
+    &api.PendingInputResponse{
+        Clarification: &api.ClarificationAnswer{
+            ID:     "clarify-device",
+            Answer: "Device ID is ABC-123",
         },
     },
-})
+    runtime.WorkflowOptions{},
+)
 ```
 
-Contracter:
+Lors de la préparation de la continuation, l’application transmet uniquement
+l’ID de l’exécution terminée et la réponse typée. Goa-AI charge le point de
+reprise, valide sa version et la demande en attente, restaure les payloads
+enregistrés avec les codecs générés actuels et reprend la planification. Les
+octets de `PreparedRun` peuvent contenir une copie de ce point de reprise et la
+transcription complète. Conservez-les uniquement dans un stockage applicatif
+fiable avec un accès contrôlé ; ne les envoyez jamais à un client non fiable.
 
-- Les appelants fournissent le **résultat canonique brut JSON** plus les `Bounds`, `Error` et `RetryHint` facultatifs.
-- Les appelants ne construisent **pas** `api.ToolEvent` ; il s’agit de l’enveloppe de flux de travail interne du runtime.
-- Le moteur d'exécution décode le résultat fourni à l'aide de la spécification de l'outil enregistré, exécute la matérialisation des résultats typés, attache tous les side-cars réservés au serveur, ajoute le `tool_result` canonique à la transcription/au journal d'exécution, puis reprend la planification.
+Le format accepté est `goa-ai.run-suspension.v15`. Il référence l’historique conservé et
+retient l’état actif des outils et de récupération. Les versions antérieures sont
+refusées. Suivez les exigences de [mise à niveau et retour
+arrière](../provider-operations/#upgrade) avant de changer les workers.
 
-Cela maintient le chemin d'attente conceptuellement aligné sur le chemin d'exécution normal : les deux flux convergent vers le même contrat `planner.ToolResult` typé avant la publication.
+Lorsqu’une réponse termine un appel d’outil créé par le modèle dans le workflow
+précédent, le nouvel événement `tool_end` porte deux identités :
+
+- son ID d’exécution normal désigne le nouveau workflow qui a reçu la réponse ;
+- `call_run_id` désigne le workflow précédent qui a émis le `tool_start`.
+
+Les consommateurs du flux doivent associer ces événements avec `call_run_id` et
+l’ID de l’appel. Ils ne doivent ni rechercher les exécutions précédentes, ni
+supposer que l’appel et son résultat appartiennent au même workflow.
 
 ---
 
@@ -732,7 +1189,7 @@ Au moment de l'exécution, la confirmation est implémentée sous la forme d'un 
     "id": "...",
     "title": "...",
     "prompt": "...",
-    "tool_name": "atlas.commands.change_setpoint",
+  "tool_name": "facility.commands.change_setpoint",
     "tool_call_id": "toolcall-1",
     "payload": { "...": "canonical tool arguments (JSON)" }
   }
@@ -744,17 +1201,18 @@ Contracter:
 - Les remplacements de confirmation peuvent personnaliser le rendu de l'invite et du résultat refusé, mais ils n'introduisent pas de canal de charge utile d'affichage distinct ni ne modifient la signification de `payload`.
 - Les produits qui nécessitent une confirmation plus riche UI doivent la matérialiser dans la couche d'application à partir de la charge utile canonique et des lectures appartenant à l'application.
 
-- **Fournir une décision** (via `ProvideConfirmation` lors de l'exécution) :
+- **Réponse de continuation** :
 
   ```go
-  err := rt.ProvideConfirmation(ctx, interrupt.ConfirmationDecision{
-      RunID:       "run-123",
-      ID:         "await-1",
-      Approved:    true,              // or false
-      RequestedBy: "user:123",
-      Labels:      map[string]string{"source": "front-ui"},
-      Metadata:    map[string]any{"ticket_id": "INC-42"},
-  })
+  response := &api.PendingInputResponse{
+      Confirmation: &api.ConfirmationDecision{
+          ID:          "await-1",
+          Approved:    true, // or false
+          RequestedBy: "user:123",
+          Labels:      map[string]string{"source": "front-ui"},
+          Metadata:    map[string]any{"ticket_id": "INC-42"},
+      },
+  }
   ```
 
 ### Événements d’autorisation d’outil
@@ -769,14 +1227,15 @@ Cet événement est l'enregistrement canonique « qui/quand/quoi » pour un ap
 - `tool_name`, `tool_call_id`
 - `approved` (vrai/faux)
 - `summary` (résumé déterministe rendu à l'exécution)
-- `approved_by` (copié à partir de `interrupt.ConfirmationDecision.RequestedBy`, destiné à être un identifiant principal stable)
+- `approved_by` (copié à partir de `api.ConfirmationDecision.RequestedBy`, destiné à être un identifiant principal stable)
 
 L'événement est émis immédiatement après la réception de la décision (avant l'exécution de l'outil en cas d'approbation, et avant la synthèse du résultat de l'outil refusé en cas de refus).
 
 Remarques :
 
 - Les consommateurs doivent traiter la confirmation comme un protocole d'exécution :
-  - Utilisez le motif `RunPaused` associé (`await_confirmation`) pour décider quand afficher une confirmation UI.
+  - Affichez le premier élément en attente lorsque son type est `confirmation`,
+    puis envoyez la décision avec `AgentClient.Continue`.
   - Ne couplez pas le comportement UI à un nom d’outil de confirmation spécifique ; traitez-le comme un détail de transport interne.
 - Les modèles de confirmation (`PromptTemplate` et `DeniedResultTemplate`) sont des chaînes Go `text/template`
 exécuté avec `missingkey=error`. En plus des fonctions de modèle standard (par exemple `printf`),
@@ -788,8 +1247,10 @@ exécuté avec `missingkey=error`. En plus des fonctions de modèle standard (pa
 
 Le runtime valide les interactions de confirmation à la limite :
 
-- La confirmation `ID` correspond à l'identifiant d'attente en attente lorsqu'elle est fournie.
-- L'objet de décision est bien formé (`RunID` non vide, valeur booléenne `Approved`).
+- La confirmation `ID` correspond à l'identifiant de la demande en attente
+  lorsqu'elle est fournie.
+- La continuation contient exactement une variante de réponse et une décision
+  bien formée.
 
 ---
 
@@ -816,10 +1277,10 @@ Ces contrats sont distincts :
 | `ToolSpec.Meta` | Un outil, pour chaque exécution | Annotations générées et inertes dont la sémantique appartient au consommateur nommé ; les métadonnées seules ne changent pas le runtime. |
 | `ToolSpec.Bookkeeping` | Un outil, pour chaque exécution | L'appel est un enregistrement de contrôle durable dont le succès ne requiert pas un autre tour du planificateur. Il ne consomme aucun budget de récupération ou d'échecs consécutifs. |
 | `ToolSpec.TerminalRun` | Un outil, pour chaque exécution | Le succès termine lui-même l'exécution et implique automatiquement la comptabilité. |
-| `RetryHint.AllowsRetry()` | Un résultat en échec | Une autre tentative d'outil est permise dans cette exécution. Une indication de timeout classe l'échec comme terminal et renvoie false. |
+| `ToolFailure.Recovery.Action` | Un résultat en échec | Choisit la correction en gardant l'outil en échec disponible, la replanification sans cet outil ou la finalisation. |
 | `PlanResult.SynthesizeAfterTools` | Un lot sélectionné | Si le lot n'a aucun échec récupérable, le prochain tour du planificateur doit répondre. |
 | `PlanResumeInput.SynthesisOnly` | Une activité du planificateur | Renvoyer une réponse finale ; les appels d'outils sont invalides. |
-| `PlanResumeInput.Finalize` | Arrêt imposé par le runtime | Un plafond ou une deadline interdit le travail normal. |
+| `PlanResumeInput.Finalize` | Fin imposée par le runtime | Les nouvelles opérations sont interdites. Avec le motif `tool_failure`, le catalogue annoncé peut conserver les pages de requêtes déjà commencées. |
 
 Le runtime choisit l'état suivant dans cet ordre :
 
@@ -827,7 +1288,8 @@ Le runtime choisit l'état suivant dans cet ordre :
 | --- | --- |
 | Un plafond ou une deadline impose la finalisation | Tour `Finalize` |
 | Un outil `TerminalRun` a réussi | Fin immédiate |
-| Un résultat en échec a `AllowsRetry() == true` | Tour normal de réparation |
+| Un échec `finish` reste actif | `Finalize` avec le motif `tool_failure` ; conserve les pages annoncées et les outils terminaux de comptabilité |
+| Un résultat en échec a `ToolFailure.AllowsToolTurn() == true` | Tour normal de récupération |
 | `SynthesizeAfterTools` vaut true | Tour `SynthesisOnly` |
 | Sinon | Tour normal de continuation |
 
@@ -835,6 +1297,105 @@ Ainsi, l'intention du planificateur ne devient pas une seconde politique de
 reprise. Un échec récupérable est réparé d'abord ; un lot final réussi ou en
 échec terminal passe à la synthèse. Le runtime rejette les appels d'outils
 renvoyés depuis un tour `SynthesisOnly`.
+
+### Récupération après un échec d'outil {#finish-recovery}
+
+Chaque `ToolFailure` récupérable sélectionne aussi une `Recovery.Action` :
+
+- `correct_call` garde l'outil en échec disponible et transmet au prochain tour
+  du planificateur l'entrée rejetée, les problèmes de validation générés, les
+  indications sur les champs et un exemple. Il n'impose pas un appel de
+  remplacement par échec. Le planificateur peut regrouper le travail, effectuer
+  autant d'appels valides que nécessaire aux outils annoncés, attendre une
+  entrée ou répondre avec les éléments déjà recueillis.
+- `replan` retire l'outil en échec du prochain tour. Le planificateur peut
+  utiliser un autre outil annoncé, attendre une entrée ou répondre.
+- `finish` interdit toute nouvelle opération jusqu'à la fin de l'exécution.
+  Le planificateur peut répondre, utiliser les outils terminaux enregistrés pour
+  sauvegarder son résultat final ou lire une page annoncée d'une requête déjà commencée.
+
+Avec `finish`, `PlanResumeInput.Finalize` porte le motif `tool_failure`. Le
+catalogue actuel, et non le motif seul, détermine les actions disponibles. Une
+page et un envoi terminal ne peuvent pas partager un lot : le runtime rejette
+ce lot avant toute exécution. Les nouvelles demandes d'entrée et les étapes
+de synthèse séparées sont également rejetées. Sans page disponible, seule la
+conclusion terminale reste possible. Une finalisation due à un délai ou un
+plafond ne permet jamais la pagination.
+
+Les échecs d'outils actifs et les indications concernant une réponse du modèle
+rejetée sont des faits distincts. Les rejets et les pages obtenues conservent
+l'échec original, son message et l'interdiction de nouveau travail. Les
+restrictions ordinaires de `correct_call` et `replan` prennent fin avec leur
+propre épisode de récupération. La validation du modèle fournit les contraintes
+du schéma et les exemples ; le runtime demande une réponse de remplacement
+conforme aux actions et exigences de conclusion actuelles, pas nécessairement un appel d'outil.
+
+Les pages obtenues consomment les budgets habituels d'outils et de temps, mais
+ni tentative de remplacement ni réinitialisation de l'allocation de l'échec
+`finish`. Chaque remplacement dû à un rejet consomme toujours `MaxRecoveryTurns`.
+Si l'envoi terminal nécessite des arguments corrigés, la requête suivante
+conserve l'échec original et le nouveau diagnostic de validation. Seul l'outil
+terminal en échec est annoncé pour cette correction ; les pages ne réapparaissent pas.
+
+Un tour ordinaire de `correct_call` combine les outils exécutables de l'agent
+actuel avec les contrats exacts des outils en échec. Les noms et contrats
+identiques sont dédupliqués ; les contrats contradictoires, les enregistrements
+d'exécution manquants et les outils révoqués provoquent un échec avant l'appel
+au modèle. Les restrictions de l'appelant, celles des étiquettes de l'exécution
+et les exclusions de récupération restent applicables. Un outil de correction
+interdit provoque une erreur ; le runtime ne l'écarte pas silencieusement et ne
+le rétablit pas après filtrage. L'autorisation du service exécutant vérifie
+toujours chaque appel.
+
+Les requêtes inachevées conservent leurs actions de continuation générées par le
+runtime ; les demandes en échec ne créent pas de continuation. La finalisation
+forcée ne propose à la correction que l'outil terminal exact en échec, et les
+tours de synthèse seule restent sans outils. Après une correction ordinaire,
+les tours normaux reviennent aux outils de l'agent actuel ; un échec `finish`
+actif continue d'interdire les nouvelles opérations.
+
+Le workflow possède les informations de correction visibles par le modèle.
+Avant d'enregistrer l'échec, il remplace l'entrée antérieure et l'exemple
+fournis par l'exécuteur par l'appel original du fournisseur et la spécification
+de l'outil enregistrée. Une continuation créée par le runtime n'a aucune entrée
+produite par le modèle et ne peut donc pas demander `correct_call` ; les
+curseurs privés et les champs injectés ne peuvent ainsi pas réapparaître dans
+une requête de modèle ultérieure.
+
+Les transcriptions du modèle associent appels et résultats avec
+`ModelToolCallID`. Les activités, tentatives et enregistrements d'exécution
+utilisent un `ToolCallID` distinct attribué par le runtime. Ces deux IDs ne sont
+ni interchangeables ni dérivés de l'ordre des appels.
+
+Le runtime enregistre le catalogue exact présenté pendant un tour de
+récupération et rejette tout appel exécutable qui n'en fait pas partie, y
+compris un appel intégré à une demande d'entrée utilisateur ou externe. Les
+codecs générés valident toujours chaque charge utile, et les limites d'outils,
+d'échecs et de temps arrêtent toujours les travaux invalides répétés. Si un
+tour de récupération attend une entrée, ses éléments d'échec restent
+disponibles à la reprise. Le travail de récupération ordinaire accepté termine
+son épisode ; une page ou une réponse de remplacement n'efface jamais un échec
+`finish` actif.
+
+Les entrées d'activité de récupération et leur catalogue annoncé font partie de
+l'historique durable du workflow. Les déploiements de production doivent utiliser
+Temporal Worker Deployment Versioning avec des versions épinglées et conserver
+chaque ancienne version jusqu'à ce que Temporal la signale comme drainée.
+Démarrer un nouveau worker n'autorise pas à rejouer un workflow existant avec
+du nouveau code. Une continuation est un nouveau workflow et peut utiliser la
+version actuelle après validation de son checkpoint enregistré.
+
+Ce changement n'ajoute aucun champ aux activités ou aux checkpoints et ne
+nécessite aucune migration de données. Les planificateurs personnalisés doivent
+utiliser le catalogue annoncé avec `Finalize.Reason` ; mettez-les à jour avec
+le runtime. Les anciens historiques qui ont rouvert du travail métier après
+un échec `finish` ne sont pas compatibles avec cette exécution : leurs plans
+d'outils ordinaires sont rejetés avant exécution. Gardez les historiques
+concernés encore actifs sur leur version de worker d'origine ou terminez-les
+avant de la remplacer. Décoder un checkpoint ne prouve pas la compatibilité
+de rejeu de l'historique. Vérifiez aussi l'affectation des historiques aux
+workers lors d'un retour arrière ; ne mélangez pas les versions d'activités
+au sein d'un workflow concerné.
 
 Lorsque `PlanResumeInput.Finalize` est défini, les planificateurs peuvent
 renvoyer des outils terminaux de comptabilité ; ces appels ne sont pas rejoués
@@ -849,23 +1410,55 @@ Les planificateurs reçoivent également un `PlannerContext` via `input.Agent` q
 - `RemoveReminder(id string)` - effacer les rappels lorsque les conditions préalables ne sont plus valables
 - `Memory()` - accéder à l'historique des conversations
 
+### Préparer les messages de conversation {#preparing-conversation-messages}
+
+`PlanInput.Messages` et `PlanResumeInput.Messages` contiennent l'historique
+enregistré. Traitez-le en lecture seule. Le planificateur peut le consulter et
+construire des requêtes sans déclencher de comptage ni de résumé.
+
+Le runtime applique la politique d'historique à chaque requête envoyée par
+`Complete` ou `Stream` via un client de modèle du runtime. La politique
+reçoit la requête complète, le compteur de jetons du client de destination
+et un résumé antérieur réutilisable. Des requêtes aux options différentes
+sont préparées séparément. L'historique enregistré reste intact.
+
+La préparation utilise le contexte de l'appel. En cas d'échec du comptage ou
+du résumé, l'appel au modèle renvoie l'erreur. Le rejeu d'une activité terminée
+utilise son résultat enregistré.
+
+Lors de la mise à niveau, remplacez le rappel retiré `PrepareMessages` par
+`Messages`, y compris dans les tests directs et les conversions des entrées.
+Traitez l'erreur de préparation lors de l'appel au modèle. Consultez le
+[contrat de préparation de Goa-AI](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#preparing-conversation-messages)
+pour la migration des politiques d'historique personnalisées.
+
 ---
 
 ## Modules de fonctionnalités
 
-- `runtime/mcp` – Appelants MCP pour les transports HTTP, SSE et stdio
+- `runtime/agent/storage/inmem` – stockage intégré en mémoire pour les exemples et les tests
+
+- `runtime/mcp` – appelants MCP pour HTTP et stdio ; HTTP accepte les réponses JSON et les flux d'événements
 - `features/memory/mongo` – magasin de mémoire durable
 - `features/prompt/mongo` – Magasin de remplacement d'invite soutenu par Mongo
-- `features/runlog/mongo` – exécuter le magasin de journaux d'événements (ajout uniquement, pagination du curseur)
-- `features/session/mongo` – magasin de métadonnées de session
 - `features/stream/pulse` – Assistants récepteurs/abonnés Pulse
-- `features/model/{anthropic,bedrock,openai}` – modèles d'adaptateurs client pour les planificateurs
-- `features/model/middleware` – middlewares `model.Client` partagés (par exemple, limitation de débit adaptative)
-- `features/policy/basic` – moteur de stratégie simple avec listes d'autorisation/blocage et gestion des astuces de nouvelle tentative
+- `features/model/{anthropic,bedrock,openai,vertex}` – adaptateurs de
+  fournisseurs qui renvoient des clients de modèle validés
+- `features/model/gateway` – serveur de fournisseur distant et clients de
+  transport validés
+- `features/model/middleware` – middleware installé sous la validation du
+  client, notamment la limitation adaptative fondée sur le nombre exact de
+  jetons
+- `features/policy/basic` – moteur de stratégie simple avec listes
+  d'autorisation et de blocage et gestion de `ToolFailure`
 
 ### Modéliser le débit client et la limitation du débit
 
-Goa-AI est livré avec un limiteur de débit adaptatif indépendant du fournisseur sous `features/model/middleware`. Il encapsule n'importe quel `model.Client`, estime les jetons par requête, met les appelants en file d'attente à l'aide d'un compartiment de jetons et ajuste son budget effectif de jetons par minute à l'aide d'une stratégie d'augmentation/diminution additive (AIMD) lorsque les fournisseurs signalent une limitation.
+Goa-AI fournit dans `features/model/middleware` un limiteur adaptatif fondé
+sur les jetons d'entrée. Il demande au client encapsulé le nombre exact de
+jetons de la requête, réserve cette capacité avant l'appel et ajuste son budget
+effectif de jetons d'entrée par minute lorsque le fournisseur signale une
+limitation.
 
 ```go
 import (
@@ -876,24 +1469,40 @@ import (
 )
 
 awsClient := bedrockruntime.NewFromConfig(cfg)
-bed, _ := bedrock.New(awsClient, bedrock.Options{
+bed, err := bedrock.New(awsClient, bedrock.Options{
     DefaultModel: "us.anthropic.claude-4-5-sonnet-20251120-v1:0",
 })
+if err != nil {
+    panic(err)
+}
 
 rl := mdlmw.NewAdaptiveRateLimiter(
     ctx,
     throughputMap,       // *rmap.Map joined earlier (nil for process-local)
     "bedrock:sonnet",    // key for this model family
-    80_000,              // initial TPM
-    1_000_000,           // max TPM
+    80_000,              // initial input tokens per minute
+    1_000_000,           // maximum input tokens per minute
 )
-limited := rl.Middleware()(bed)
+limited, err := rl.Middleware()(bed)
+if err != nil {
+    panic(err)
+}
 
-rt := runtime.New()
+rt := runtime.New(runtimeStore)
 if err := rt.RegisterModel("bedrock", limited); err != nil {
     panic(err)
 }
 ```
+
+La construction du middleware ne teste pas le comptage. Si le fournisseur ou
+la requête ne peut pas être compté exactement, le premier appel `Complete` ou
+`Stream` renvoie `model.ErrTokenCountingUnsupported` avant l'inférence. Vertex
+Gemini prend en charge ce comptage ; Bedrock seulement pour les requêtes et
+modèles acceptés par Runtime `CountTokens`. OpenAI n'a pas de compteur natif.
+
+Le limiteur mesure uniquement les jetons d'entrée. Un succès unaire ou la fin
+propre d'un flux augmente progressivement le budget ; une limitation unaire ou
+terminale le réduit. Ouvrir ou fermer un flux ne constitue pas un succès.
 
 ---
 
@@ -901,16 +1510,117 @@ if err := rt.RegisterModel("bedrock", limited); err != nil {
 
 Les planificateurs Goa-AI interagissent avec de grands modèles de langage via une **interface indépendante du fournisseur**. Cette conception vous permet d'échanger des fournisseurs (AWS Bedrock, OpenAI, Google Vertex AI — Gemini et Claude-on-Vertex — ou des points de terminaison personnalisés) sans modifier votre code de planificateur.
 
-### L'interface modèle.Client
+### Le client de modèle validé
 
-Toutes les interactions LLM passent par l'interface `model.Client` :
+Toutes les interactions du planificateur passent par un `model.Client` opaque :
 
 ```go
-type Client interface {
-    Complete(ctx context.Context, req *Request) (*Response, error)
-    Stream(ctx context.Context, req *Request) (Streamer, error)
+resp, err := client.Complete(ctx, req)
+stream, err := client.Stream(ctx, req) // *model.ValidatedStream
+```
+
+Les intégrations implémentent `model.Provider`, qui produit les réponses et
+fragments de transport bruts. Goa-AI construit `model.Client` avec
+`model.NewClient(provider)` et valide les requêtes ainsi que les réponses
+complètes autour du fournisseur. Les packages externes ne peuvent ni
+implémenter `model.Client` ni exposer des fragments bruts au planificateur.
+
+Avant l'appel, le client valide les noms et schémas d'outils, les parties de
+messages, les options de raisonnement, la sortie structurée et les valeurs
+dynamiques. Les requêtes et réponses unaires sont limitées à 16 Mio et
+100 000 valeurs visitées ; les métadonnées imbriquées ont une profondeur
+maximale de 64. Le streaming applique un budget cumulé aux fragments et à la
+réponse terminale. Toute violation refuse l'opération entière : Goa-AI ne
+tronque, ne répare et ne convertit jamais les données du modèle.
+
+Un `ValidatedStream` doit être lu jusqu'à `io.EOF`. Ce n'est qu'alors que
+`Response()` rend la réponse canonique acceptée. Un flux incomplet, mal formé
+ou contradictoire renvoie une erreur sans réponse acceptée.
+
+Les appels d'outils complets doivent satisfaire leur schéma annoncé et leur
+décodeur généré associé, s'il existe, avant d'être transmis au planificateur.
+Les métadonnées permettent d'expliquer des violations indépendantes de champs
+requis, de types, d'énumérations ou de longueurs de tableaux. Une borne de tableau
+est inclusive et s'applique au tableau soumis, pas à l'exécution entière :
+`Field "items" must contain at most 3 items.`
+
+Le runtime suit les contraintes obligatoires indépendantes, dont `allOf`, et
+seulement la branche d'union choisie par un discriminateur valide. Il ne transforme
+pas les branches alternatives d'`anyOf`, les candidats de `contains` ni les contrôles
+des noms de propriétés en obligations de modifier chaque valeur correspondante.
+Les indices et clés de dictionnaires apparaissent comme `*` ; les champs non déclarés
+sont signalés sur leur objet parent sans répéter le nom soumis.
+
+Les instructions sont triées et dédupliquées. Des instructions distinctes pour
+un même chemin affiché sont omises, sans tenter de combiner leurs contraintes.
+Les instructions utiles pour les autres champs subsistent même si certaines sont
+ambiguës, non prises en charge ou trop longues. Chaque instruction, description
+et énumérations comprises, tient entière dans la limite d'octets ; une correction
+partielle indique que d'autres erreurs ne sont pas détaillées. Si aucune ne peut
+être incluse, l'instruction reste générique. Les arguments restent rejetés avant
+l'exécution ; Goa-AI ne les découpe, ne les tronque ni ne les réécrit. Les erreurs
+d'origine, les règles d'acceptation et la limite de récupération ne changent pas.
+
+Lorsqu'un rejet de schéma ou une validation typée des arguments permet une
+correction, le client du modèle peut ajouter l'exemple d'entrée complet et validé
+après l'instruction concernant le champ. Il copie cet exemple avec le contrat de
+validation de la requête avant l'appel au modèle ; une modification ultérieure
+de la requête ne peut donc pas le remplacer. L'instruction jointe demande au
+modèle de choisir les valeurs et une branche valide de l'union adaptées à la
+requête, plutôt que de recopier les valeurs de l'exemple.
+
+La correction entière doit respecter la limite existante de 4 096 octets par
+invocation du modèle rejetée, instruction, exemple et octets UTF-8 compris.
+Si l'exemple est absent ou trop volumineux, l'instruction concernant le champ
+reste inchangée ; l'exemple est omis entièrement, jamais tronqué. Cette limite
+porte sur le contexte facultatif de correction, pas sur les arguments. La
+validation, les diagnostics des réponses rejetées, l'historique accepté, les
+outils disponibles et la limite de tours de récupération ne changent pas ; les
+arguments ne sont jamais réparés et aucune nouvelle tentative n'est ajoutée.
+Voir le [contrat du framework](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#model-visible-tool-arguments).
+
+### Effort de raisonnement {#thinking-effort}
+
+Renseignez `model.Request.Thinking` pour choisir l'effort de raisonnement du
+modèle et demander un résumé lisible.
+
+```go
+req.Thinking = &model.ThinkingOptions{
+    Effort:    model.ThinkingEffortHigh,
+    Summaries: true,
 }
 ```
+
+Une valeur `Thinking` non nil exige un niveau d'effort. `default` utilise
+l'effort du fournisseur. `none` demande de désactiver le raisonnement et exclut
+les résumés. Les autres niveaux, dans l'ordre croissant, sont `minimal`, `low`,
+`medium`, `high`, `xhigh` et `max`. Les niveaux disponibles dépendent du
+modèle. L'adaptateur renvoie `model.ErrThinkingUnsupported` s'il détecte un
+réglage que l'API du fournisseur ne peut pas représenter.
+
+La [politique de raisonnement](../dsl-reference/#thinking-policy) de l'agent
+fournit la valeur par défaut aux appels de `PlannerModelClient` dont
+`Request.Thinking` vaut nil. La configuration générée de l'agent peut
+remplacer cette politique lors de l'enregistrement. Une valeur explicite dans la
+requête reste prioritaire. Les appels via `ModelClient`, les complétions typées
+et les résumés d'historique utilisent leurs propres réglages. L'effort et les
+résumés remplacent les budgets chiffrés et les anciens réglages d'activation et
+d'entrelacement. Consultez le [guide de migration](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#upgrading-thinking-settings).
+
+### Consommation de jetons {#token-usage}
+
+`model.TokenUsage` distingue les entrées au tarif standard (`InputTokens`),
+les lectures du cache (`CacheReadTokens`), les écritures dans le cache
+(`CacheWriteTokens`) et les sorties (`OutputTokens`) d'un appel. `TotalTokens`
+inclut ces nombres et les jetons mesurés sans catégorie (`UnclassifiedTokens`).
+`ReasoningTokens` représente une partie des sorties lorsque le fournisseur la
+détaille. Un fournisseur peut communiquer un total seul, qui est conservé
+sans ventilation.
+
+Le limiteur de débit ajuste sa capacité à partir de l'estimation brute
+de charge du fournisseur. Le client du modèle calcule les totaux facturés
+après le middleware. Pour les correspondances par fournisseur et les changements
+à apporter aux rapports existants, consultez le [guide de consommation de jetons](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#token-usage).
 
 ### Adaptateurs de fournisseur
 
@@ -932,19 +1642,30 @@ modelClient, err := bedrock.New(awsClient, bedrock.Options{
     MaxTokens:    4096,
     Temperature:  0.7,
 })
+if err != nil {
+    panic(err)
+}
 ```
 
 **OpenAI**
 
 ```go
-import "goa.design/goa-ai/features/model/openai"
+import (
+    "os"
 
-modelClient, err := openai.New(openai.Options{
-    APIKey:       apiKey,
+    "goa.design/goa-ai/runtime/agent/runtime"
+)
+
+rt := runtime.New(runtimeStore) // stockage du runtime fourni par l'hôte
+modelClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
+    APIKey:       os.Getenv("OPENAI_API_KEY"),
     DefaultModel: "gpt-5-mini",
     HighModel:    "gpt-5",
     SmallModel:   "gpt-5-nano",
 })
+if err != nil {
+    panic(err)
+}
 ```
 
 **Google Vertex AI (Gemini et Claude-on-Vertex)**
@@ -965,7 +1686,6 @@ geminiClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
     HighModel:      "gemini-3-pro-preview",
     SmallModel:     "gemini-2.5-flash-lite",
     MaxTokens:      4096,
-    ThinkingBudget: 10000,
 })
 
 // Claude sur Vertex. C'est de la pure construction : cela crée un client
@@ -980,18 +1700,49 @@ claudeOnVertexClient, err := rt.NewVertexAnthropicModelClient(ctx, runtime.Verte
 })
 ```
 
-Les modèles de la génération Gemini 3 attachent une **thought signature**
-opaque aux parties `functionCall` (pas seulement aux parties
-thought/thinking) pour authentifier la chaîne de raisonnement derrière un
-appel d'outil. L'adaptateur Vertex fait l'aller-retour de cette signature via
-`model.ToolCall.ThoughtSignature` / `model.ToolUsePart.ThoughtSignature` en
-utilisant la même convention base64 que `ThinkingPart.Signature`. Le runtime
-capture cette signature à la frontière du model-client — avant que l'un ou
-l'autre des styles d'intégration ci-dessous ne produise un
-`planner.ToolRequest` — et la rattache par ID d'appel d'outil lors de la
-reconstruction du transcript destiné au fournisseur. `planner.ToolRequest`
-ne porte aucun champ signature ; le code du planificateur n'a pas besoin de
-savoir que les signatures existent.
+Les modèles de la génération Gemini 3 peuvent joindre une signature de
+raisonnement opaque à un bloc de raisonnement, à un appel de fonction, à du
+texte ou à un bloc ne contenant qu'une signature. L'adaptateur Vertex remet
+chaque signature sur son bloc d'origine lorsqu'il rejoue la conversation.
+Les signatures sur du texte ou isolées sont conservées dans les métadonnées
+du fournisseur. Préservez `model.Message.Meta` lorsque vous enregistrez ou
+rejouez cet historique. `planner.ToolRequest` n'a besoin que de l'appel d'outil.
+
+### Différences de capacités entre fournisseurs
+
+Le type de requête commun reste neutre, mais chaque adaptateur refuse les
+combinaisons que son API ne peut pas préserver :
+
+| Fournisseur | Contrat appliqué avant ou pendant l'appel |
+| --- | --- |
+| OpenAI | La sortie structurée utilise une projection stricte. Elle ne peut pas être combinée aux outils. Les branches `oneOf` qui se chevauchent sont refusées. Les schémas stricts ont des limites documentées sur les propriétés, les enums, la profondeur et les caractères agrégés. Une requête avec raisonnement refuse la température. |
+| Anthropic | Les modèles Claude compatibles proposent une sortie structurée native et un raisonnement adaptatif. Les modèles à budget manuel refusent une demande de raisonnement explicite. Un flux doit fermer chaque bloc et fournir une raison d'arrêt. |
+| Bedrock | La sortie structurée dépend du modèle et du transport. Converse utilise JSON Schema natif sur Claude 4.5 et un outil privé strict sur Claude 4.6. Les combinaisons non prises en charge échouent avant l'inférence. `CountTokens` refuse les modèles qui exigent le point d'accès Mantle. |
+| OpenAI Responses sur Bedrock | L'appel non diffusé `Complete` prend en charge `StructuredOutput` natif sur les modèles compatibles, avec projection stricte du schéma et validation selon le schéma d'origine. Il ne peut pas être combiné aux outils. `Stream` refuse la sortie structurée avant HTTP ; `CountTokens` inclut le schéma dans son estimation locale et renvoie `Exact=false`. Voir la [référence du framework](https://github.com/goadesign/goa-ai/blob/main/docs/runtime.md#openai-responses-on-amazon-bedrock). |
+| Vertex Gemini | Gemini 3 traduit les efforts pris en charge en niveaux de raisonnement. La désactivation explicite est indisponible. L'adaptateur conserve les parties signées pour le rejeu et exige un seul candidat et une raison de fin dans les flux. |
+
+Pour Claude Opus 4.7+, Sonnet 5+, Haiku 5+, Fable et Mythos, les adaptateurs
+Anthropic et Bedrock omettent `temperature`, `top_p` et `top_k`, car ces
+modèles les refusent. Les générations antérieures continuent à recevoir les
+valeurs configurées.
+
+Les adaptateurs ne conservent aucun historique de conversation. Chaque requête
+doit transporter tous les `Messages` prêts pour le fournisseur ; un `RunID` ne
+leur demande pas de charger des messages antérieurs.
+
+Les principales erreurs sentinelles sont :
+
+- `model.ErrStructuredOutputUnsupported` lorsqu'un adaptateur ne peut pas
+  représenter le contrat de sortie ;
+- `model.ErrTokenCountingUnsupported` lorsque le comptage exact est
+  indisponible ;
+- `model.ErrEmptyStream` lorsqu'un fournisseur ferme sans sortie ;
+- `model.ErrRateLimited` pour une limitation récupérable du fournisseur.
+
+`*planner.OutputContractError` est une erreur structurée, pas une sentinelle.
+Détectez-la avec `errors.As` et examinez son origine pour distinguer une sortie
+invalide du modèle, du planificateur ou d'un outil. Elle n'est pas récupérable :
+une nouvelle requête ne doit pas masquer une violation de contrat.
 
 ### Métadonnées canoniques et rejeu des citations
 
@@ -1017,7 +1768,7 @@ Les planificateurs obtiennent des clients modèles via le `PlannerContext` du ru
 deux styles d'intégration explicites :
 
 - `PlannerModelClient(id)` pour le streaming à l'échelle du planificateur avec émission d'événements appartenant au runtime
-- `ModelClient(id)` lorsque vous avez besoin d'un accès au transport brut et que vous l'associerez à `planner.ConsumeStream` ou émettrez `PlannerEvents` vous-même
+- `ModelClient(id)` lorsque vous avez besoin d'un accès direct au modèle validé et que vous drainez le flux renvoyé avec `planner.ConsumeStream`
 
 #### PlannerModelClient (recommandé)
 
@@ -1052,7 +1803,6 @@ func (p *MyPlanner) PlanStart(ctx context.Context, input *planner.PlanInput) (*p
     }
     return &planner.PlanResult{
         FinalResponse: final,
-        Streamed: true, // Le texte de l'assistant a déjà été diffusé
     }, nil
 }
 ```
@@ -1065,10 +1815,11 @@ capturée pour cette invocation ; reconstruire un message uniquement textuel
 supprimerait le raisonnement, les citations, les signatures, les métadonnées et
 les frontières des messages.
 
-#### Client brut + ConsumeStream
+#### Client validé + ConsumeStream
 
-Lorsque vous avez besoin du `model.Client` brut, récupérez-le sur `PlannerContext.ModelClient`
-et associez-le à `planner.ConsumeStream` :
+Lorsque vous avez besoin d'accéder directement au `model.Client`, récupérez-le
+sur `PlannerContext.ModelClient` et associez son flux validé à
+`planner.ConsumeStream` :
 
 ```go
 mc, ok := input.Agent.ModelClient("anthropic.claude-3-5-sonnet-20241022-v2:0")
@@ -1080,42 +1831,123 @@ req := &model.Request{
     Tools:    input.Agent.AdvertisedToolDefinitions(),
     Stream:   true,
 }
-streamer, err := mc.Stream(ctx, req)
+stream, err := mc.Stream(ctx, req)
 if err != nil {
     return nil, err
 }
-sum, err := planner.ConsumeStream(ctx, streamer, req, input.Events)
+sum, err := planner.ConsumeStream(ctx, stream)
 if err != nil {
     return nil, err
 }
+if len(sum.ToolCalls) > 0 {
+    return &planner.PlanResult{ToolCalls: sum.ToolCalls}, nil
+}
+final := sum.FinalResponse()
+if final == nil {
+    return nil, errors.New("model stream ended without a canonical response")
+}
+return &planner.PlanResult{
+    FinalResponse: final,
+}, nil
 ```
 
-Cet assistant draine le flux, émet des événements d'assistant/réflexion/utilisation et
-renvoie un `StreamSummary` avec du texte et des appels d'outils accumulés.
+Ce helper se contente de drainer le flux et renvoie un `StreamSummary` avec le
+texte et les appels d'outils accumulés. Le journal des invocations du modèle du
+runtime publie ensuite les événements de présentation et d'utilisation acceptés.
 
-Utilisez le chemin client brut lorsque vous avez besoin d'un contrôle total sur la consommation de flux, que vous souhaitez
-comportement d'arrêt anticipé personnalisé ou si vous souhaitez gérer explicitement `PlannerEvents`. Ne
-mélanger `PlannerModelClient.Stream(...)` avec `planner.ConsumeStream` ; choisissez-en un
-propriétaire du flux par tour du planificateur.
+Utilisez le client direct lorsque le planificateur doit examiner des fragments
+de prévisualisation validés ou effectuer plusieurs appels au modèle pendant un
+même tour. Drainez chaque flux sélectionné jusqu'à son résultat terminal : une
+fermeture anticipée ne produit pas de réponse acceptée. Le `PlanResult` renvoyé
+doit transmettre un seul résultat exact : l'ensemble complet des `ToolCalls` du
+résumé ou son `FinalResponse()`. Le runtime rejette les résultats modifiés,
+mélangés ou ambigus. Ne combinez pas `PlannerModelClient.Stream(...)` avec
+`planner.ConsumeStream` ; choisissez un seul propriétaire du flux par tour du
+planificateur.
+
+### Conservation exacte et couverture du résumé
+
+Le runtime applique la politique à [chaque requête de modèle préparée](#preparing-conversation-messages).
+
+Avec un `CompressAtMaxInputTokens` positif, un seul résumé reçoit tous les tours
+antérieurs au plus récent. Le runtime compte ensemble les messages système,
+le résumé réellement produit, les tours complets admissibles et les outils
+actuels. Si le total dépasse la limite, il retire le plus ancien tour facultatif
+et recompte jusqu'à trouver la plus longue suite finale qui tienne. L'égalité
+avec la limite est acceptée. Le dernier tour n'est jamais résumé ni coupé.
+`KeepMaxTurns` et `KeepMaxInputTokens` bornent toujours la conservation admissible ;
+le résumé compte dans la limite totale, pas dans le budget supplémentaire des
+anciens tours.
+
+Chaque tour retiré a déjà été fourni au modèle de résumé. Certains peuvent
+figurer à la fois dans le résumé et dans l'historique exact, sans réexécution
+des outils. Cela ne prouve pas que le modèle interprétera correctement des faits
+répétés ou contradictoires. Pour `K` tours admissibles, il y a au plus `K`
+comptages finaux, en plus des vérifications initiales. L'entrée plus large et ces
+comptages peuvent accroître le coût et la latence, sans second appel de résumé.
+Si le résumé et le dernier tour ne tiennent pas, ou si un comptage ou le résumé
+échoue, la politique renvoie l'historique original et l'erreur au runtime, sans
+redémarrage automatique. L'appel au modèle expose l'erreur de préparation, pas
+un accès de repli à l'historique brut.
+
+Sans limite totale, seul le préfixe exclu est résumé : les tours conservés restent
+inchangés, sans chevauchement ni comptage final ajouté. Avec une limite positive,
+adaptez les prompts `WithSummaryPrompt` qui supposent « uniquement l'historique
+écarté » pour parler de l'historique ancien fourni. L'objectif choisi, `%s`, les
+pourcentages échappés, le modèle et le rôle restent inchangés ; aucune nouvelle
+configuration ni migration de l'historique enregistré n'est nécessaire.
+Voir le [contrat complet en anglais](https://goa.design/docs/2-goa-ai/runtime/#exact-retention-and-summary-coverage).
+
+### Éléments fournis au modèle de résumé
+
+`Compress` fournit les anciens messages sélectionnés comme éléments à résumer,
+et non comme une conversation à poursuivre. Le texte, les arguments et résultats
+complets des outils, leurs identifiants, l'état et le texte intégral des erreurs,
+ainsi que les champs des citations sont cités au format JSON canonique de
+`model.Message`. Les rôles, positions et ordre sont conservés, sans sélection,
+arrondi ni suppression des valeurs répétées. Le modèle juge leur pertinence.
+
+`WithSummaryPrompt` insère toujours la transcription textuelle complète dans
+`%s`. Les images et documents sont joints une seule fois comme contenu natif dans
+le même appel : un message de pièces jointes par message utilisateur original
+contenant des médias, avec des références à leurs positions. Aucun outil n'est
+proposé à l'exécution ; les documents ne sont ni extraits ni récupérés.
+`Message.Meta`, le raisonnement, les points de contrôle du cache et les signatures
+de raisonnement des outils ne sont pas copiés dans cette nouvelle requête.
+L'historique original, les messages conservés exactement, les diagnostics et les
+erreurs complètes restent inchangés.
+
+Le résumé conserve son rôle et sa représentation textuelle. Les phrases citées
+et tous leurs champs d'attribution sont conservés dans l'ordre sous forme
+d'enregistrements cités. Les coordonnées appartiennent à la requête qui les a
+produites. Si le nouveau résumé contient des citations et utilisait des documents
+natifs, il décrit aussi leur disposition, sans corps de document, réattribution
+de `DocumentIndex` ni lien inventé.
+
+La couverture et la conservation suivent les règles ci-dessus ; le modèle, les
+limites et l'unique appel de résumé restent inchangés. Un contenu non pris en
+charge ou une requête de résumé trop volumineuse échoue explicitement, sans
+suppression d'éléments ni second résumé. Les pièces jointes n'ajoutent pas de
+comptage distinct.
+Recevoir tous les éléments ne garantit pas que le modèle retiendra chaque fait.
+Voir le [contrat complet en anglais](https://goa.design/docs/2-goa-ai/runtime/#evidence-supplied-to-the-summary-model).
 
 ### Validation de l'ordre des messages Bedrock
 
-Lors de l'utilisation de AWS Bedrock avec le mode réflexion activé, le moteur d'exécution valide les contraintes d'ordre des messages avant d'envoyer les requêtes. Bedrock nécessite :
+Bedrock Converse utilise le raisonnement adaptatif sur les modèles Claude
+compatibles et accepte les tours d'outils sans bloc de raisonnement en tête.
+Lors de la mise à niveau, supprimez les appels à `transcript.ValidateBedrock`.
+Conservez les appels d'outils de l'assistant et leurs résultats associés dans
+la transcription. L'adaptateur valide les réponses en flux avant de les
+transmettre au planificateur.
 
-1. Tout message de l'assistant contenant `tool_use` doit commencer par un bloc de réflexion
-2. Chaque message utilisateur contenant `tool_result` doit immédiatement suivre un message d'assistant avec les blocs `tool_use` correspondants.
-3. Le nombre de blocs `tool_result` ne peut pas dépasser le nombre `tool_use` précédent.
-
-Le client Bedrock valide ces contraintes plus tôt et renvoie une erreur descriptive en cas de violation :
-
-```
-bedrock: invalid message ordering with thinking enabled (run=xxx, model=yyy): 
-bedrock: assistant message with tool_use must start with thinking
-```
-
-Cette validation garantit que la reconstruction du grand livre de transcription produit des séquences de messages conformes au fournisseur.
+Consultez le [guide du raisonnement et du choix d'outils sur Claude](https://github.com/goadesign/goa-ai/blob/v0.91.0/docs/runtime.md#thinking-and-tool-choice-on-claude) pour connaître les possibilités par modèle.
 
 ---
+
+Les enregistrements communs exigent un `Subject` agent ou service. Consultez [Opérations
+exécutées par le fournisseur](../provider-operations/) pour continuation, annulation et
+mise à niveau.
 
 ## Prochaines étapes
 

@@ -1,7 +1,8 @@
 ---
+nav_group: guides
 title: gRPCガイド
-weight: 5
-description: "Complete guide to gRPC transport in Goa - service design, streaming patterns, error handling, and Protocol Buffer integration."
+weight: 30
+description: "サービスとメッセージのマッピング、Unary / ストリーミング RPC、ステータスコード、Protocol Buffers の自動生成。"
 llm_optimized: true
 aliases:
 ---
@@ -36,6 +37,7 @@ Goa の gRPC サポートには以下が含まれます：
 | Bytes     | bytes              |
 | ArrayOf   | repeated           |
 | MapOf     | map                |
+| OneOf     | oneof（生成されたメッセージでラップされた `ArrayOf` および `MapOf` ブランチを含む） |
 
 ---
 
@@ -336,6 +338,24 @@ func (s *chatService) Connect(ctx context.Context, stream chat.ConnectServerStre
 }
 ```
 
+### 以前のストリーミングクライアントをアップグレードする
+
+現在の Goa が生成するストリーミングクライアントは、リクエストメタデータで
+プロトコルを識別し、メソッドに `Payload` と `StreamingPayload` の両方がある
+場合は型付きエンベロープを送ります。以前のプロトコルで生成されたクライアントを
+一時的に受け入れるには、API、サービス、またはメソッドのレベルで次のメタデータを
+追加します。
+
+```go
+Meta("grpc:stream:compat", "v1")
+```
+
+最初にサーバーを、次にクライアントをアップグレードし、すべてのクライアントが
+現在のプロトコルを使うようになったらこのメタデータを削除してください。この
+互換モードで対応する以前のクライアントの単発ペイロードは、プリミティブ値または
+プリミティブ値の配列に限られます。オブジェクト、マップ、またはユニオンの
+ペイロードには現在のプロトコルを使用してください。
+
 ---
 
 ## エラー処理
@@ -415,6 +435,11 @@ func (s *users) CreateUser(ctx context.Context, p *users.CreateUserPayload) (*us
     return user, nil
 }
 ```
+
+サービスメソッドがすでに gRPC ステータスを持つ未処理のエラー（例えば、上流の
+`codes.DeadlineExceeded` や `codes.Unavailable` エラーなど）を返した場合、
+生成された gRPC サーバーはそのステータスコードと順序付けられたステータス詳細を保持し、
+汎用的な `Unknown` フォールトで上書きすることはありません。
 
 ---
 

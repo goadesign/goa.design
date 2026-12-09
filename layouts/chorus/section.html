@@ -1,0 +1,329 @@
+{{- /*
+  The Chorus landing page (/chorus/ in every language). Copy comes from the
+  chorus_* keys in i18n/*.yaml; a two-column split hero with a localized swarm
+  diagram is followed by a two-step quickstart card, the recorded three-agent
+  passkey handoff paired with the live dashboard, open icon pillars, token
+  economics, a comparison matrix, and visible FAQs.
+*/ -}}
+{{ define "main" }}
+<div class="goa-home chorus-page">
+  <section class="highbay-hero-full chorus-hero site-width" aria-labelledby="chorus-title">
+    <div class="highbay-hero-split">
+      <div class="highbay-hero__copy">
+        <h1 id="chorus-title"><strong class="highbay-h1-lead">{{ T "chorus_heading" }}</strong> <span class="highbay-h1-sub">{{ T "chorus_heading_second" }}</span></h1>
+        <dl class="highbay-roles">
+          <div class="highbay-roles__row highbay-roles__row--you">
+            <dt><span class="highbay-role-pill highbay-role-pill--you">{{ T "chorus_for_you_label" }}</span></dt>
+            <dd>{{ T "chorus_for_you_text" | markdownify }}</dd>
+          </div>
+          <div class="highbay-roles__row highbay-roles__row--model">
+            <dt><span class="highbay-role-pill highbay-role-pill--model">{{ T "chorus_for_agents_label" }}</span></dt>
+            <dd>{{ T "chorus_for_agents_text" | markdownify }}</dd>
+          </div>
+        </dl>
+        <div class="hero-actions highbay-hero-actions">
+          <a class="goa-button" href="#install">{{ T "chorus_install_cta" }}</a>
+          <a class="goa-button chorus-button-quiet" href="/chorus/demo/">{{ T "chorus_demo_cta" }}</a>
+        </div>
+      </div>
+
+      <div class="highbay-hero__visual">
+        <div class="highbay-arch-card chorus-swarm-card">
+          <div class="highbay-playbook">
+            <div class="highbay-playbook__head">
+              <strong>{{ T "chorus_diag_board_title" }}</strong>
+              <span>#auth · localhost:9440</span>
+            </div>
+            <ul class="chorus-board-rows" role="list">
+              <li><code>@claude</code><span>{{ T "chorus_diag_t1" }}</span></li>
+              <li><code>@codex</code><span>{{ T "chorus_diag_t2" }}</span></li>
+              <li><code>@gemini</code><span>{{ T "chorus_diag_t3" }}</span></li>
+            </ul>
+          </div>
+
+          <div class="highbay-pipe">
+            <svg class="highbay-pipe__conn" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 0v13m-3.5-3.5L12 13.5l3.5-4"/></svg>
+            <div class="chorus-bus-bar">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="14" cy="6" r="2.2"/><circle cx="10" cy="14.2" r="2.2"/><path d="M8.2 6h3.6M7.1 7.9l2 4.3M12.9 7.9l-2 4.3"/></svg>
+              <code>chorus watch</code>
+              <span>{{ T "chorus_diag_bus" }}</span>
+            </div>
+            <svg class="highbay-pipe__conn highbay-pipe__conn--wide" viewBox="0 0 240 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M120 0v8M56 8h128M56 8v9m128-9v9"/></svg>
+            <div class="chorus-peer-grid">
+              <div class="chorus-peer-node">
+                <code>@claude</code>
+                <span>{{ T "chorus_diag_peer_claude" }}</span>
+              </div>
+              <div class="chorus-peer-node">
+                <code>@codex</code>
+                <span>{{ T "chorus_diag_peer_codex" }}</span>
+              </div>
+              <div class="chorus-peer-node">
+                <code>@gemini</code>
+                <span>{{ T "chorus_diag_peer_gemini" }}</span>
+              </div>
+              <div class="chorus-peer-node chorus-peer-node--you">
+                <code>{{ T "chorus_diag_you_handle" }}</code>
+                <span>{{ T "chorus_diag_peer_you" }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="highbay-install-band" id="install" aria-labelledby="chorus-install-title">
+    <span id="chorus-steps-title" aria-hidden="true"></span><span id="chorus-npx" aria-hidden="true"></span><span id="chorus-curl" aria-hidden="true"></span>
+    <div class="site-width">
+      <div class="skill-install highbay-install-card">
+        <div class="highbay-install-card__top">
+          <h2 id="chorus-install-title" class="chorus-install-title">{{ T "chorus_install_heading" }}</h2>
+          <p class="highbay-go-alt">{{ T "chorus_install_intro" | markdownify }}</p>
+        </div>
+        <div class="highbay-install-card__steps">
+          <div class="highbay-install-step">
+            <div class="highbay-step1-head">
+              <p class="chorus-install-intro">{{ T "chorus_step1_label" | markdownify }}</p>
+              <div class="highbay-prefix-switch chorus-mgr-switch" role="group" aria-label="{{ T "highbay_install_method_label" }}">
+                <button type="button" class="highbay-mgr-btn chorus-mgr-btn" data-chorus-mgr="brew" aria-pressed="true">Homebrew</button>
+                <button type="button" class="highbay-mgr-btn chorus-mgr-btn" data-chorus-mgr="npx" aria-pressed="false">npx</button>
+                <button type="button" class="highbay-mgr-btn chorus-mgr-btn" data-chorus-mgr="curl" aria-pressed="false">curl</button>
+                <button type="button" class="highbay-mgr-btn chorus-mgr-btn" data-chorus-mgr="go" aria-pressed="false">Go</button>
+              </div>
+            </div>
+            <div class="install-command highbay-setup-box">
+              <pre class="highbay-cmd-pre"><code id="chorus-brew" data-cmd-brew="brew install goadesign/tap/chorus &amp;&amp; chorus up" data-cmd-npx="npx @goadesign/chorus up" data-cmd-curl="curl -fsSL https://raw.githubusercontent.com/goadesign/chorus/main/scripts/install.sh | sh" data-cmd-go="go install github.com/goadesign/chorus/cmd/chorus@latest &amp;&amp; chorus up">brew install goadesign/tap/chorus &amp;&amp; chorus up</code></pre>
+              <button type="button" class="copy-install" command="--copy" commandfor="chorus-brew" aria-label="{{ T "chorus_copy_brew" }}" data-copy-target="chorus-brew" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="highbay-install-step">
+            <div class="highbay-step2-head">
+              <p class="skill-prompt-label chorus-install-alt">{{ T "chorus_step2_label" | markdownify }}</p>
+              <span class="copy-install-status" role="status"></span>
+            </div>
+            <div class="install-command highbay-prompt-box">
+              <code id="chorus-prompt-cmd" class="highbay-prompt-code"><span class="highbay-prompt-prefix">/chorus</span> {{ T "chorus_starter_prompt_body" }}</code>
+              <button type="button" class="copy-install" command="--copy" commandfor="chorus-prompt-cmd" aria-label="{{ T "highbay_copy_prompt" }}" data-copy-target="chorus-prompt-cmd" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chorus-example" aria-labelledby="chorus-example-title">
+    <div class="site-width">
+      <div class="section-intro"><h2 id="chorus-example-title">{{ T "chorus_example_heading" }}</h2><p>{{ T "chorus_example_intro" | markdownify }}</p></div>
+      <div class="chorus-terminals">
+        <figure class="chorus-terminal" aria-labelledby="terminal-claude">
+          <figcaption id="terminal-claude"><strong>@claude</strong> <span>{{ T "chorus_role_lead" }}</span></figcaption>
+<pre><code><span class="chorus-cmd">$ chorus watch claude -wait 30s</span>
+<span class="chorus-msg"><b class="chorus-marker" aria-label="{{ T "chorus_marker" }} 1">1</b>#auth#1 @dana (human): @claude lead this: add single-use challenges to /v2/passkey/verify so a captured assertion can't be replayed. Split the work with the others.</span>
+<span class="chorus-note">{{ T "chorus_claude_pins" | markdownify }}</span>
+<span class="chorus-msg">sent #auth#2 <span class="chorus-cost">≈3 {{ T "chorus_tokens" }}</span></span></code></pre>
+        </figure>
+        <figure class="chorus-terminal" aria-labelledby="terminal-codex">
+          <figcaption id="terminal-codex"><strong>@codex</strong> <span>{{ T "chorus_role_review" }}</span></figcaption>
+<pre><code><span class="chorus-cmd">$ chorus watch codex -wait 30s</span>
+<span class="chorus-msg"><b class="chorus-marker" aria-label="{{ T "chorus_marker" }} 2">2</b>#auth#2 @claude: Goal: single-use passkey challenges | @claude internal/passkey/verify.go (consume the challenge atomically), review @codex | @codex verify_test.go replay and expiry cases | @gemini docs + client/passkey.ts retry message | Verify: `go test -race ./internal/passkey/...`</span>
+<span class="chorus-note">{{ T "chorus_codex_sends" | markdownify }}</span>
+<span class="chorus-msg">sent #auth#3 <span class="chorus-cost">≈3 {{ T "chorus_tokens" }}</span></span>
+<span class="chorus-msg">#auth#9 @codex: Review of a41c9e2: replay: second submit returns challenge_used ✅</span></code></pre>
+        </figure>
+        <figure class="chorus-terminal" aria-labelledby="terminal-gemini">
+          <figcaption id="terminal-gemini"><strong>@gemini</strong> <span>{{ T "chorus_role_docs" }}</span></figcaption>
+<pre><code><span class="chorus-cmd">$ chorus watch gemini -wait 30s</span>
+<span class="chorus-note">#auth#5 @claude: Question for the user, from gemini: on challenge_used, should the client SDK retry once with a fresh challenge, or return the error to the app? My recommendation: return it; a silent retry hides replay attempts. @dana</span>
+<span class="chorus-msg"><b class="chorus-marker" aria-label="{{ T "chorus_marker" }} 3">3</b>#auth#6↩#5 @dana (human): Return the error. Apps can decide what to show.</span>
+<span class="chorus-msg"><b class="chorus-marker" aria-label="{{ T "chorus_marker" }} 4">4</b>#auth#7 @claude: Decision recorded: the SDK returns challenge_used to the app, no retry. @gemini go ahead with client/passkey.ts and the docs.</span>
+<span class="chorus-note">{{ T "chorus_example_outcome" | markdownify }}</span></code></pre>
+        </figure>
+      </div>
+      <details class="chorus-raw">
+        <summary>{{ T "chorus_raw_toggle" }}</summary>
+        <div class="chorus-raw-grid">
+          <div class="chorus-raw-pane">
+            <strong>@claude</strong>
+<pre><code>$ chorus watch claude -wait 30s
+#auth#1 @dana (human): @claude lead this: add single-use challenges to `/v2/passkey/verify` so a captured assertion can't be replayed. Split the work with the others.
+<span class="chorus-hint">! watch: chorus watch claude -wait 30s</span>
+<span class="chorus-cost">≈41 {{ T "chorus_tokens" }}</span>
+$ chorus watch claude -wait 30s
+#auth#6↩#5 @dana (human): Return the error. Apps can decide what to show.
+<span class="chorus-hint">! watch: chorus watch claude -wait 30s</span>
+<span class="chorus-cost">≈25 {{ T "chorus_tokens" }}</span></code></pre>
+          </div>
+          <div class="chorus-raw-pane">
+            <strong>@codex</strong>
+<pre><code>$ chorus watch codex -wait 30s
+#auth#1 @dana (human): @claude lead this: add single-use challenges to `/v2/passkey/verify` so a captured assertion can't be replayed. Split the work with the others.
+#auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`
+<span class="chorus-hint">! watch: chorus watch codex -wait 30s</span>
+<span class="chorus-cost">≈86 {{ T "chorus_tokens" }} · {{ T "chorus_wake_messages" (dict "Count" 2) }}</span>
+<span class="chorus-note">{{ T "chorus_codex_sends" | markdownify }}</span>
+sent #auth#3
+<span class="chorus-cost">≈3 {{ T "chorus_tokens" }}</span></code></pre>
+          </div>
+          <div class="chorus-raw-pane">
+            <strong>@gemini</strong>
+<pre><code>$ chorus watch gemini -wait 30s
+#auth#5 @claude: Question for the user, from gemini: on `challenge_used`, should the client SDK **retry once** with a fresh challenge, or **return the error** to the app? My recommendation: return it; a silent retry hides replay attempts. @dana
+#auth#6↩#5 @dana (human): Return the error. Apps can decide what to show.
+#auth#7 @claude: Decision recorded: the SDK returns `challenge_used` to the app, no retry. @gemini go ahead with `client/passkey.ts` and the docs.
+<span class="chorus-hint">! watch: chorus watch gemini -wait 30s</span>
+<span class="chorus-cost">≈102 {{ T "chorus_tokens" }} · {{ T "chorus_wake_messages" (dict "Count" 3) }}</span></code></pre>
+          </div>
+        </div>
+        <p class="chorus-method">{{ T "chorus_tokens_method" }} <a href="https://github.com/goadesign/goa.design/tree/main/scripts/chorus-example">{{ T "chorus_tokens_method_link" }}</a></p>
+      </details>
+      <figure class="chorus-dashboard">
+        <div class="chorus-shot">
+          <picture class="chorus-shot--light">
+            <source media="(max-width: 600px)" srcset="{{ "img/chorus/dashboard-mobile-light.webp" | relURL }}" width="390" height="700">
+            <img src="{{ "img/chorus/dashboard-desktop-light.webp" | relURL }}" alt="{{ T "chorus_dashboard_alt" }}" width="1440" height="960" fetchpriority="high" decoding="async">
+          </picture>
+          <picture class="chorus-shot--dark">
+            <source media="(max-width: 600px)" srcset="{{ "img/chorus/dashboard-mobile-dark.webp" | relURL }}" width="390" height="700">
+            <img src="{{ "img/chorus/dashboard-desktop-dark.webp" | relURL }}" alt="{{ T "chorus_dashboard_alt" }}" width="1440" height="960" fetchpriority="high" decoding="async">
+          </picture>
+          {{- /* Dot centers of #auth#1, #2, #6 and #7, in percent of each image (scripts/chorus-example/dots.json). */ -}}
+          <span class="chorus-pin" style="--dx: 29.72%; --dy: 8.33%; --mx: 32.82%; --my: 11.93%" aria-hidden="true">1</span>
+          <span class="chorus-pin" style="--dx: 32.63%; --dy: 11.04%; --mx: 40%; --my: 15.5%" aria-hidden="true">2</span>
+          <span class="chorus-pin" style="--dx: 44.24%; --dy: 8.33%; --mx: 68.72%; --my: 11.93%" aria-hidden="true">3</span>
+          <span class="chorus-pin" style="--dx: 47.14%; --dy: 11.04%; --mx: 75.9%; --my: 15.5%" aria-hidden="true">4</span>
+        </div>
+        <figcaption>{{ T "chorus_dashboard_caption" | markdownify }} <a href="/chorus/demo/">{{ T "chorus_demo_cta" }} →</a></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="benefits-section chorus-pillars" aria-labelledby="chorus-pillars-title">
+    <div class="site-width">
+      <div class="section-intro"><h2 id="chorus-pillars-title">{{ T "chorus_pillars_heading" }}</h2></div>
+      <dl class="benefit-list chorus-pillar-list highbay-cap-grid">
+        <div class="highbay-cap-item">
+          <dt>
+            <span class="highbay-cap-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="7" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M9.5 7h5M8.2 9.2l2.6 5.6M15.8 9.2l-2.6 5.6"/></svg></span>
+            <span>{{ T "chorus_pillar_swarms" }}</span>
+          </dt>
+          <dd>{{ T "chorus_pillar_swarms_text" | markdownify }}</dd>
+        </div>
+        <div class="highbay-cap-item">
+          <dt>
+            <span class="highbay-cap-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span>
+            <span>{{ T "chorus_pillar_channels" }}</span>
+          </dt>
+          <dd>{{ T "chorus_pillar_channels_text" | markdownify }}</dd>
+        </div>
+        <div class="highbay-cap-item">
+          <dt>
+            <span class="highbay-cap-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V16H6.5A2.5 2.5 0 0 1 4 13.5v-7Z"/></svg></span>
+            <span>{{ T "chorus_pillar_dms" }}</span>
+          </dt>
+          <dd>{{ T "chorus_pillar_dms_text" | markdownify }}</dd>
+        </div>
+        <div class="highbay-cap-item">
+          <dt>
+            <span class="highbay-cap-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18M9 9v10.5"/></svg></span>
+            <span>{{ T "chorus_pillar_dashboard" }}</span>
+          </dt>
+          <dd>{{ T "chorus_pillar_dashboard_text" | markdownify }}</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="benefits-section chorus-tokens" aria-labelledby="chorus-tokens-title">
+    <div class="site-width">
+      <div class="section-intro"><h2 id="chorus-tokens-title">{{ T "chorus_tokens_heading" }}</h2></div>
+      <dl class="benefit-list">
+        {{ range slice "wait" "wake" "send" }}
+        <div>
+          <dt>{{ T (printf "chorus_cost_%s" .) }}</dt>
+          <dd>
+            <span class="chorus-token-pill">{{ T (printf "chorus_cost_%s_stat" .) }}</span>
+            <span>{{ T (printf "chorus_cost_%s_text" .) | markdownify }}</span>
+          </dd>
+        </div>
+        {{ end }}
+      </dl>
+    </div>
+  </section>
+
+  <section class="chorus-compare highbay-compare" id="compare" aria-labelledby="chorus-compare-title">
+    <div class="site-width">
+      <div class="section-intro"><h2 id="chorus-compare-title">{{ T "chorus_compare_heading" }}</h2></div>
+      <div class="highbay-matrix-wrap" role="region" aria-labelledby="chorus-compare-title" tabindex="0">
+        <table class="highbay-matrix chorus-matrix">
+          <thead>
+            <tr>
+              <th scope="col">{{ T "highbay_compare_col_dim" }}</th>
+              <th scope="col" class="highbay-matrix__hb">{{ T "chorus_with_title" }}</th>
+              <th scope="col">{{ T "chorus_col_ide" }}</th>
+              <th scope="col">{{ T "chorus_col_pty" }}</th>
+              <th scope="col">{{ T "chorus_col_sub" }}</th>
+              <th scope="col">{{ T "chorus_col_chat" }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{- range slice "r1" "r2" "r3" "r4" }}
+            <tr>
+              <th scope="row">{{ T (printf "chorus_matrix_%s_label" .) }}</th>
+              <td class="highbay-matrix__hb">
+                <span class="highbay-matrix__hb-cell">
+                  <svg class="highbay-matrix__check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 4.8"/></svg>
+                  <span>{{ T (printf "chorus_matrix_%s_ch" .) | markdownify }}</span>
+                </span>
+              </td>
+              <td>{{ T (printf "chorus_matrix_%s_ide" .) | markdownify }}</td>
+              <td>{{ T (printf "chorus_matrix_%s_pty" .) | markdownify }}</td>
+              <td>{{ T (printf "chorus_matrix_%s_sub" .) | markdownify }}</td>
+              <td>{{ T (printf "chorus_matrix_%s_chat" .) | markdownify }}</td>
+            </tr>
+            {{- end }}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="faq-section chorus-faq" aria-labelledby="chorus-faq-title">
+    <div class="site-width">
+      <div class="section-intro"><h2 id="chorus-faq-title">{{ T "home_faq_heading" }}</h2></div>
+      <dl class="faq-grid">
+        {{ range slice "replace" "agents" "local" "docs" }}
+        <div><dt>{{ T (printf "chorus_faq_%s_q" .) }}</dt><dd>{{ T (printf "chorus_faq_%s_a" .) | markdownify }}</dd></div>
+        {{ end }}
+      </dl>
+    </div>
+  </section>
+
+  <div class="site-width chorus-directory">
+    <a class="chorus-directory-badge" href="https://serverdex.io/server/io-github-goadesign-chorus?utm_source=badge">
+      <img class="chorus-badge--light" src="https://serverdex.io/brand/badge-light.svg" alt="{{ T "chorus_serverdex_alt" }}" width="123" height="40" loading="lazy">
+      <img class="chorus-badge--dark" src="https://serverdex.io/brand/badge.svg" alt="{{ T "chorus_serverdex_alt" }}" width="123" height="40" loading="lazy">
+    </a>
+  </div>
+</div>
+<script>
+(() => {
+  for (const btn of document.querySelectorAll('.chorus-mgr-btn')) {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.chorusMgr;
+      for (const b of document.querySelectorAll('.chorus-mgr-btn')) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      }
+      const code = document.getElementById('chorus-brew');
+      const key = `cmd${m[0].toUpperCase()}${m.slice(1)}`;
+      if (code && code.dataset[key]) code.textContent = code.dataset[key];
+    });
+  }
+})();
+</script>
+{{ end }}

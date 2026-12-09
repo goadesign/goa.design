@@ -1,6 +1,7 @@
 ---
+nav_group: guides
 title: Agent Composition
-weight: 5
+weight: 30
 description: "Learn how to compose agents using agent-as-tool patterns, run trees, and streaming topology."
 llm_optimized: true
 aliases:
@@ -87,10 +88,11 @@ import (
     planner "example.com/tutorial/gen/orchestrator/agents/planner"
     orchestrator "example.com/tutorial/gen/orchestrator/agents/orchestrator"
     "goa.design/goa-ai/runtime/agent/runtime"
+    storageinmem "goa.design/goa-ai/runtime/agent/storage/inmem"
 )
 
 func main() {
-    rt := runtime.New()
+    rt := runtime.New(storageinmem.New())
     ctx := context.Background()
     
     // Register planning agent
@@ -119,6 +121,108 @@ func main() {
 - **AgentToolset**: References an exported toolset from another agent
 - **Inline Execution**: From the caller's perspective, an agent-as-tool behaves like a normal tool call; the runtime runs the provider agent as a child run and aggregates its output into a single `ToolResult` (with a `RunLink` back to the child run)
 - **Cross-Process**: Agents can execute on different workers while maintaining a coherent run tree; `child_run_linked` stream events and run handles link parent tool calls to child agent runs for streaming and observability
+
+---
+
+## Generated Agent Definitions
+
+Code generation emits one immutable `AgentDefinition` for each agent. That
+definition owns the workflow name, default task queue, tool contracts, required
+labels, completion policy, and definitions of every child agent reachable
+through agent-backed tools.
+
+Generated callers and generated worker registration helpers use the same
+definition. Handwritten code supplies the planner, tool executors, and activity
+settings; it must not repeat the route, queue, child agent ID, child tool
+contracts, or required labels. This keeps caller validation, worker
+registration, and continuation validation on one generated contract. A caller
+may still use `WithTaskQueue` to select another queue for one explicit start.
+
+---
+
+## Dynamically configured Agents {#dynamic-agent-tools}
+
+A saved Agent configuration can become a tool without registering a new worker
+for each configuration. The registry stores the tool's contract, the ID of an
+existing executor, and an immutable configuration reference. The runtime invokes
+that executor as a child workflow, with the usual progress, cancellation, and
+human-input handling.
+
+### Register a saved configuration
+
+Each `genregistry.ToolSchema` must have `ConsumerContract.Kind: "agent"`, a
+complete input and result contract, and an `AgentToolTarget`:
+
+```go
+&genregistry.AgentToolTarget{
+    Executor:      "generic.agent",
+    Workflow:      "generic.workflow",
+    Queue:         "generic.queue",
+    Configuration: "support/revisions/7",
+}
+```
+
+The application owns the referenced prompt, model choice, and tool policy.
+Keep that revision available until accepted calls have prepared their child.
+The model supplies domain arguments; it does not choose the worker or revision.
+
+Register the complete declarations through the generated registry client:
+
+```go
+registered, err := registryClient.RegisterAgentToolset(ctx,
+    &genregistry.AgentToolsetDeclaration{
+        Name:  "support",
+        Tools: declarations,
+    },
+)
+if err != nil {
+    return err
+}
+```
+
+Repeating an identical active registration succeeds. To change it, pass the
+current `registered.RegistrationToken` as `ExpectedRegistrationToken` in
+`*genregistry.ReplaceAgentToolsetPayload`. A stale token returns
+`admission_conflict`. `Unregister` removes the declaration from discovery;
+`ReplaceAgentToolset` can reactivate it using its current token.
+
+These native Agent tools need no Pulse provider lease or health ping.
+Registration does not start or deploy the worker. `CallTool` and
+`CallResolvedTool` reject native Agent tools; the consuming runtime starts the
+child workflow. Service and native Agent registrations cannot overwrite one
+another.
+
+### Prepare the child on an allowed worker
+
+Register `AgentToolResolver` on the provider worker before sealing or submitting work.
+Its signature is `func(context.Context, genregistry.ExecutionInvocation, string,
+*runtime.ToolCall) (*runtime.AgentToolConfiguration, error)`. It receives the original
+invocation, immutable configuration reference, and validated provider call. Return
+required `History`, labels, policy, optional metadata and rendered prompt references.
+
+```go
+configuration := &runtime.AgentToolConfiguration{
+    History: runtime.LiteralAgentHistory(messages),
+    Labels: labels,
+    Policy: policy,
+}
+```
+
+See [Provider-Owned Operations](../provider-operations/) for direct and registered
+starts, provider setup, typed results, and the required upgrade.
+
+### Return the selected result
+
+`planner.PlanInput.ParentTool` and `planner.PlanResumeInput.ParentTool` carry the
+selected result contract for delegation and direct Agent operations. A planner returns
+`planner.FinalToolResult` matching that contract; conversation text alone is rejected.
+Use `FinalToolResult` for the successful typed result and `Final` for assistant text.
+Load paged run events only when diagnostic history is needed.
+
+### Upgrade together before publishing
+
+See [Provider-Owned Operations](../provider-operations/) for direct and registered
+starts, provider setup, typed results, and the required upgrade.
 
 ---
 
@@ -186,7 +290,8 @@ Goa-AI models execution as a **tree of runs and tools**:
 - **Run** – one execution of an agent:
   - Identified by a `RunID`
   - Described by `run.Context` (RunID, SessionID, TurnID, labels, caps)
-  - Tracked durably via `runlog.Store` (append-only run event log; cursor-paginated)
+  - Tracked durably by the host's `storage.Store`, which keeps run state and
+    records that never change after insertion together
 
 - **Session** – a conversation or workflow spanning one or more runs:
   - `SessionID` groups related runs (e.g., multi-turn chat)
@@ -201,6 +306,32 @@ The runtime maintains this tree using:
 
 - `run.Handle` – a lightweight handle with `RunID`, `AgentID`, `ParentRunID`, `ParentToolCallID`
 - Agent-as-tool helpers and toolset registrations that **always create real child runs** for nested agents (no hidden inline hacks)
+
+Before a child planner runs, `storage.Store.StartChildRun` saves the parent link,
+child metadata, and first child record together. For a sessionless parent,
+`StartOneShotChildRun` performs the equivalent operation without inventing a
+session. Its first call requires the parent to exist, be sessionless, and still
+be running. An exact retry remains valid after that parent finishes because the
+relationship was already stored; a changed retry or a new child after the
+parent finishes is rejected. See
+[Memory & Sessions](../memory-sessions/#store-lifecycle-changes-and-records-together)
+for the complete storage contract.
+
+If the parent tool registration renders a prompt for the child, the runtime
+prepares that prompt in an activity before starting the child workflow. The
+activity returns exactly one success or failure. Success contains only the
+exact messages and prompt render events stored in workflow history. The
+workflow derives child run, session, parent, tool, and label identity from the
+original recorded tool call instead of accepting identity from the activity.
+Replay therefore uses the original rendered text and never reads a possibly
+newer prompt from storage.
+
+Temporal child workflow IDs are derived deterministically from the parent run ID
+and the exact runtime tool-call ID (`NestedRunIDForToolCall`) as a fixed-length
+64-hex SHA-256 digest. This keeps parallel calls to the same nested agent
+distinct while bounding workflow ID length across deeply nested agent chains; a
+release that changes this derivation is not compatible with already-running
+child workflows.
 
 ---
 
@@ -227,7 +358,7 @@ This `RunLink` allows:
 
 ## Session-Owned Streams
 
-Goa-AI publishes client-facing `stream.Event` values into a single **session-owned stream**:
+Goa-AI publishes `stream.Event` values for the application host into a single **session-owned stream**:
 
 - `session/<session_id>`
 
@@ -238,47 +369,37 @@ Two events are critical for UIs:
 - `child_run_linked`: links a parent tool call (`tool_call_id`) to the spawned child run (`child_run_id`)
 - `run_stream_end`: explicit boundary marker meaning “no more stream-visible events will appear for this run”
 
-Consumers subscribe **once per session** and close SSE/WebSocket when they observe `run_stream_end` for the run they’re currently attached to.
+Set `stream.RuntimeHostProfile()` on the producer with `runtime.WithStream`.
+The trusted host subscribes to `session/<session_id>` and sends its own public
+events to the browser. It closes the browser connection when it sees
+`run_stream_end` for the active run.
 
-```go
-import "goa.design/goa-ai/runtime/agent/stream"
-
-// events come from the session stream
-events, errs, cancel, err := sub.Subscribe(ctx, "session/session-123")
-if err != nil {
-    panic(err)
-}
-defer cancel()
-
-activeRunID := "run-123"
-for {
-    select {
-    case evt := <-events:
-        if evt.Type() == stream.EventRunStreamEnd && evt.RunID() == activeRunID {
-            return
-        }
-    case err := <-errs:
-        panic(err)
-    }
-}
-```
+To stop a Pulse subscription, cancel its parent context and keep reading
+both channels until they close. Report errors received while draining. See the
+[Pulse subscription example](../runtime/#consuming-a-session-stream-pulse).
 
 ---
 
 ## Stream Profiles
 
-`stream.StreamProfile` describes what an audience sees. Each profile controls which event kinds are emitted by the subscriber.
+`stream.StreamProfile` selects the event types that reach the sink.
 
 ### StreamProfile Structure
 
 ```go
 type StreamProfile struct {
     Assistant          bool // assistant_reply
+    AssistantTurns     bool // assistant_turn
     Thoughts           bool // planner_thought
+    Status             bool // status
+    PromptRendered     bool // prompt_rendered
     ToolStart          bool // tool_start
     ToolUpdate         bool // tool_update
+    ToolProgress       bool // tool_progress
+    ToolOutputDelta    bool // tool_output_delta
     ToolEnd            bool // tool_end
     AwaitClarification bool // await_clarification
+    AwaitMCPInput      bool // await_mcp_input
     AwaitConfirmation  bool // await_confirmation
     AwaitQuestions     bool // await_questions
     AwaitExternalTools bool // await_external_tools
@@ -293,34 +414,34 @@ type StreamProfile struct {
 
 Goa-AI provides built-in profiles for common use cases:
 
-- `stream.DefaultProfile()` emits all event kinds.
-- `stream.UserChatProfile()` is suitable for end-user chat views.
-- `stream.AgentDebugProfile()` is suitable for developer/debug views.
-- `stream.MetricsProfile()` emits only `Usage` and `Workflow` events for telemetry pipelines.
+- `stream.RuntimeHostProfile()` feeds a trusted application host that saves, replays, or presents agent activity.
+- `stream.AgentDebugProfile()` sends the same private events to restricted diagnostics.
+- `stream.MetricsProfile()` emits only `Usage` and `Workflow` events for telemetry.
+
+The host builds its own public events from the fields approved for the browser.
+For example, it can publish reply text and child-run links. Exact `AssistantTurn`
+messages can contain provider-only data even when `Thoughts` is disabled.
 
 In the session-owned streaming model, child runs do not require separate subscriptions. `child_run_linked` exists to let consumers build a run tree and attach child events to the correct UI card while still consuming a single `session/<session_id>` stream.
 
 ### Wiring Profiles to Subscribers
 
-Apply profiles when creating stream subscribers:
+Pass a sink and an explicit profile to `stream.NewSubscriber`.
 
 ```go
 import "goa.design/goa-ai/runtime/agent/stream"
 
-// Create a subscriber with the user chat profile
-chatSub, err := stream.NewSubscriberWithProfile(chatSink, stream.UserChatProfile())
+hostSub, err := stream.NewSubscriber(hostSink, stream.RuntimeHostProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the debug profile
-debugSub, err := stream.NewSubscriberWithProfile(debugSink, stream.AgentDebugProfile())
+debugSub, err := stream.NewSubscriber(debugSink, stream.AgentDebugProfile())
 if err != nil {
     return err
 }
 
-// Create a subscriber with the metrics profile
-metricsSub, err := stream.NewSubscriberWithProfile(metricsSink, stream.MetricsProfile())
+metricsSub, err := stream.NewSubscriber(metricsSink, stream.MetricsProfile())
 if err != nil {
     return err
 }
@@ -331,64 +452,62 @@ if err != nil {
 For specialized needs, create custom profiles by setting individual fields:
 
 ```go
-// Custom profile: tools and workflow only, no thoughts or assistant replies
+// Tool activity, workflow status, and child-run links.
 toolsOnlyProfile := stream.StreamProfile{
-    ToolStart:   true,
-    ToolUpdate:  true,
-    ToolEnd:     true,
-    Workflow:    true,
-    ChildRuns:   true,
+    ToolStart:  true,
+    ToolUpdate: true,
+    ToolEnd:    true,
+    Workflow:   true,
+    ChildRuns:  true,
 }
 
-// Custom profile: everything except usage (for privacy-sensitive contexts)
-noUsageProfile := stream.DefaultProfile()
+// Exclude usage events from a trusted host's sink.
+noUsageProfile := stream.RuntimeHostProfile()
 noUsageProfile.Usage = false
 
-sub, err := stream.NewSubscriberWithProfile(sink, toolsOnlyProfile)
+sub, err := stream.NewSubscriber(sink, toolsOnlyProfile)
+if err != nil {
+    return err
+}
 ```
 
 ### Profile Selection Guidelines
 
-| Audience | Recommended Profile | Rationale |
+| Audience | Events or profile | Rationale |
 |----------|---------------------|-----------|
-| End-user chat UI | `UserChatProfile()` | Clean structure with expandable agent cards |
+| End-user chat UI | Host-owned public events | Show replies and nested agent cards from selected fields |
 | Admin/debug console | `AgentDebugProfile()` | Full visibility into tools, awaits, and workflow phases |
 | Metrics/billing | `MetricsProfile()` | Minimal events for aggregation |
-| Audit logging | `DefaultProfile()` | Complete record with run-scoped correlation fields |
-| Real-time dashboards | Custom (workflow + usage) | Status and cost tracking only |
+| Trusted audit sink | `RuntimeHostProfile()` | Correlate internal events by run |
+| Real-time dashboards | `MetricsProfile()` | Status and cost tracking |
 
 ---
 
-## Validation Errors and Retry Hints
+## Validation Errors and Recovery
 
-Tool calls often fail due to missing fields, invalid enum values, or wrong JSON shapes.
-Goa‑AI surfaces these failures as **structured retry hints** so planners and UIs can
-ask precise follow‑up questions without parsing error strings.
+Schema-invalid model tool calls do not enter recovery. The validated model
+client rejects them as `model.OutputValidationError`, and the planner/runtime
+surfaces `planner.OutputContractError` before executor or service code runs.
+Planner-authored calls built with `planner.NewToolRequest` return encoding
+failures directly to planner code.
 
-### Where Retry Hints Come From
+### Where Recovery Evidence Comes From
 
-Goa‑AI produces `RetryHint` from validation failures in two places:
-
-1. **Decode‑time (tool codecs)**  
-   Generated tool codecs validate tool input JSON before execution. When validation
-   fails, the error carries structured field issues (missing fields, constraints, allowed
-   values) which the runtime converts into a `RetryHint`.
-
-2. **Execution‑time (tool providers / services)**  
-   When a tool provider calls a bound service method, the method may return a Goa
-   validation error (e.g., missing required fields or invalid lengths). Providers should
-   include structured field issues in the tool result error so consumers can build the
-   same `RetryHint` deterministically.
+`ToolFailure` begins only after a model-authored call passes validation and the
+runtime admits it. Its executor or domain boundary may then return a recoverable
+failure with structured field issues. When that failure selects
+`RecoveryCorrectCall`, the runtime supplies the original model-authored input
+and generated example to the next planner turn. Calls without model provenance
+cannot request same-call correction.
 
 ### Practical Effect
 
-- UIs can render “missing fields” prompts and show example payloads.
-- Planners can ask a single, targeted clarifying question and retry with correct input.
+- UIs can render field issues and examples from admitted recoverable failures.
+- Planners can ask a targeted question and make a corrected call when
+  `RecoveryCorrectCall` permits it.
 
-Applications choose the profile when wiring sinks and bridges (e.g., Pulse, SSE, WebSocket) so:
-- Chat UIs stay clean and structured (nested agent cards driven by `child_run_linked`)
-- Debug consoles can see full event detail with the same session stream
-- Metrics pipelines see just enough to aggregate usage and statuses
+The host applies the profile to its sink and turns admitted recovery details
+into application-owned UI events.
 
 ---
 
@@ -396,8 +515,9 @@ Applications choose the profile when wiring sinks and bridges (e.g., Pulse, SSE,
 
 Given the run tree + streaming model, a typical chat UI can:
 
-1. Subscribe to the session stream (`session/<session_id>`) using a user chat profile.
-2. Track the active run you’re attached to (`active_run_id`) and render:
+1. Subscribe to `session/<session_id>` inside the trusted host and send the
+   browser the application's own public events.
+2. Track the active run (`active_run_id`) and build public events from:
    - Assistant replies (`assistant_reply`)
    - Tool lifecycle (`tool_start`/`tool_update`/`tool_end`)
    - Child run links (`child_run_linked`) as nested **Agent Cards** keyed by `child_run_id`
