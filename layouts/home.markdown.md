@@ -14,19 +14,27 @@ var LookupPayload = Type("LookupPayload", func() {
     Required("sku")
 })
 var _ = Service("catalog", func() {
-    Error("not_found", ErrorResult)
-    JSONRPC(func() { POST("/rpc") })
+    MCP("catalog", "1.0.0")
+    JSONRPC(func() { POST("/mcp") })
     Method("lookup", func() {
         Payload(LookupPayload)
         Result(Product)
-        Error("not_found")
         HTTP(func() { GET("/products/{sku}") })
         GRPC(func() {})
-        JSONRPC(func() {})
+        Tool("lookup", "Find a product by SKU")
+    })
+    Agent("assistant", "Find products", func() {
+        Use("products", func() {
+            Tool("lookup", "Find a product by SKU", func() {
+                Args(LookupPayload)
+                Return(Product)
+                BindTo("lookup")
+            })
+        })
     })
 })
 // Generated in gen/catalog/service.go (0 LLM tokens); you implement:
-// Lookup(ctx context.Context, p *LookupPayload) (*Product, error)
+// Lookup(context.Context, *LookupPayload) (*Product, error)
 ```
 
 ## {{ T "home_skill_heading" }}
