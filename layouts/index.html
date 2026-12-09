@@ -20,7 +20,7 @@
           </div>
           <div class="home-cmd__bar">
             <span class="home-cmd__dollar" aria-hidden="true">$</span>
-            <pre class="home-cmd__pre"><code id="skill-command" data-cmd-skill="npx skills add goadesign/goa --skill goa-service-designer" data-cmd-go="go install goa.design/goa/v3/cmd/goa@latest">npx skills add goadesign/goa --skill goa-service-designer</code></pre>
+            <pre class="home-cmd__pre" tabindex="0"><code id="skill-command" data-cmd-skill="npx skills add goadesign/goa --skill goa-service-designer" data-cmd-go="go install goa.design/goa/v3/cmd/goa@latest">npx skills add goadesign/goa --skill goa-service-designer</code></pre>
             <button type="button" id="home-step1-copy" class="copy-install" command="--copy" commandfor="skill-command" aria-label="{{ T "home_skill_copy" }}" data-label-skill="{{ T "home_skill_copy" }}" data-label-go="{{ T "home_go_copy" }}" data-copy-target="skill-command" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
             </button>
@@ -51,13 +51,18 @@
     Required("sku")
 })
 var _ = Service("catalog", func() {
-    MCP("catalog", "1.0.0")
-    JSONRPC(func() { POST("/mcp") })
+    MCP("catalog", "1.0.0"); JSONRPC(func() { POST("/mcp") })
     Method("lookup", func() {
         Payload(LookupPayload); Result(Product)
-        HTTP(func() { GET("/products/{sku}") })
-        GRPC(func() {})
+        HTTP(func() { GET("/products/{sku}") }); GRPC(func() {})
         Tool("lookup", "Find a product by SKU")
+    })
+    Agent("assistant", "Find products", func() {
+        Use("products", func() {
+            Tool("lookup", "Find a product by SKU", func() {
+                Args(LookupPayload); Return(Product); BindTo("lookup")
+            })
+        })
     })
 })` "go" "" }}
           </div>
@@ -73,25 +78,29 @@ var _ = Service("catalog", func() {
           <div class="home-studio__out">
             <div class="home-studio__tabbar">
               <div class="home-studio__tabs" role="tablist" aria-label="{{ T "home_studio_tabs_label" }}">
-                <button type="button" role="tab" id="studio-tab-http" class="home-studio__tab" data-panel="studio-panel-http" data-file="gen/http/catalog/server/decode.go" aria-selected="true" tabindex="0">HTTP</button>
-                <button type="button" role="tab" id="studio-tab-grpc" class="home-studio__tab" data-panel="studio-panel-grpc" data-file="gen/grpc/catalog/pb/catalog.proto" aria-selected="false" tabindex="-1">gRPC</button>
-                <button type="button" role="tab" id="studio-tab-mcp" class="home-studio__tab" data-panel="studio-panel-mcp" data-file="tools/list · inputSchema" aria-selected="false" tabindex="-1">MCP</button>
-                <button type="button" role="tab" id="studio-tab-agent" class="home-studio__tab" data-panel="studio-panel-agent" data-file="gen/agent/assistant/toolsets.go" aria-selected="false" tabindex="-1">{{ T "home_studio_tab_agent" }}</button>
-                <button type="button" role="tab" id="studio-tab-openapi" class="home-studio__tab" data-panel="studio-panel-openapi" data-file="gen/http/openapi3.yaml" aria-selected="false" tabindex="-1">OpenAPI</button>
+                <button type="button" role="tab" id="studio-tab-http" class="home-studio__tab" aria-controls="studio-panel-http" data-panel="studio-panel-http" data-file="gen/http/catalog/server/encode_decode.go" aria-selected="true" tabindex="0">HTTP</button>
+                <button type="button" role="tab" id="studio-tab-grpc" class="home-studio__tab" aria-controls="studio-panel-grpc" data-panel="studio-panel-grpc" data-file="gen/grpc/catalog/pb/goagen_catalog_catalog.proto" aria-selected="false" tabindex="-1">gRPC</button>
+                <button type="button" role="tab" id="studio-tab-mcp" class="home-studio__tab" aria-controls="studio-panel-mcp" data-panel="studio-panel-mcp" data-file="tools/list · inputSchema" aria-selected="false" tabindex="-1">MCP</button>
+                <button type="button" role="tab" id="studio-tab-agent" class="home-studio__tab" aria-controls="studio-panel-agent" data-panel="studio-panel-agent" data-file="gen/catalog/agents/assistant/agent.go" aria-selected="false" tabindex="-1">{{ T "home_studio_tab_agent" }}</button>
+                <button type="button" role="tab" id="studio-tab-openapi" class="home-studio__tab" aria-controls="studio-panel-openapi" data-panel="studio-panel-openapi" data-file="gen/http/openapi3.2.yaml" aria-selected="false" tabindex="-1">OpenAPI</button>
               </div>
-              <span id="home-studio-file" class="home-studio__file">gen/http/catalog/server/decode.go</span>
+              <span id="home-studio-file" class="home-studio__file">gen/http/catalog/server/encode_decode.go</span>
             </div>
 
             <div class="home-studio__panels">
-              <div role="tabpanel" id="studio-panel-http" aria-labelledby="studio-tab-http" tabindex="0">
+              <div role="tabpanel" id="studio-panel-http" aria-labelledby="studio-tab-http">
                 <div class="home-studio__panel-inner">
-                  {{ highlight `// Mounted on GET /products/{sku}
-func DecodeLookupRequest(mux goahttp.Muxer) func(*http.Request) (any, error) {
-    sku := mux.Vars(r)["sku"]
-    if !goa.ValidatePattern("sku", sku, "^[A-Z0-9-]+$") {
-        return nil, goa.InvalidPatternError("sku", sku, "^[A-Z0-9-]+$")
+                  {{ highlight `func DecodeLookupRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*catalog.LookupPayload, error) {
+    return func(r *http.Request) (*catalog.LookupPayload, error) {
+        var payload *catalog.LookupPayload
+        sku := mux.Vars(r)["sku"]
+        var err error
+        err = goa.MergeErrors(err, goa.ValidatePattern("sku", sku, "^[A-Z0-9-]+$"))
+        if err != nil {
+            return payload, err
+        }
+        return NewLookupPayload(sku), nil
     }
-    return &catalog.LookupPayload{Sku: sku}, nil
 }` "go" "" }}
                 </div>
               </div>
@@ -99,14 +108,14 @@ func DecodeLookupRequest(mux goahttp.Muxer) func(*http.Request) (any, error) {
               <div role="tabpanel" id="studio-panel-grpc" aria-labelledby="studio-tab-grpc" hidden>
                 <div class="home-studio__panel-inner">
                   {{ highlight `service Catalog {
-  rpc Lookup (LookupRequest) returns (LookupResponse);
+  rpc Lookup (.catalog.LookupRequest) returns (.catalog.LookupResponse);
 }
 message LookupRequest {
-  string sku = 1; // Pattern("^[A-Z0-9-]+$")
+  optional string sku = 1;
 }
 message LookupResponse {
-  string sku = 1;
-  string name = 2;
+  optional string sku = 1;
+  optional string name = 2;
 }` "protobuf" "" }}
                 </div>
               </div>
@@ -127,20 +136,25 @@ message LookupResponse {
 
               <div role="tabpanel" id="studio-panel-agent" aria-labelledby="studio-tab-agent" hidden>
                 <div class="home-studio__panel-inner">
-                  {{ highlight `// Bound directly to catalog.Lookup with RunPolicy(MaxToolCalls(6))
-Use("catalog", func() {
-    Tool("lookup", "Find a product by SKU", func() {
-        Args(LookupPayload); Return(Product); BindTo("lookup")
-    })
-})
-// Local in-memory (0 API keys in tests) or Temporal in production
-assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
+                  {{ highlight `const AgentID agent.Ident = "catalog.assistant"
+const WorkflowName = "catalog.assistant.workflow"
+
+func NewAssistantAgent(cfg AssistantAgentConfig) (*AssistantAgent, error) {
+    if err := cfg.Validate(); err != nil {
+        return nil, err
+    }
+    return &AssistantAgent{Planner: cfg.Planner}, nil
+}
+func NewClient(rt *agentsruntime.Runtime) agentsruntime.AgentClient {
+    return rt.MustClientFor(Definition())
+}` "go" "" }}
                 </div>
               </div>
 
               <div role="tabpanel" id="studio-panel-openapi" aria-labelledby="studio-tab-openapi" hidden>
                 <div class="home-studio__panel-inner">
-                  {{ highlight `paths:
+                  {{ highlight `openapi: 3.2.0
+paths:
   /products/{sku}:
     get:
       operationId: catalog#lookup
@@ -148,7 +162,9 @@ assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
         - name: sku
           in: path
           required: true
-          schema: { type: string, pattern: '^[A-Z0-9-]+$' }` "yaml" "" }}
+          schema:
+            type: string
+            pattern: ^[A-Z0-9-]+$` "yaml" "" }}
                 </div>
               </div>
             </div>
@@ -170,6 +186,7 @@ assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
 
   <section class="home-pillars" id="workflow-title" aria-labelledby="pillars-title">
     <span id="mcp" aria-hidden="true"></span>
+    <span id="compare" aria-hidden="true"></span>
     <div class="site-width">
       <div class="home-section-head">
         <h2 id="pillars-title">{{ T "home_pillars_heading" }}</h2>
@@ -303,6 +320,7 @@ assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
   // Install mode switch (Coding agent vs Go CLI)
   const step1Copy = document.getElementById('home-step1-copy');
   const code = document.getElementById('skill-command');
+  const copyStatus = document.querySelector('#designer-skill .copy-install-status');
   for (const btn of document.querySelectorAll('.home-setup-btn')) {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.homeCmd;
@@ -315,6 +333,9 @@ assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
       }
       if (step1Copy) {
         step1Copy.setAttribute('aria-label', mode === 'go' ? step1Copy.dataset.labelGo : step1Copy.dataset.labelSkill);
+      }
+      if (copyStatus) {
+        copyStatus.textContent = '';
       }
     });
   }
@@ -330,11 +351,6 @@ assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
       const panel = document.getElementById(tab.dataset.panel);
       if (panel) {
         panel.hidden = !active;
-        if (active) {
-          panel.setAttribute('tabindex', '0');
-        } else {
-          panel.removeAttribute('tabindex');
-        }
       }
     }
     if (fileEl && nextTab.dataset.file) {
