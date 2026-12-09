@@ -449,4 +449,4 @@ highbay_faq_holdouts_a: "Highbay vérifie chaque service face au contrat validé
 highbay_faq_local_q: "Faut-il un compte cloud ou une clé API modèle ?"
 highbay_faq_local_a: "Non. Les agents utilisent leurs sessions CLI existantes et la suite `eval/` d’Incidents tourne sur un modèle scripté déterministe avec Redis et Temporal isolés en local."
 highbay_faq_sandbox_q: "Fonctionne-t-il sur des dépôts existants et les agents sont-ils en sandbox ?"
-highbay_faq_sandbox_a: "Il crée des systèmes ou étend des dépôts Goa, contrôle les services dans Docker et lance les agents comme processus locaux ordinaires. Voir [Architecture et configuration](../docs/3-ecosystem/highbay/#architecture)."
+highbay_faq_sandbox_a: "Il crée des systèmes et adopte des dépôts Go ou Goa existants (tests de référence, réparation isolée et migration vers le Golden Path avec nettoyage optionnel), contrôle les services dans Docker et lance les agents comme processus locaux ordinaires. Voir [Dépôts Go et Goa existants](../docs/3-ecosystem/highbay/#blank-and-example) et [Architecture et configuration](../docs/3-ecosystem/highbay/#architecture)."

@@ -449,4 +449,4 @@ highbay_faq_holdouts_a: "Highbay checks every Builder slice against the agreed d
 highbay_faq_local_q: "Does Highbay need a cloud account or model API key?"
 highbay_faq_local_a: "No. Coding agents use their existing CLI sign-ins, and the Incidents `eval/` suite runs against a deterministic scripted model with isolated local Redis and Temporal namespaces."
 highbay_faq_sandbox_q: "Does it work on existing repos, and are agents sandboxed?"
-highbay_faq_sandbox_a: "Highbay scaffolds new systems or extends existing Goa repos, checks Builder slices in Docker, and runs agents as normal local processes. See [Architecture & setup](../docs/3-ecosystem/highbay/#architecture)."
+highbay_faq_sandbox_a: "Highbay scaffolds new systems and adopts existing Go or Goa repos (with baseline checks, isolated test repair, and optional migrate-first Golden Path cleanup), checks Builder slices in Docker, and runs agents as normal local processes. See [Existing Go & Goa repos](../docs/3-ecosystem/highbay/#blank-and-example) and [Architecture & setup](../docs/3-ecosystem/highbay/#architecture)."
