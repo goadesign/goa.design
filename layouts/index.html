@@ -1,490 +1,367 @@
 {{ define "main" }}
-<div class="goa-home">
-  <section class="highbay-hero-full home-hero-full site-width" aria-labelledby="home-title">
-    <div class="highbay-hero-split">
-      <div class="highbay-hero__copy">
-        <h1 id="home-title"><strong class="highbay-h1-lead">{{ T "home_heading" }}</strong> <span class="highbay-h1-sub">{{ T "home_heading_second" }}</span></h1>
-        <dl class="highbay-roles">
-          <div class="highbay-roles__row highbay-roles__row--you">
-            <dt><span class="highbay-role-pill highbay-role-pill--you">{{ T "home_for_agents_label" }}</span></dt>
-            <dd>{{ T "home_for_agents_text" | markdownify }}</dd>
+<div class="goa-home goa-home--landing">
+  <section class="home-hero site-width" aria-labelledby="home-title">
+    <div class="home-hero__grid">
+      <div class="home-hero__copy">
+        <h1 id="home-title">
+          <span class="home-h1-lead">{{ T "home_heading" }}</span>
+          <span class="home-h1-accent">{{ T "home_heading_second" }}</span>
+        </h1>
+        <p class="home-lead">{{ T "home_lead" }}</p>
+
+        <div id="designer-skill" class="home-cmd skill-install">
+          <div class="home-cmd__meta">
+            <div class="highbay-prefix-switch home-setup-switch" role="group" aria-label="{{ T "highbay_install_method_label" }}">
+              <button type="button" class="highbay-mgr-btn home-setup-btn" data-home-cmd="skill" aria-pressed="true">{{ T "home_setup_tab_skill" }}</button>
+              <button type="button" class="highbay-mgr-btn home-setup-btn" data-home-cmd="go" aria-pressed="false">{{ T "home_setup_tab_go" }}</button>
+            </div>
+            <span class="copy-install-status" role="status"></span>
+            <a class="home-cmd__guide" href="{{ relref . "/docs/ai-development/" }}#install-the-skill">{{ T "home_skill_docs" }} →</a>
           </div>
-          <div class="highbay-roles__row highbay-roles__row--model">
-            <dt><span class="highbay-role-pill highbay-role-pill--model">{{ T "home_for_products_label" }}</span></dt>
-            <dd>{{ T "home_for_products_text" | markdownify }}</dd>
+          <div class="home-cmd__bar">
+            <span class="home-cmd__dollar" aria-hidden="true">$</span>
+            <pre class="home-cmd__pre"><code id="skill-command" data-cmd-skill="npx skills add goadesign/goa --skill goa-service-designer" data-cmd-go="go install goa.design/goa/v3/cmd/goa@latest">npx skills add goadesign/goa --skill goa-service-designer</code></pre>
+            <button type="button" id="home-step1-copy" class="copy-install" command="--copy" commandfor="skill-command" aria-label="{{ T "home_skill_copy" }}" data-label-skill="{{ T "home_skill_copy" }}" data-label-go="{{ T "home_go_copy" }}" data-copy-target="skill-command" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+            </button>
           </div>
-        </dl>
-        <div class="hero-actions highbay-hero-actions">
+        </div>
+
+        <div class="hero-actions home-hero__actions">
           <a class="goa-button" href="{{ relref . "/docs/1-goa/quickstart/" }}">{{ T "home_service_cta" }}</a>
           <a class="goa-button chorus-button-quiet" href="{{ relref . "/docs/2-goa-ai/quickstart/" }}">{{ T "home_agent_cta" }}</a>
-          <div class="hero-repositories" role="group" aria-label="GitHub">
-            <span class="hero-repositories__label"><i class="fa-brands fa-github" aria-hidden="true"></i> GitHub</span>
-            <a href="https://github.com/goadesign/goa" aria-label="GitHub: Goa"><span>Goa</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
-            <a href="https://github.com/goadesign/goa-ai" aria-label="GitHub: Goa-AI"><span>Goa-AI</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
-          </div>
-        </div>
-        <div class="hero-meta">
-          <div id="goa-assistant" class="hero-assistant"><a href="https://gurubase.io/g/goa">{{ T "home_ask_guru" }}</a></div>
-        </div>
-      </div>
-
-      <div class="highbay-hero__visual">
-        <div class="highbay-arch-card">
-          <div class="highbay-playbook">
-            <div class="highbay-playbook__head">
-              <strong>design/*.go</strong>
-              <span>{{ T "home_diag_source_meta" }}</span>
-            </div>
-            <ul class="highbay-playbook__chips" role="list">
-              <li>{{ T "home_diag_chip_types" }}</li>
-              <li>{{ T "home_diag_chip_transports" }}</li>
-              <li>{{ T "home_diag_chip_tools" }}</li>
-              <li>{{ T "home_diag_chip_policies" }}</li>
-            </ul>
-          </div>
-
-          <div class="highbay-pipe">
-            <a href="#workflow-title" class="highbay-pipe__node highbay-pipe__node--accent home-pipe-link">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m10 2.5 7 3.8-7 3.8-7-3.8 7-3.8Z"/><path d="m3 10 7 3.8 7-3.8M3 13.7l7 3.8 7-3.8"/></svg>
-              <code>goa gen</code>
-              <span>{{ T "home_diag_compile" }}</span>
-            </a>
-            <svg class="highbay-pipe__conn highbay-pipe__conn--wide" viewBox="0 0 240 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M120 0v8M56 8h128M56 8v9m128-9v9"/></svg>
-            <div class="highbay-pipe__fork">
-              <a href="{{ relref . "/docs/1-goa/" }}" class="highbay-pipe__node highbay-pipe__node--branch home-pipe-link">
-                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3.5" width="14" height="5" rx="1.5"/><rect x="3" y="11.5" width="14" height="5" rx="1.5"/><circle cx="6" cy="6" r=".8" fill="currentColor"/><circle cx="6" cy="14" r=".8" fill="currentColor"/></svg>
-                <code>Goa</code>
-                <span>{{ T "home_diag_goa_out" }}</span>
-              </a>
-              <a href="{{ relref . "/docs/2-goa-ai/" }}" class="highbay-pipe__node highbay-pipe__node--branch highbay-pipe__node--eval home-pipe-link">
-                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="14" cy="6" r="2.2"/><circle cx="10" cy="14.2" r="2.2"/><path d="M8.2 6h3.6M7.1 7.9l2 4.3M12.9 7.9l-2 4.3"/></svg>
-                <code>Goa-AI</code>
-                <span>{{ T "home_diag_ai_out" }}</span>
-              </a>
-            </div>
-            <svg class="highbay-pipe__conn highbay-pipe__conn--wide" viewBox="0 0 240 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M56 0v9m128-9v9M56 9h128M120 9v9"/></svg>
-            <div class="highbay-pipe__node highbay-pipe__node--ok home-pipe-static">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="m6.8 10.2 2.1 2.1 4.4-4.5"/></svg>
-              <span>{{ T "home_diag_impl" }}</span>
-            </div>
+          <div class="home-gh-links" role="group" aria-label="GitHub">
+            <i class="fa-brands fa-github" aria-hidden="true"></i>
+            <a href="https://github.com/goadesign/goa" aria-label="GitHub: Goa">Goa<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
+            <span class="home-gh-sep" aria-hidden="true">·</span>
+            <a href="https://github.com/goadesign/goa-ai" aria-label="GitHub: Goa-AI">Goa-AI<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
           </div>
         </div>
       </div>
-    </div>
-  </section>
 
-  <section class="highbay-install-band home-quickstart-band" id="designer-skill" aria-labelledby="skill-title">
-    <div class="site-width">
-      <div class="skill-install highbay-install-card">
-        <div class="highbay-install-card__top">
-          <h2 id="skill-title" class="chorus-install-title">{{ T "home_skill_heading" }}</h2>
-          <p class="highbay-go-alt">{{ T "home_skill_prereq" | markdownify }} · <a href="{{ relref . "/docs/ai-development/" }}#install-the-skill">{{ T "home_skill_docs" }} →</a></p>
-        </div>
-        <div class="highbay-install-card__steps">
-          <div class="highbay-install-step">
-            <div class="highbay-step1-head">
-              <p class="chorus-install-intro">{{ T "home_skill_step1" | markdownify }}</p>
-              <div class="highbay-prefix-switch home-setup-switch" role="group" aria-label="{{ T "highbay_install_method_label" }}">
-                <button type="button" class="highbay-mgr-btn home-setup-btn" data-home-cmd="skill" aria-pressed="true">{{ T "home_setup_tab_skill" }}</button>
-                <button type="button" class="highbay-mgr-btn home-setup-btn" data-home-cmd="go" aria-pressed="false">{{ T "home_setup_tab_go" }}</button>
-              </div>
+      <div class="home-hero__studio">
+        <div class="home-studio">
+          <div class="home-studio__src">
+            <div class="home-studio__bar">
+              <span class="home-studio__filename">design/catalog.go</span>
+              <span class="home-studio__tag">{{ T "home_studio_src_meta" }}</span>
             </div>
-            <div class="install-command highbay-setup-box">
-              <pre class="highbay-cmd-pre"><code id="skill-command" data-cmd-skill="npx skills add goadesign/goa --skill goa-service-designer" data-cmd-go="go install goa.design/goa/v3/cmd/goa@latest">npx skills add goadesign/goa --skill goa-service-designer</code></pre>
-              <button type="button" id="home-step1-copy" class="copy-install" command="--copy" commandfor="skill-command" aria-label="{{ T "home_skill_copy" }}" data-label-skill="{{ T "home_skill_copy" }}" data-label-go="{{ T "home_go_copy" }}" data-copy-target="skill-command" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="highbay-install-step">
-            <div class="highbay-step2-head">
-              <p id="home-step2-label" class="skill-prompt-label chorus-install-alt"><span class="home-label-skill">{{ T "home_skill_next" | markdownify }}</span><span class="home-label-go" hidden>{{ T "home_cli_next" | markdownify }}</span><span class="copy-install-status" role="status"></span></p>
-              <div class="highbay-prefix-switch home-prompt-switch" role="group" aria-label="{{ T "home_example_label" }}">
-                <button type="button" class="highbay-prefix-btn home-prompt-btn" data-home-prompt="service" aria-pressed="true">{{ T "home_services" }}</button>
-                <button type="button" class="highbay-prefix-btn home-prompt-btn" data-home-prompt="agent" aria-pressed="false">{{ T "home_agents" }}</button>
-              </div>
-            </div>
-            <div id="home-prompt-box" class="install-command highbay-prompt-box">
-              <code id="home-prompt-cmd" class="highbay-prompt-code" data-prompt-service="{{ T "home_skill_prompt" }}" data-prompt-agent="{{ T "home_skill_prompt_agent" }}">{{ T "home_skill_prompt" }}</code>
-              <button type="button" id="home-step2-copy" class="copy-install" command="--copy" commandfor="home-prompt-cmd" aria-label="{{ T "highbay_copy_prompt" }}" data-copy-target="home-prompt-cmd" data-copied="{{ T "home_skill_copied" }}" data-failed="{{ T "home_skill_copy_failed" }}">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
-              </button>
-            </div>
-            <div id="home-cli-links" class="hero-actions" hidden>
-              <a id="home-cli-service-link" class="goa-button" href="{{ relref . "/docs/1-goa/" }}">{{ T "home_service_docs" }} →</a>
-              <a id="home-cli-agent-link" class="goa-button" href="{{ relref . "/docs/2-goa-ai/" }}" hidden>{{ T "home_agent_docs" }} →</a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="home-trust-band site-width" aria-labelledby="trust-title">
-    <h2 id="trust-title">{{ T "trust_section_title" }}</h2>
-    <p class="home-trust-facts">{{ T "home_trust_facts" | markdownify }}</p>
-    <div class="company-list">{{ range .Site.Params.companies }}<a class="company-logo{{ with .logo_shape }} company-logo--{{ . }}{{ end }}" href="{{ .url }}"><img src="{{ .logo | relURL }}" alt="{{ .name }}" width="200" height="80" loading="lazy" decoding="async"></a>{{ end }}</div>
-  </section>
-
-  <section class="benefits-section home-contract-section" aria-labelledby="benefits-title">
-    <span id="workflow-title" aria-hidden="true"></span>
-    <div class="site-width">
-      <div class="section-intro"><h2 id="benefits-title">{{ T "home_benefits_heading" }}</h2></div>
-      <div class="contract-demo">
-        <fieldset class="demo-switch">
-          <legend class="visually-hidden">{{ T "home_example_label" }}</legend>
-          <input type="radio" name="contract-example" id="demo-service" checked>
-          <label for="demo-service">Goa <span>{{ T "home_services" }}</span></label>
-          <input type="radio" name="contract-example" id="demo-agent">
-          <label for="demo-agent">Goa-AI <span>{{ T "home_agents" }}</span></label>
-          <input type="radio" name="contract-example" id="demo-prompt">
-          <label for="demo-prompt">Goa-AI <span>{{ T "home_prompts" }}</span></label>
-        </fieldset>
-        <div class="demo-service demo-panel">
-          <div class="demo-code-pane">
-            <div class="demo-filename"><span>design/catalog.go</span><span>{{ T "home_excerpt" }}</span></div>
             {{ highlight `var LookupPayload = Type("LookupPayload", func() {
     Field(1, "sku", String, func() { Pattern("^[A-Z0-9-]+$") })
     Required("sku")
 })
 var _ = Service("catalog", func() {
-    Error("not_found", ErrorResult)
-    JSONRPC(func() { POST("/rpc") })
-    Method("lookup", func() {
-        Payload(LookupPayload)
-        Result(Product)
-        Error("not_found")
-        HTTP(func() { GET("/products/{sku}") })
-        GRPC(func() {})
-        JSONRPC(func() {})
-    })
-})` "go" "" }}
-          </div>
-          <div class="demo-gen-pane">
-            <div class="demo-command"><span aria-hidden="true">$</span> <code>goa gen example.com/catalog/design</code></div>
-            <div class="demo-impl"><code>// Implement Lookup -&gt; GET /products/BOOK-1 -&gt; 200 OK
-Lookup(ctx context.Context, p *LookupPayload) (*Product, error)</code></div>
-            <div class="demo-output"><h3>{{ T "home_generated" }}</h3><ul role="list">
-              <li>HTTP + gRPC + JSON-RPC</li><li>{{ T "home_output_client" }}</li>
-              <li>{{ T "home_output_types" }}</li><li>{{ T "home_output_validation" }}</li>
-              <li>OpenAPI + Protocol Buffers</li><li>{{ T "home_output_cli" }}</li>
-            </ul></div>
-          </div>
-        </div>
-        <div class="demo-agent demo-panel">
-          <div class="demo-code-pane">
-            <div class="demo-filename"><span>design/catalog.go</span><span>{{ T "home_excerpt" }}</span></div>
-            {{ highlight `Agent("assistant", "Answer product questions", func() {
-    RunPolicy(func() {
-        DefaultCaps(MaxToolCalls(6))
-    })
-    Use("catalog", func() {
-        Tool("lookup", "Find a product by SKU", func() {
-            Args(LookupPayload)
-            Return(Product)
-            BindTo("lookup")
-        })
-    })
-})` "go" "" }}
-          </div>
-          <div class="demo-gen-pane">
-            <div class="demo-command"><span aria-hidden="true">$</span> <code>goa gen example.com/catalog/design</code></div>
-            <div class="demo-impl"><code>// Local in-memory (0 API keys in tests) or Temporal
-assistant.RegisterAssistantAgent(ctx, rt, cfg)</code></div>
-            <div class="demo-output"><h3>{{ T "home_generated" }}</h3><ul role="list">
-              <li>{{ T "home_output_schemas" }}</li><li>{{ T "home_output_codecs" }}</li>
-              <li>{{ T "home_output_bindings" }}</li><li>{{ T "home_output_descriptors" }}</li>
-              <li>{{ T "home_output_registration" }}</li><li>AGENTS_QUICKSTART.md</li>
-            </ul></div>
-          </div>
-        </div>
-        <div class="demo-prompt demo-panel">
-          <div class="demo-code-pane">
-            <div class="demo-filename"><span>design/support.go</span><span>{{ T "home_excerpt" }}</span></div>
-            {{ highlight `Agent("support", "Answer refund questions", func() {
-    SystemPrompt(func() {
-        Description("Refund policy")
-        Args(func() {
-            Attribute("account_name", String)
-            Attribute("refund_limit", Int)
-            Required("account_name", "refund_limit")
-        })
-        Template("You help {{ .AccountName }} customers. " +
-            "Approve refunds up to ${{ .RefundLimit }}.")
-    })
-})` "go" "" }}
-          </div>
-          <div class="demo-gen-pane">
-            <div class="demo-command"><span aria-hidden="true">$</span> <code>goa gen example.com/support/design</code></div>
-            <div class="demo-impl"><code>// Goa-AI v0.91.0
-support.RenderSystemPrompt(ctx, in.Agent, support.SystemPromptArgs{...})</code></div>
-            <div class="demo-output"><h3>{{ T "home_generated" }}</h3><ul role="list">
-              <li>{{ T "home_output_prompt_checks" }}</li><li>{{ T "home_output_prompt_render" }}</li>
-              <li>{{ T "home_output_prompt_registration" }}</li><li>{{ T "home_output_prompt_overrides" }}</li>
-            </ul></div>
-          </div>
-        </div>
-        <a class="demo-source demo-source-contract" href="{{ relref . "/docs/ai-development/" }}#one-design-two-entry-points">{{ T "home_full_example" }}</a>
-        <a class="demo-source demo-source-prompt" href="{{ relref . "/docs/2-goa-ai/prompt-management/" }}#version-prerequisite">{{ T "home_prompt_guide" }}</a>
-      </div>
-      <dl class="benefit-list home-benefit-strip home-icon-list">
-        <div>
-          <dt>
-            <span class="highbay-cap-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m12 3 8 4.4-8 4.4-8-4.4L12 3Z"/><path d="m4 12 8 4.4 8-4.4M4 16.6 12 21l8-4.4"/></svg>
-            </span>
-            <span>{{ T "home_benefit_tokens" }}</span>
-          </dt>
-          <dd>{{ T "home_benefit_tokens_text" | markdownify }}</dd>
-        </div>
-        <div>
-          <dt>
-            <span class="highbay-cap-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5"/></svg>
-            </span>
-            <span>{{ T "home_benefit_context" }}</span>
-          </dt>
-          <dd>{{ T "home_benefit_context_text" | markdownify }}</dd>
-        </div>
-        <div>
-          <dt>
-            <span class="highbay-cap-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3 5 6v5.5c0 4.8 3.1 8.2 7 9.5 3.9-1.3 7-4.7 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
-            </span>
-            <span>{{ T "home_benefit_feedback" }}</span>
-          </dt>
-          <dd>{{ T "home_benefit_feedback_text" | markdownify }}</dd>
-        </div>
-      </dl>
-    </div>
-  </section>
-
-  <section class="framework-section" aria-labelledby="frameworks-title">
-    <div class="site-width">
-      <div class="section-intro"><h2 id="frameworks-title">{{ T "home_frameworks_heading" }}</h2></div>
-      <div class="framework-pair">
-        <article><h3>Goa</h3><p class="framework-purpose">{{ T "home_service_title" }}</p><p>{{ T "home_service_text" | markdownify }}</p>
-          <dl class="framework-capabilities">
-            <div><dt>HTTP · gRPC · JSON-RPC</dt><dd>{{ T "home_service_transports" | markdownify }}</dd></div>
-            <div><dt>{{ T "home_service_streams" }}</dt><dd>WebSocket, Server-Sent Events, gRPC streaming.</dd></div>
-            <div><dt>{{ T "home_service_contracts" }}</dt><dd>{{ T "home_service_contracts_text" | markdownify }}</dd></div>
-          </dl>
-          <a class="goa-button" href="{{ relref . "/docs/1-goa/" }}">{{ T "home_service_docs" }}</a><a class="repo-link" href="https://github.com/goadesign/goa">GitHub</a>
-        </article>
-        <article><h3>Goa-AI</h3><p class="framework-purpose">{{ T "home_agent_title" }}</p><p>{{ T "home_agent_text" | markdownify }}</p>
-          <dl class="framework-capabilities">
-            <div><dt>{{ T "home_agent_contracts" }}</dt><dd>{{ T "home_agent_contracts_text" | markdownify }}</dd></div>
-            <div><dt>{{ T "home_agent_composition" }}</dt><dd>{{ T "home_agent_composition_text" | markdownify }}</dd></div>
-            <div><dt>{{ T "home_agent_execution" }}</dt><dd>{{ T "home_agent_execution_text" | markdownify }}</dd></div>
-          </dl>
-          <a class="goa-button" href="{{ relref . "/docs/2-goa-ai/" }}">{{ T "home_agent_docs" }}</a><a class="repo-link" href="https://github.com/goadesign/goa-ai">GitHub</a>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section class="mcp-section" id="mcp" aria-labelledby="mcp-title">
-    <div class="site-width">
-      <div class="section-intro"><h2 id="mcp-title">{{ T "home_mcp_heading" }}</h2></div>
-      <figure class="mcp-generation" aria-labelledby="mcp-generation-caption">
-        <div class="mcp-design">
-          <div class="mcp-stage-title"><strong>{{ T "home_mcp_design" }}</strong><span>design/catalog.go</span></div>
-          {{ highlight `Service("catalog", func() {
     MCP("catalog", "1.0.0")
     JSONRPC(func() { POST("/mcp") })
-
     Method("lookup", func() {
-        Payload(LookupPayload) // Pattern("^[A-Z0-9-]+$")
-        Result(Product)
-        Tool("lookup",
-            "Find a product by SKU")
+        Payload(LookupPayload); Result(Product)
+        HTTP(func() { GET("/products/{sku}") })
+        GRPC(func() {})
+        Tool("lookup", "Find a product by SKU")
     })
 })` "go" "" }}
-        </div>
-        <div class="mcp-generate"><code>goa gen</code><svg viewBox="0 0 72 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M0 10h68M60 2l8 8-8 8"/></svg></div>
-        <div class="mcp-results">
-          <div class="mcp-stage-title"><strong>{{ T "home_mcp_generated" }}</strong><span>{{ T "home_mcp_contract" }}</span></div>
-          <dl>
-            {{ range slice "server" "client" "schemas" "validation" }}
-            <div><dt>{{ T (printf "home_mcp_result_%s" .) }}</dt><dd>{{ T (printf "home_mcp_result_%s_text" .) | markdownify }}</dd></div>
-            {{ end }}
-          </dl>
-        </div>
-        <figcaption id="mcp-generation-caption">{{ T "home_mcp_caption" | markdownify }}</figcaption>
-      </figure>
-      <dl class="mcp-benefits">
-        <div><dt>{{ T "home_mcp_humans" }}</dt><dd>{{ T "home_mcp_humans_text" | markdownify }}</dd></div>
-        <div><dt>{{ T "home_mcp_llms" }}</dt><dd>{{ T "home_mcp_llms_text" | markdownify }}</dd></div>
-      </dl>
-      <div class="mcp-next"><a class="goa-button" href="{{ relref . "/docs/2-goa-ai/mcp-integration/" }}">{{ T "home_mcp_cta" }}</a><p>{{ T "home_mcp_capabilities" | markdownify }}</p></div>
-    </div>
-  </section>
+          </div>
 
-  <section class="connect-section" aria-labelledby="connect-title">
-    <div class="site-width">
-      <div class="section-intro">
-        <h2 id="connect-title">{{ T "home_registry_heading" }}</h2>
-        <p>{{ T "home_registry_text" | markdownify }}</p>
-      </div>
-      <div class="registry-card" aria-label="{{ T "home_registry_flow" }}">
-        <div class="registry-providers"><span>catalog</span><span>search</span><span>billing</span></div>
-        <div class="registry-arrow" aria-hidden="true"><svg viewBox="0 0 64 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M0 10h60M52 2l8 8-8 8"/></svg></div>
-        <div class="registry-node"><strong>{{ T "home_registry_node" }}</strong><span>{{ T "home_registry_node_text" }}</span></div>
-        <div class="registry-arrow" aria-hidden="true"><svg viewBox="0 0 64 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M0 10h60M52 2l8 8-8 8"/></svg></div>
-        <p class="registry-consumers">{{ T "home_registry_consumers" }}</p>
-      </div>
-      <a class="section-link" href="{{ relref . "/docs/2-goa-ai/registry/" }}">{{ T "home_registry_cta" }}<span aria-hidden="true"> →</span></a>
-    </div>
-  </section>
-
-  <section class="benefits-section home-compare-section" id="compare" aria-labelledby="compare-title">
-    <div class="site-width">
-      <div class="section-intro"><h2 id="compare-title">{{ T "home_compare_heading" }}</h2></div>
-      <div class="highbay-matrix-wrap" role="region" aria-labelledby="compare-title" tabindex="0">
-        <table class="highbay-matrix">
-          <thead>
-            <tr>
-              <th scope="col">{{ T "home_compare_col_dim" }}</th>
-              <th scope="col" class="highbay-matrix__hb">{{ T "home_compare_col_goa" }}</th>
-              <th scope="col">{{ T "home_compare_specs" }}</th>
-              <th scope="col">{{ T "home_compare_mcp_sdk" }}</th>
-              <th scope="col">{{ T "home_compare_agent_sdk" }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{- range slice "r1" "r2" "r3" "r4" }}
-            <tr>
-              <th scope="row">{{ T (printf "home_matrix_%s_label" .) }}</th>
-              <td class="highbay-matrix__hb">
-                <span class="highbay-matrix__hb-cell">
-                  <svg class="highbay-matrix__check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 4.8"/></svg>
-                  <span>{{ T (printf "home_matrix_%s_goa" .) | markdownify }}</span>
-                </span>
-              </td>
-              <td>{{ T (printf "home_matrix_%s_specs" .) | markdownify }}</td>
-              <td>{{ T (printf "home_matrix_%s_mcp" .) | markdownify }}</td>
-              <td>{{ T (printf "home_matrix_%s_agent" .) | markdownify }}</td>
-            </tr>
-            {{- end }}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="community-section" aria-labelledby="community-title">
-    <div class="site-width">
-      <div class="section-intro">
-        <h2 id="community-title">{{ T "home_community_heading" }}</h2>
-      </div>
-      <dl class="benefit-list home-icon-list">
-        <div>
-          <dt>
-            <span class="highbay-cap-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 6.5h14a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3v-3H5A1.5 1.5 0 0 1 3.5 15V8A1.5 1.5 0 0 1 5 6.5Z"/></svg>
+          <div class="home-studio__pipe">
+            <span class="home-studio__pipe-cmd">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2.5v10M4.5 9 8 12.5 11.5 9"/></svg>
+              <code>goa gen example.com/catalog/design</code>
             </span>
-            <span><a href="{{ relref . "/chorus/" }}">Chorus</a></span>
-          </dt>
-          <dd>{{ T "home_eco_chorus" | markdownify }}</dd>
+            <span class="home-studio__badge">{{ T "home_studio_gen_badge" }}</span>
+          </div>
+
+          <div class="home-studio__out">
+            <div class="home-studio__tabbar">
+              <div class="home-studio__tabs" role="tablist" aria-label="{{ T "home_studio_tabs_label" }}">
+                <button type="button" role="tab" id="studio-tab-http" class="home-studio__tab" data-panel="studio-panel-http" data-file="gen/http/catalog/server/decode.go" aria-selected="true" tabindex="0">HTTP</button>
+                <button type="button" role="tab" id="studio-tab-grpc" class="home-studio__tab" data-panel="studio-panel-grpc" data-file="gen/grpc/catalog/pb/catalog.proto" aria-selected="false" tabindex="-1">gRPC</button>
+                <button type="button" role="tab" id="studio-tab-mcp" class="home-studio__tab" data-panel="studio-panel-mcp" data-file="tools/list · inputSchema" aria-selected="false" tabindex="-1">MCP</button>
+                <button type="button" role="tab" id="studio-tab-agent" class="home-studio__tab" data-panel="studio-panel-agent" data-file="gen/agent/assistant/toolsets.go" aria-selected="false" tabindex="-1">{{ T "home_studio_tab_agent" }}</button>
+                <button type="button" role="tab" id="studio-tab-openapi" class="home-studio__tab" data-panel="studio-panel-openapi" data-file="gen/http/openapi3.yaml" aria-selected="false" tabindex="-1">OpenAPI</button>
+              </div>
+              <span id="home-studio-file" class="home-studio__file">gen/http/catalog/server/decode.go</span>
+            </div>
+
+            <div class="home-studio__panels">
+              <div role="tabpanel" id="studio-panel-http" aria-labelledby="studio-tab-http" tabindex="0">
+                <div class="home-studio__panel-inner">
+                  {{ highlight `// Mounted on GET /products/{sku}
+func DecodeLookupRequest(mux goahttp.Muxer) func(*http.Request) (any, error) {
+    sku := mux.Vars(r)["sku"]
+    if !goa.ValidatePattern("sku", sku, "^[A-Z0-9-]+$") {
+        return nil, goa.InvalidPatternError("sku", sku, "^[A-Z0-9-]+$")
+    }
+    return &catalog.LookupPayload{Sku: sku}, nil
+}` "go" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-grpc" aria-labelledby="studio-tab-grpc" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `service Catalog {
+  rpc Lookup (LookupRequest) returns (LookupResponse);
+}
+message LookupRequest {
+  string sku = 1; // Pattern("^[A-Z0-9-]+$")
+}
+message LookupResponse {
+  string sku = 1;
+  string name = 2;
+}` "protobuf" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-mcp" aria-labelledby="studio-tab-mcp" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `{
+  "name": "lookup",
+  "description": "Find a product by SKU",
+  "inputSchema": {
+    "type": "object",
+    "properties": { "sku": { "type": "string", "pattern": "^[A-Z0-9-]+$" } },
+    "required": ["sku"]
+  }
+}` "json" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-agent" aria-labelledby="studio-tab-agent" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `// Bound directly to catalog.Lookup with RunPolicy(MaxToolCalls(6))
+Use("catalog", func() {
+    Tool("lookup", "Find a product by SKU", func() {
+        Args(LookupPayload); Return(Product); BindTo("lookup")
+    })
+})
+// Local in-memory (0 API keys in tests) or Temporal in production
+assistant.RegisterAssistantAgent(ctx, rt, cfg)` "go" "" }}
+                </div>
+              </div>
+
+              <div role="tabpanel" id="studio-panel-openapi" aria-labelledby="studio-tab-openapi" hidden>
+                <div class="home-studio__panel-inner">
+                  {{ highlight `paths:
+  /products/{sku}:
+    get:
+      operationId: catalog#lookup
+      parameters:
+        - name: sku
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Z0-9-]+$' }` "yaml" "" }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-studio__foot">
+            <span>{{ T "home_studio_impl_hint" | markdownify }}</span>
+            <a href="{{ relref . "/docs/ai-development/" }}#one-design-two-entry-points">{{ T "home_studio_walkthrough" }} →</a>
+          </div>
         </div>
-        <div>
-          <dt>
-            <span class="highbay-cap-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="4" width="7" height="6" rx="1.5"/><rect x="13.5" y="14" width="7" height="6" rx="1.5"/><path d="M10.5 7H15a2 2 0 0 1 2 2v5M7 10v5a2 2 0 0 0 2 2h4.5"/></svg>
-            </span>
-            <span><a href="{{ relref . "/highbay/" }}">Highbay</a></span>
-          </dt>
-          <dd>{{ T "home_eco_highbay" | markdownify }}</dd>
-        </div>
-        <div>
-          <dt>
-            <span class="highbay-cap-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="6" cy="7" r="2.2"/><circle cx="6" cy="17" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M8.2 7.5 15.8 11M8.2 16.5 15.8 13"/></svg>
-            </span>
-            <span><a href="{{ relref . "/docs/3-ecosystem/pulse/" }}">Pulse</a> · <a href="{{ relref . "/docs/3-ecosystem/clue/" }}">Clue</a> · <a href="{{ relref . "/docs/3-ecosystem/model/" }}">Model</a></span>
-          </dt>
-          <dd>{{ T "home_eco_libs" | markdownify }}</dd>
-        </div>
-      </dl>
-      <div class="community-links">
-        <a class="community-links__primary" href="{{ relref . "/docs/3-ecosystem/" }}">{{ T "home_ecosystem" }} →</a>
-        <a href="https://github.com/goadesign/examples">{{ T "home_examples" }}</a>
-        <a href="https://github.com/goadesign/goa/discussions">{{ T "home_discussions" }}</a>
-        <a href="https://gophers.slack.com/messages/goa">Gophers Slack</a>
-        <a href="{{ relref . "/docs/contributing/" }}">{{ T "home_contribute" }}</a>
       </div>
     </div>
   </section>
 
-  <section class="faq-section faq-section--alt" aria-labelledby="faq-title">
+  <section class="home-proof site-width" aria-label="{{ T "trust_section_title" }}">
+    <div class="home-proof__logos">{{ range .Site.Params.companies }}<a class="home-proof__logo{{ with .logo_shape }} home-proof__logo--{{ . }}{{ end }}" href="{{ .url }}"><img src="{{ .logo | relURL }}" alt="{{ .name }}" width="160" height="44" loading="lazy" decoding="async"></a>{{ end }}</div>
+    <p class="home-proof__facts">{{ T "home_trust_facts" | markdownify }}</p>
+  </section>
+
+  <section class="home-pillars" id="workflow-title" aria-labelledby="pillars-title">
+    <span id="mcp" aria-hidden="true"></span>
     <div class="site-width">
-      <div class="section-intro"><h2 id="faq-title">{{ T "home_faq_heading" }}</h2></div>
-      <dl class="faq-grid">
-        {{ range slice "codegen" "difference" "mcp" "tokens" }}
-        <div><dt>{{ T (printf "home_faq_%s_q" .) }}</dt><dd>{{ T (printf "home_faq_%s_a" .) | markdownify }}</dd></div>
-        {{ end }}
-      </dl>
+      <div class="home-section-head">
+        <h2 id="pillars-title">{{ T "home_pillars_heading" }}</h2>
+      </div>
+      <div class="home-pillars__grid">
+        <article class="home-pillar">
+          <span class="home-eyebrow">{{ T "home_pillar_goa_eyebrow" }}</span>
+          <h3>Goa</h3>
+          <p class="home-pillar__lead">{{ T "home_service_text" | markdownify }}</p>
+          <ul class="home-pillar__list" role="list">
+            <li><strong>HTTP, gRPC &amp; JSON-RPC</strong><span>{{ T "home_pillar_goa_1" }}</span></li>
+            <li><strong>{{ T "home_pillar_goa_2_label" }}</strong><span>{{ T "home_pillar_goa_2" }}</span></li>
+            <li><strong>{{ T "home_pillar_goa_3_label" }}</strong><span>{{ T "home_pillar_goa_3" }}</span></li>
+          </ul>
+          <div class="home-pillar__links">
+            <a class="home-link-primary" href="{{ relref . "/docs/1-goa/" }}">{{ T "home_service_docs" }} →</a>
+            <a href="https://github.com/goadesign/goa">GitHub</a>
+          </div>
+        </article>
+
+        <article class="home-pillar">
+          <span class="home-eyebrow home-eyebrow--ai">{{ T "home_pillar_ai_eyebrow" }}</span>
+          <h3>Goa-AI</h3>
+          <p class="home-pillar__lead">{{ T "home_agent_text" | markdownify }}</p>
+          <ul class="home-pillar__list" role="list">
+            <li><strong>{{ T "home_pillar_ai_1_label" }}</strong><span>{{ T "home_pillar_ai_1" }}</span></li>
+            <li><strong>{{ T "home_pillar_ai_2_label" }}</strong><span>{{ T "home_pillar_ai_2" }}</span></li>
+            <li><strong>{{ T "home_pillar_ai_3_label" }}</strong><span>{{ T "home_pillar_ai_3" }}</span></li>
+          </ul>
+          <div class="home-pillar__links">
+            <a class="home-link-primary" href="{{ relref . "/docs/2-goa-ai/" }}">{{ T "home_agent_docs" }} →</a>
+            <a href="{{ relref . "/docs/2-goa-ai/mcp-integration/" }}">{{ T "home_mcp_cta" }}</a>
+            <a href="{{ relref . "/docs/2-goa-ai/registry/" }}">{{ T "home_registry_cta" }}</a>
+            <a href="https://github.com/goadesign/goa-ai">GitHub</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="home-leverage">
+        <div class="home-leverage__head">
+          <p class="home-leverage__stat">{{ T "home_leverage_stat" | markdownify }}</p>
+          <a href="{{ relref . "/docs/ai-development/" }}#one-design-two-entry-points">{{ T "home_full_example" }}</a>
+        </div>
+        <div class="home-leverage__bar" aria-hidden="true">
+          <span class="home-leverage__dsl"></span>
+          <span class="home-leverage__gen"></span>
+        </div>
+        <div class="home-leverage__meta">
+          <span>{{ T "home_leverage_dsl" | markdownify }}</span>
+          <span>{{ T "home_leverage_gen" | markdownify }}</span>
+        </div>
+      </div>
     </div>
   </section>
 
-  <section class="support-section site-width" aria-labelledby="support-title">
-    <h2 id="support-title">{{ T "sponsors_title" }}</h2>
-    <div class="sponsor-list">{{ range .Site.Params.sponsors }}<a href="{{ .url }}"><img src="{{ .image | relURL }}" alt="{{ .name }}" width="1280" height="640" loading="lazy" decoding="async"></a>{{ end }}</div>
+  <section class="home-eco" aria-labelledby="eco-title">
+    <div class="site-width">
+      <div class="home-section-head">
+        <h2 id="eco-title">{{ T "home_eco_heading" }}</h2>
+      </div>
+      <div class="home-eco__grid">
+        <article class="home-product-card">
+          <a class="home-product-card__media" href="{{ relref . "/highbay/" }}" tabindex="-1" aria-hidden="true">
+            <img class="chorus-shot--light" src="{{ "img/highbay/agree-desktop-light.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+            <img class="chorus-shot--dark" src="{{ "img/highbay/agree-desktop-dark.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+          </a>
+          <div class="home-product-card__body">
+            <div class="home-product-card__head">
+              <h3><a href="{{ relref . "/highbay/" }}">Highbay</a></h3>
+              <span class="home-tag">{{ T "home_eco_highbay_tag" }}</span>
+            </div>
+            <p>{{ T "home_eco_highbay" | markdownify }}</p>
+            <a class="home-link-primary" href="{{ relref . "/highbay/" }}">{{ T "home_eco_highbay_cta" }} →</a>
+          </div>
+        </article>
+
+        <article class="home-product-card">
+          <a class="home-product-card__media" href="{{ relref . "/chorus/" }}" tabindex="-1" aria-hidden="true">
+            <img class="chorus-shot--light" src="{{ "img/chorus/dashboard-desktop-light.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+            <img class="chorus-shot--dark" src="{{ "img/chorus/dashboard-desktop-dark.webp" | relURL }}" alt="" width="1440" height="900" loading="lazy" decoding="async">
+          </a>
+          <div class="home-product-card__body">
+            <div class="home-product-card__head">
+              <h3><a href="{{ relref . "/chorus/" }}">Chorus</a></h3>
+              <span class="home-tag">{{ T "home_eco_chorus_tag" }}</span>
+            </div>
+            <p>{{ T "home_eco_chorus" | markdownify }}</p>
+            <a class="home-link-primary" href="{{ relref . "/chorus/" }}">{{ T "home_eco_chorus_cta" }} →</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="home-libs">
+        <div class="home-libs__items">
+          <a href="{{ relref . "/docs/3-ecosystem/pulse/" }}"><strong>Pulse</strong><span>{{ T "home_lib_pulse" }}</span></a>
+          <a href="{{ relref . "/docs/3-ecosystem/clue/" }}"><strong>Clue</strong><span>{{ T "home_lib_clue" }}</span></a>
+          <a href="{{ relref . "/docs/3-ecosystem/model/" }}"><strong>Model</strong><span>{{ T "home_lib_model" }}</span></a>
+        </div>
+        <a class="home-link-primary" href="{{ relref . "/docs/3-ecosystem/" }}">{{ T "home_ecosystem" }} →</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-closing" aria-labelledby="closing-title">
+    <div class="site-width">
+      <div class="home-closing__cta">
+        <h2 id="closing-title">{{ T "home_closing_heading" }}</h2>
+        <div class="hero-actions home-closing__actions">
+          <a class="goa-button" href="{{ relref . "/docs/1-goa/quickstart/" }}">{{ T "home_service_cta" }}</a>
+          <a class="goa-button chorus-button-quiet" href="{{ relref . "/docs/2-goa-ai/quickstart/" }}">{{ T "home_agent_cta" }}</a>
+          <div id="goa-assistant" class="hero-assistant"><a href="https://gurubase.io/g/goa">{{ T "home_ask_guru" }}</a></div>
+        </div>
+        <div class="home-closing__links">
+          <a href="https://github.com/goadesign/examples">{{ T "home_examples" }}</a>
+          <a href="https://github.com/goadesign/goa/discussions">{{ T "home_discussions" }}</a>
+          <a href="https://gophers.slack.com/messages/goa">Gophers Slack</a>
+          <a href="{{ relref . "/docs/contributing/" }}">{{ T "home_contribute" }}</a>
+        </div>
+      </div>
+
+      <div class="support-section home-sponsors">
+        <h3>{{ T "sponsors_title" }}</h3>
+        <div class="sponsor-list">{{ range .Site.Params.sponsors }}<a href="{{ .url }}"><img src="{{ .image | relURL }}" alt="{{ .name }}" width="1280" height="640" loading="lazy" decoding="async"></a>{{ end }}</div>
+      </div>
+    </div>
   </section>
 </div>
+
 <script>
 (() => {
-  let mode = 'skill';
-  let kind = 'service';
-  function syncStep2() {
-    const step1Copy = document.getElementById('home-step1-copy');
-    const promptBox = document.getElementById('home-prompt-box');
-    const promptEl = document.getElementById('home-prompt-cmd');
-    const cliLinks = document.getElementById('home-cli-links');
-    const cliSvcLink = document.getElementById('home-cli-service-link');
-    const cliAgtLink = document.getElementById('home-cli-agent-link');
-    const labelSkill = document.querySelector('#home-step2-label .home-label-skill');
-    const labelGo = document.querySelector('#home-step2-label .home-label-go');
-    if (step1Copy) {
-      step1Copy.setAttribute('aria-label', mode === 'go' ? step1Copy.dataset.labelGo : step1Copy.dataset.labelSkill);
-    }
-    if (labelSkill && labelGo) {
-      labelSkill.hidden = mode === 'go';
-      labelGo.hidden = mode !== 'go';
-    }
-    if (promptBox && cliLinks) {
-      promptBox.hidden = mode === 'go';
-      cliLinks.hidden = mode !== 'go';
-    }
-    if (cliSvcLink && cliAgtLink) {
-      cliSvcLink.hidden = kind === 'agent';
-      cliAgtLink.hidden = kind !== 'agent';
-    }
-    if (promptEl && mode !== 'go') {
-      const attr = kind === 'agent' ? 'promptAgent' : 'promptService';
-      if (promptEl.dataset[attr]) promptEl.textContent = promptEl.dataset[attr];
-    }
-  }
+  // Install mode switch (Coding agent vs Go CLI)
+  const step1Copy = document.getElementById('home-step1-copy');
+  const code = document.getElementById('skill-command');
   for (const btn of document.querySelectorAll('.home-setup-btn')) {
     btn.addEventListener('click', () => {
-      mode = btn.dataset.homeCmd;
+      const mode = btn.dataset.homeCmd;
       for (const b of document.querySelectorAll('.home-setup-btn')) {
         b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
       }
-      const code = document.getElementById('skill-command');
-      const key = `cmd${mode[0].toUpperCase()}${mode.slice(1)}`;
-      if (code && code.dataset[key]) code.textContent = code.dataset[key];
-      syncStep2();
+      if (code) {
+        const key = mode === 'go' ? 'cmdGo' : 'cmdSkill';
+        if (code.dataset[key]) code.textContent = code.dataset[key];
+      }
+      if (step1Copy) {
+        step1Copy.setAttribute('aria-label', mode === 'go' ? step1Copy.dataset.labelGo : step1Copy.dataset.labelSkill);
+      }
     });
   }
-  for (const btn of document.querySelectorAll('.home-prompt-btn')) {
-    btn.addEventListener('click', () => {
-      kind = btn.dataset.homePrompt;
-      for (const b of document.querySelectorAll('.home-prompt-btn')) {
-        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+
+  // Hero compiler output tabs (accessible tablist with selection-follows-focus keyboard nav)
+  const tabs = Array.from(document.querySelectorAll('.home-studio__tab'));
+  const fileEl = document.getElementById('home-studio-file');
+  function selectTab(nextTab, moveFocus) {
+    for (const tab of tabs) {
+      const active = tab === nextTab;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.setAttribute('tabindex', active ? '0' : '-1');
+      const panel = document.getElementById(tab.dataset.panel);
+      if (panel) {
+        panel.hidden = !active;
+        if (active) {
+          panel.setAttribute('tabindex', '0');
+        } else {
+          panel.removeAttribute('tabindex');
+        }
       }
-      syncStep2();
+    }
+    if (fileEl && nextTab.dataset.file) {
+      fileEl.textContent = nextTab.dataset.file;
+    }
+    if (typeof nextTab.scrollIntoView === 'function') {
+      nextTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (moveFocus) nextTab.focus();
+  }
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    tab.addEventListener('click', () => selectTab(tab, false));
+    tab.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        selectTab(tabs[(i + 1) % tabs.length], true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        selectTab(tabs[(i - 1 + tabs.length) % tabs.length], true);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        selectTab(tabs[0], true);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        selectTab(tabs[tabs.length - 1], true);
+      }
     });
   }
 })();

@@ -22,67 +22,46 @@ for (const width of [390, 1440]) {
       expect(brandBox!.height).toBeGreaterThanOrEqual(44);
       await page.locator('.td-navbar').screenshot({ path: `.impeccable/review/header-${width}-${theme}.png` });
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Let agents reason. Let Goa generate.');
-      await expect(page.locator('.home-hero-full .highbay-roles dt')).toHaveText(['For coding agents', 'For AI products']);
-      await expect(page.locator('.home-hero-full .highbay-playbook__head strong')).toHaveText('design/*.go');
-      await expect(page.getByRole('link', { name: 'Build a service', exact: true })).toHaveAttribute('href', '/docs/1-goa/quickstart/');
-      await expect(page.getByRole('link', { name: 'Build an AI agent', exact: true })).toHaveAttribute('href', '/docs/2-goa-ai/quickstart/');
-      await page.locator('label[for="demo-agent"]').click();
-      await expect(page.locator('.demo-agent')).toBeVisible();
-      await expect(page.locator('.demo-agent pre')).toContainText('BindTo("lookup")');
-      await expect(page.locator('.demo-service')).toBeHidden();
-      await page.locator('label[for="demo-service"]').click();
+      await expect(page.locator('.home-studio__filename')).toHaveText('design/catalog.go');
+      await expect(page.locator('.home-hero__actions').getByRole('link', { name: 'Build a service', exact: true })).toHaveAttribute('href', '/docs/1-goa/quickstart/');
+      await expect(page.locator('.home-hero__actions').getByRole('link', { name: 'Build an AI agent', exact: true })).toHaveAttribute('href', '/docs/2-goa-ai/quickstart/');
+      await expect(page.locator('#studio-panel-http')).toBeVisible();
+      await expect(page.locator('#studio-panel-http pre')).toContainText('ValidatePattern');
+      await page.locator('#studio-tab-mcp').click();
+      await expect(page.locator('#studio-panel-mcp')).toBeVisible();
+      await expect(page.locator('#studio-panel-mcp pre')).toContainText('"inputSchema"');
+      await expect(page.locator('#studio-panel-http')).toBeHidden();
+      await page.locator('#studio-tab-mcp').press('ArrowRight');
+      await expect(page.locator('#studio-tab-agent')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#studio-panel-agent pre')).toContainText('BindTo("lookup")');
+      await page.locator('#studio-tab-http').click();
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await page.getByRole('button', { name: 'Copy skill install command' }).click();
       await expect(page.locator('.copy-install-status')).toHaveText('Command copied.');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npx skills add goadesign/goa --skill goa-service-designer');
-      await expect(page.locator('#home-prompt-cmd')).toContainText('gen example.com/catalog/design');
-      await expect(page.locator('#home-step2-copy')).toHaveAccessibleName('Copy starter prompt');
       if (width >= 1440) {
         const homeNavBox = await brand.boundingBox();
-        const homeHeroBox = await page.locator('.home-hero-full').boundingBox();
-        const homeCardBox = await page.locator('#designer-skill .highbay-install-card').boundingBox();
-        const homeStep1Box = await page.locator('#designer-skill .highbay-setup-box').boundingBox();
-        const homeStep2Box = await page.locator('#home-prompt-box').boundingBox();
-        const homeDemoBox = await page.locator('.contract-demo').boundingBox();
-        const homeStripBox = await page.locator('.home-benefit-strip').boundingBox();
+        const homeHeroBox = await page.locator('.home-hero').boundingBox();
+        const homeCmdBox = await page.locator('.home-cmd__pre').boundingBox();
+        const homeStudioBox = await page.locator('.home-studio').boundingBox();
         expect(Math.abs(homeNavBox!.x - homeHeroBox!.x)).toBeLessThanOrEqual(1);
-        expect(Math.abs(homeHeroBox!.x - homeCardBox!.x)).toBeLessThanOrEqual(1);
-        expect(Math.abs(homeStep1Box!.y - homeStep2Box!.y)).toBeLessThanOrEqual(1);
-        expect(homeStripBox!.y - (homeDemoBox!.y + homeDemoBox!.height)).toBeGreaterThanOrEqual(24);
+        expect(homeStudioBox!.x).toBeGreaterThan(homeCmdBox!.x + homeCmdBox!.width);
+        expect(await page.locator('.home-cmd__pre').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       }
-      await page.locator('.home-prompt-btn[data-home-prompt="agent"]').click();
-      await expect(page.locator('#home-prompt-cmd')).toContainText('gen example.com/catalog/design');
       await page.locator('.home-setup-btn[data-home-cmd="go"]').click();
       await expect(page.locator('#home-step1-copy')).toHaveAccessibleName('Copy Go CLI install command');
       await page.locator('#home-step1-copy').click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('go install goa.design/goa/v3/cmd/goa@latest');
-      await expect(page.locator('#home-prompt-box')).toBeHidden();
-      await expect(page.locator('#home-cli-agent-link')).toBeVisible();
-      await expect(page.locator('#home-cli-agent-link')).toHaveAttribute('href', '/docs/2-goa-ai/');
-      await page.locator('.home-prompt-btn[data-home-prompt="service"]').click();
-      await expect(page.locator('#home-cli-service-link')).toBeVisible();
-      await expect(page.locator('#home-cli-service-link')).toHaveAttribute('href', '/docs/1-goa/');
       await page.locator('.home-setup-btn[data-home-cmd="skill"]').click();
       await expect(page.locator('#home-step1-copy')).toHaveAccessibleName('Copy skill install command');
       await expect(page.getByRole('link', { name: 'Build an MCP server', exact: true })).toHaveAttribute('href', '/docs/2-goa-ai/mcp-integration/');
-      const mcp = page.locator('#mcp');
-      await expect(mcp.locator('pre')).toContainText(/Tool\("lookup",\s*"Find a product by SKU"\)/);
-      await expect(mcp.locator('.mcp-results dt')).toHaveText(['HTTP server', 'Typed clients', 'Tool schemas', 'Validation and codecs']);
-      await expect(mcp.locator('.mcp-benefits')).toContainText('coding agent');
-      const design = await mcp.locator('.mcp-design').boundingBox();
-      const outputs = await mcp.locator('.mcp-results').boundingBox();
-      expect(design).not.toBeNull();
-      expect(outputs).not.toBeNull();
-      if (width < 801) {
-        expect(outputs!.y).toBeGreaterThan(design!.y + design!.height);
-      } else {
-        expect(outputs!.x).toBeGreaterThan(design!.x + design!.width);
-      }
-      await mcp.locator('h2').click();
-      await mcp.screenshot({ path: `.impeccable/review/mcp-${width}-${theme}.png` });
       await expect(page.getByRole('link', { name: 'Host a tool registry', exact: true })).toHaveAttribute('href', '/docs/2-goa-ai/registry/');
-      await expect(page.locator('#compare .highbay-matrix tbody tr')).toHaveCount(4);
-      await expect(page.locator('#compare').getByRole('table')).toBeVisible();
+      const ecoShots = page.locator(`.home-eco .chorus-shot--${theme}`);
+      await ecoShots.first().scrollIntoViewIfNeeded();
+      await expect(ecoShots).toHaveCount(2);
+      await expect.poll(() => ecoShots.evaluateAll(
+        images => images.every(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
+      )).toBe(true);
       await page.locator('.support-section').scrollIntoViewIfNeeded();
       await expect.poll(() => page.locator('.support-section img').evaluateAll(
         images => images.every(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
@@ -91,7 +70,7 @@ for (const width of [390, 1440]) {
       await page.screenshot({ path: `.impeccable/review/home-${width}-${theme}.png`, fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-      await page.getByRole('link', { name: 'Build a service', exact: true }).click();
+      await page.locator('.home-hero__actions').getByRole('link', { name: 'Build a service', exact: true }).click();
       await expect(page.locator('.td-content h1')).toBeVisible();
       await expect(page.locator('.td-sidebar-nav a[aria-current="page"]')).toHaveCount(1);
       if (width < 801) {
@@ -131,12 +110,10 @@ test('localized homes, documentation, and machine-readable outputs remain reacha
       await expect(page.locator('.td-navbar .navbar-brand svg')).toBeVisible();
       await expect(page.locator('h1')).not.toBeEmpty();
       await expect(page.locator('.hero-actions a').first()).toHaveAttribute('href', `/${lang}docs/1-goa/quickstart/`);
-      await expect(page.locator('#mcp .mcp-results dt')).toHaveCount(4);
-      await expect(page.locator('#mcp .goa-button')).toHaveAttribute('href', `/${lang}docs/2-goa-ai/mcp-integration/`);
+      await expect(page.locator('.home-studio__tab')).toHaveCount(5);
+      await expect(page.locator(`.home-pillar__links a[href="/${lang}docs/2-goa-ai/mcp-integration/"]`)).toHaveCount(1);
       for (const theme of ['light', 'dark']) {
         await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
-        await page.locator('#mcp h2').click();
-        await page.locator('#mcp').screenshot({ path: `.impeccable/review/mcp-${lang.replace('/', '') || 'en'}-${width}-${theme}.png` });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${lang} at ${width}px ${theme}`).toBe(true);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${lang} at ${width}px`).toBe(true);
@@ -196,13 +173,14 @@ test('documentation exempts versioned commands from email obfuscation', async ({
 test('source HTML and Markdown expose the ecosystem and skill without client rendering', async ({ request }) => {
   const response = await request.get('/');
   const html = await response.text();
-  expect(html).toContain('less code to write and one contract to reason from');
+  expect(html).toContain('One Go design compiles HTTP, gRPC, OpenAPI, MCP servers, and AI agents');
   expect(html).not.toContain('localhost:1313');
   expect(html).toContain('https://goa.design/');
   expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/goa.design\//);
   expect(html).toContain('hreflang=ja');
   expect(html).toMatch(/id=["']?workflow-title/);
-  expect(html).toContain('HTTP + gRPC + JSON-RPC');
+  expect(html).toMatch(/id=["']?mcp/);
+  expect(html).toMatch(/HTTP, gRPC (&amp;|&) JSON-RPC/);
   expect(html).toContain('npx skills add goadesign/goa --skill goa-service-designer');
   for (const [docPath, expectedIds] of [
     ['/chorus/', ['chorus-steps-title']],
@@ -647,7 +625,8 @@ test('localized Highbay pages, ecosystem guides, and Markdown are reachable', as
     await expect(nav.getByRole('link', { name: docsLabel, exact: true })).toHaveAttribute('href', `/${lang}/docs/3-ecosystem/highbay/`);
     await expect(nav.getByRole('link', { name: goaLabel, exact: true })).toHaveAttribute('href', `/${lang}/`);
     await expect(page.locator('.highbay-walkthrough .section-link a')).toHaveAttribute('href', `/${lang}/docs/ai-development/`);
-    await expect(page.locator('.highbay-faq a').first()).toHaveAttribute('href', `/${lang}/docs/3-ecosystem/highbay/#architecture`);
+    await expect(page.locator(`.highbay-faq a[href="/${lang}/docs/3-ecosystem/highbay/#blank-and-example"]`)).toHaveCount(1);
+    await expect(page.locator(`.highbay-faq a[href="/${lang}/docs/3-ecosystem/highbay/#architecture"]`)).toHaveCount(1);
     const docs = await request.get(`/${lang}/docs/3-ecosystem/highbay/`);
     expect(docs.ok()).toBe(true);
     expect(await docs.text()).toContain(`/${lang}/highbay/`);
