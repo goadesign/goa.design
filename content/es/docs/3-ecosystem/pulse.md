@@ -114,6 +114,8 @@ go func() {
 
 `streaming` enruta eventos tipados entre microservicios sobre Redis Streams, admitiendo tanto cursores independientes en fan-out (`Reader`) como colas de trabajo compartidas por grupo de consumidores (`Sink`).
 
+Para generar un publicador y un manejador de Pulse tipados a partir de un diseño de Go, consulta [Declarar eventos y tareas](/es/docs/3-ecosystem/highbay-design-dsl/#pulse-contracts).
+
 ### Arquitectura
 
 {{< figure src="/images/diagrams/PulseStreaming.svg" alt="Pulse streaming architecture showing event producer, streams, and consumer" class="img-fluid" >}}

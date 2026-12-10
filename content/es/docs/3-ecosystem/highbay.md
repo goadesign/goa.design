@@ -81,6 +81,8 @@ Escribir a mano enrutadores HTTP, manejadores JSON-RPC, servidores MCP, validaci
 
 Para estructurar contratos Goa y Goa-AI pensados para agentes, consulta [Desarrollar con un agente de programación](/es/docs/ai-development/).
 
+Sigue un flujo de Story hasta el código generado para eventos, tareas y pruebas en la [guía del DSL de diseño de Highbay](/es/docs/3-ecosystem/highbay-design-dsl/).
+
 ## Cinco puntos de control (`CP1` a `CP5`) {#checkpoints}
 
 Cada instantánea de arquitectura, commit de pruebas aceptado, copia en vivo, ejecución de verificación y aprobación queda vinculado a un digest exacto `request_revision` de la Change Card:

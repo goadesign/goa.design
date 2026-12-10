@@ -114,6 +114,8 @@ go func() {
 
 `streaming` は Redis Streams 上でマイクロサービス間の型付きイベントをルーティングし、独立したファンアウトカーソル（`Reader`）と共有コンシューマーグループのワークキュー（`Sink`）の両方をサポートします。
 
+Go の設計から型付きの Pulse パブリッシャーとハンドラーを生成する例は、[イベントとジョブを宣言する](/ja/docs/3-ecosystem/highbay-design-dsl/#pulse-contracts)を参照してください。
+
 ### アーキテクチャ
 
 {{< figure src="/images/diagrams/PulseStreaming.svg" alt="イベントプロデューサー、ストリーム、コンシューマーを示す Pulse ストリーミングのアーキテクチャ" class="img-fluid" >}}
