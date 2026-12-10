@@ -81,6 +81,8 @@ HTTP ルーター、JSON-RPC ハンドラー、MCP サーバー、入力検証�
 
 エージェント向けの契約設計の詳細は [コーディングエージェントと開発する](/ja/docs/ai-development/) を参照してください。
 
+Story のフローからイベント、ジョブ、テストの生成コードまでの流れは、[Highbay の設計 DSL ガイド](/ja/docs/3-ecosystem/highbay-design-dsl/)を参照してください。
+
 ## 5 つのチェックポイント（`CP1`〜`CP5`） {#checkpoints}
 
 設計スナップショット、受理されたテストコミット、ライブターゲット、検証実行、承認はすべて Change Card の厳密な `request_revision` ダイジェストに紐づきます：

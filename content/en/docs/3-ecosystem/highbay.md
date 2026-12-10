@@ -81,6 +81,8 @@ Hand-writing HTTP routers, JSON-RPC handlers, MCP servers, request validation, a
 
 For guidance on structuring Goa and Goa-AI contracts for coding agents, see [Develop with a coding agent](/docs/ai-development/).
 
+Follow a Story flow through generated event, job, and test code in the [Highbay Design DSL guide](/docs/3-ecosystem/highbay-design-dsl/).
+
 ## Five checkpoints (`CP1` to `CP5`) {#checkpoints}
 
 Every architecture snapshot, accepted test commit, live target, verification run, and approval is bound to an exact `request_revision` digest of the Change Card:

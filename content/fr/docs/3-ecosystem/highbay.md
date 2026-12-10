@@ -81,6 +81,8 @@ Lorsqu'une seule session d'agent écrit à la fois l'application et les tests ch
 
 Pour structurer vos contrats Goa et Goa-AI avec des agents, consultez [Développer avec un agent de code](/fr/docs/ai-development/).
 
+Suivez un flux Story jusqu’au code généré pour les événements, les tâches et les tests dans le [guide du DSL de conception de Highbay](/fr/docs/3-ecosystem/highbay-design-dsl/).
+
 ## Cinq points de contrôle (`CP1` à `CP5`) {#checkpoints}
 
 Chaque instantané d'architecture, commit de tests accepté, cible en direct, exécution de vérification et approbation est lié à l'empreinte exacte `request_revision` de la Change Card :

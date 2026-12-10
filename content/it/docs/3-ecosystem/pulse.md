@@ -114,6 +114,8 @@ go func() {
 
 `streaming` instrada eventi tipizzati tra microservizi su Redis Streams, supportando sia cursori indipendenti in fan-out (`Reader`) sia code di lavoro condivise basate su consumer group (`Sink`).
 
+Per generare un publisher e un handler Pulse tipizzati a partire da un progetto Go, vedi [Dichiarare eventi e job](/it/docs/3-ecosystem/highbay-design-dsl/#pulse-contracts).
+
 ### Architettura
 
 {{< figure src="/images/diagrams/PulseStreaming.svg" alt="Architettura dello streaming di Pulse con produttore di eventi, stream e consumatori" class="img-fluid" >}}

@@ -114,6 +114,8 @@ go func() {
 
 `streaming` achemine des événements typés entre microservices via Redis Streams, avec prise en charge à la fois de curseurs indépendants en diffusion multiple (`Reader`) et de files de travail partagées en groupes de consommateurs (`Sink`).
 
+Pour générer un producteur et un gestionnaire Pulse typés à partir d’une conception Go, consultez [Déclarer les événements et les tâches](/fr/docs/3-ecosystem/highbay-design-dsl/#pulse-contracts).
+
 ### Architecture
 
 {{< figure src="/images/diagrams/PulseStreaming.svg" alt="Architecture de streaming Pulse montrant producteur d’événements, flux et consommateur" class="img-fluid" >}}

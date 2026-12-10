@@ -81,6 +81,8 @@ Scrivere a mano router HTTP, handler JSON-RPC, server MCP, validazione delle ric
 
 Per approfondire il flusso design-first con agenti, consulta [Sviluppare con un coding agent](/it/docs/ai-development/).
 
+Segui un flusso Story fino al codice generato per eventi, job e test nella [guida al DSL di progettazione di Highbay](/it/docs/3-ecosystem/highbay-design-dsl/).
+
 ## Cinque checkpoint (`CP1` a `CP5`) {#checkpoints}
 
 Ogni istantanea di architettura, commit di test accettato, copia live, esecuzione di verifica e approvazione è vincolata a un digest esatto `request_revision` della Change Card:
