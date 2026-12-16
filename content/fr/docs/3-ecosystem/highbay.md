@@ -101,6 +101,8 @@ Dans **Agents → Models** (et avant de lancer une demande ou un build), vous ch
 
 ## Architecture et limites de processus {#architecture}
 
+Si votre conception prévoit qu’Orders appelle Billing, Highbay génère un client Go pour Orders. Highbay refuse l’ajout d’un import direct de l’implémentation de Billing dans Orders. Il refuse aussi les modifications que les Builders apportent à la conception validée ou aux scénarios du Tester. [Voir les règles appliquées par Highbay](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
+
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Architecture Highbay montrant Architect, Skeptic, Browser Workspace, Highbay Server, Tester, Builders et Verifier" class="img-fluid" >}}
 
 1. **DSL portable `Story` (`github.com/goadesign/highbay/story/dsl`)** : Déclare acteurs, domaines métier, flux causaux (`Trigger`, `Happens`, `Reaction`, `AsOutcome`), décisions ouvertes `Decision` et exemples concrets `Example` dans `design/stories/` à côté de `design/`. Chaque flux modifié exige un test de scénario correspondant dans `eval/` pour qu'un build compte (Highbay vérifie que chaque scénario requis est déclaré et l'exécute ; il ne juge pas si les assertions écrites dans le test suffisent).
