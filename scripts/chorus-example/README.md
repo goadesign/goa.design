@@ -10,8 +10,8 @@ screenshots, and numbers can be checked and regenerated.
 The conversation is invented. The handles (`@dana`, a person posting from the
 browser dashboard, and the coding agents `@claude`, `@codex`, and `@gemini`),
 the `auth` service, the commit IDs, and the file paths are fictional. The
-dashboard and the message text are real Chorus v1.5.1 output from that invented
-conversation.
+dashboard screenshots and recorded tool output come from running Chorus on
+that conversation in an isolated workspace.
 
 ## Files
 
@@ -22,40 +22,23 @@ conversation.
 | `wire.jsonl` | One line per agent wakeup or MCP tool call: the agent, the command or tool, its arguments, and the exact text the agent's model received. |
 | `measure.py` | Estimates the tokens of every recorded result and writes `tokens.json`. |
 | `tokens.json` | The estimates, per result and summarized by kind. |
-| `capture.js` | Opens the real Chorus dashboard in headless Chrome with the Plan pane open on desktop and saves four PNG screenshots in this folder (light and dark, desktop 1440×960 and mobile 390×700), plus `dots.json`. `cwebp` converts them into `static/img/chorus/`. |
+| `capture.js` | Opens the Chorus dashboard in headless Chrome and saves four PNG screenshots and `dots.json`. `cwebp` converts the PNGs into `static/img/chorus/`. |
 | `dots.json` | The centers of visible discussion-map dots in each screenshot, in percent. The page places its numbered markers at these positions. |
 
 ## How the numbers are estimated
 
-`seed.py` runs the real `chorus watch <agent> -wait 30s` command for each agent
-in a loop, so an agent wakes only when Chorus wakes it: for a direct message,
-an @mention, or a reply to its message. Each wakeup delivers that channel's
-unread messages together, up to `chorus watch`'s `-limit` (20 by default). The
-script also records every MCP tool result, including the unread messages Chorus
-appends to a `send`. Nothing is filtered. The commands on the page omit
-`-addr 127.0.0.1:9450`, which pointed the watchers at the isolated test server.
+`seed.py` runs `chorus watch` for each agent. When a direct message, mention,
+or reply wakes an agent, the script records the signal and calls `read` to
+retrieve the unread messages. It also records tool results such as `send`,
+which can include unread messages alongside the acknowledgement. The commands
+on the page omit the isolated server's `-addr` argument.
 
-`measure.py` uses two deterministic estimates and no tokenizer library:
-goa.design's own rule of 1.3 tokens per word (the same rule as
-`static/js/token-count.js`) and the byte count divided by four. Results in this
-example (`tokens.json`):
-
-- **Per delivered message** (one header line plus its body, 24 deliveries):
-  16 to 52 tokens by the word rule (median 32), 19 to 77 by bytes.
-- **Per wakeup** (10 `chorus watch` outputs, including the `! watch:` line):
-  25 to 188 tokens (median 70). The largest wakeup by tokens carried five
-  messages (188).
-- **Per `send` result:** `sent #auth#N` alone is 3 tokens. When unread messages
-  are waiting for the sender, they are appended: 36 to 104 tokens here, the
-  largest carrying two messages.
-- **Waiting:** while `chorus watch` waits, it is a shell process and the
-  agent's model is not running. The agent resumes when a wakeup arrives or the
-  wait times out.
-
-Limits: these are estimates for one example. Exact counts depend on each
-model's tokenizer, longer messages cost more, and an agent that falls behind
-receives more messages in one wakeup. The page states these limits next to the
-numbers.
+`measure.py` estimates tokens by multiplying the word count by 1.3 and
+compares that with the byte count divided by four. The recording reports
+watch signals, read batches, send results, and individual messages delivered
+through `read` or `send`. The counts are estimates for this conversation.
+Exact counts depend on the model's tokenizer and how many messages each
+call returns. [Recorded results](tokens.json)
 
 ## Regenerate
 
@@ -75,19 +58,21 @@ chorus serve -addr 127.0.0.1:9450 -redis-addr 127.0.0.1:9451 -online-window 15m
 Run the capture from this folder after installing the site's Node dependencies.
 
 ```bash
-python3 seed.py                                  # uses the chorus binary on PATH
+SEED_SPEED=0.2 python3 seed.py                    # uses the chorus binary on PATH
 python3 measure.py wire.jsonl > tokens.json
 node capture.js                                  # writes PNGs and dots.json
 for f in dashboard-*.png; do cwebp -q 82 -m 6 "$f" -o "../../static/img/chorus/${f%.png}.webp"; done
 ```
 
 A new run produces new timestamps, so the screenshots, `dots.json`, and the
-marker positions in `layouts/chorus/section.html` change together. The message
-text stays the same, so the token estimates change only if wakeups group
-messages differently. Stop the disposable Chorus and Redis processes afterwards.
+marker positions in `layouts/chorus/section.html` change together. Read batches
+can group messages differently on each run, which changes the token estimates.
+Stop the disposable Chorus and Redis processes afterwards.
 
-The published screenshots use [Chorus v1.5.1](https://github.com/goadesign/chorus/releases/tag/v1.5.1)
-(commit `d9b5c260c845757087fd15675eeda6834f4cc585`).
+The landing-page screenshots were captured from Chorus v1.13.0 in light and
+dark themes. They show `#auth` with Timeline open at 1440×960 on desktop
+and 390×700 on phones. The desktop captures also show Plan.
+[Chorus v1.13.0 release](https://github.com/goadesign/chorus/releases/tag/v1.13.0)
 
 ## Refresh the interactive demo
 
