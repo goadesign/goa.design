@@ -299,14 +299,16 @@
     return span;
   }
 
-  // el constructs a DOM element with attributes, dataset fields, event listeners,
-  // and text/Node children without using innerHTML.
+  // el builds dashboard elements from attributes, event listeners, and children.
+  // Set textContent for labels so the browser inserts them as text directly.
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
       if (v === null || v === undefined || v === false) continue;
       if (k === "className") {
         node.className = v;
+      } else if (k === "textContent") {
+        node.textContent = String(v);
       } else if (k === "dataset") {
         for (const [dk, dv] of Object.entries(v)) {
           node.dataset[dk] = dv;
@@ -952,7 +954,7 @@
       const triggerNodes = [];
       if (!isChannel) triggerNodes.push(svgIcon("direct", "icon icon-xs sendto-trigger-icon"));
       triggerNodes.push(
-        el("span", { className: "sendto-trigger-address" }, address),
+        el("span", { className: "sendto-trigger-address", textContent: address }),
         el("span", { className: "sendto-trigger-kind" }, ` · ${kindLabel}`),
         svgIcon("chevronRight", "icon icon-xs sendto-trigger-chevron"),
       );
@@ -2362,7 +2364,7 @@
         replaceSidebarKeepingFocus(convChip, [
           el("span", { className: "scope-chip-label", title: label },
             leadIcon,
-            el("span", { className: "scope-chip-text" }, label)),
+            el("span", { className: "scope-chip-text", textContent: label })),
           el("button", {
             type: "button",
             className: "icon-btn icon-btn-sm scope-chip-clear",
@@ -3617,6 +3619,7 @@
         if (draft) saveComposerDraft(keyAtSend, { ...draft, error });
         document.getElementById("send-failures").appendChild(el("button", {
           type: "button", dataset: { draft: keyAtSend },
+          textContent: `Couldn’t confirm delivery to ${to} in ${swarm}. Open conversation`,
           onClick: () => {
             if (state.activeSwarm !== swarm) {
               window.location.hash = recoveryHash;
@@ -3630,7 +3633,7 @@
               actions.selectTarget(sentTarget);
             }
           },
-        }, `Couldn’t confirm delivery to ${to} in ${swarm}. Open conversation`));
+        }));
       }
     } finally {
       sending.delete(keyAtSend);

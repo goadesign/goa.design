@@ -2,7 +2,7 @@
 """Sync the interactive demo from a local Chorus checkout at a reviewed ref.
 
 Run `python3 scripts/sync-chorus-demo.py <chorus-checkout> <ref>` to update the
-page and assets. Pass `--check` with the shipped tag to verify their provenance
+page and assets. Pass `--check` with the same ref to verify their provenance
 and contents without writing. The source checkout is read only.
 """
 

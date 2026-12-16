@@ -182,7 +182,7 @@
         dataset: { handle: spec.handle },
       },
       spec.agent ? handleBadge(spec.handle, spec.model) : `@${spec.handle}`,
-      ...(spec.note ? [" ", el("span", { className: "mention-suggestion-note" }, spec.note)] : []))));
+      ...(spec.note ? [" ", el("span", { className: "mention-suggestion-note", textContent: spec.note })] : []))));
     }
     list.hidden = false;
     messageBox.setAttribute("aria-autocomplete", "list");

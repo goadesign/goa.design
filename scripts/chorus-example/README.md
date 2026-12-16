@@ -77,20 +77,22 @@ and 390×700 on phones. The desktop captures also show Plan.
 ## Refresh the interactive demo
 
 The [interactive demo](https://goa.design/chorus/demo/#swarm=auth&target=%23auth)
-loads the Chorus dashboard with simulated workspaces in the browser. From the
-site repository root, point the sync script at a Chorus checkout containing the
-release tag. The script copies the dashboard assets into `static/ui` and
-generates the demo page with the site's banner and browser adapter.
+loads the Chorus dashboard with simulated workspaces in the browser. The
+generated page at `static/chorus/demo/index.html` records the upstream commit
+in its header. This demo uses Chorus commit
+[`56bde049`](https://github.com/goadesign/chorus/commit/56bde049668340ceebf55bf1332c2d39a5538954).
+
+From the site repository root, point the sync script at a neighboring Chorus
+checkout that contains the reviewed commit or release tag. The script copies
+the dashboard assets into `static/ui` and generates the demo page with the
+site's banner and browser adapter.
 
 ```bash
-# Import the dashboard from the release in a neighboring Chorus checkout.
-python3 scripts/sync-chorus-demo.py ../chorus v1.13.0 </dev/null
-
-# Verify the generated page and assets against the shipped tag.
-python3 scripts/sync-chorus-demo.py ../chorus v1.13.0 --check </dev/null
+chorus_revision=56bde049668340ceebf55bf1332c2d39a5538954
+python3 scripts/sync-chorus-demo.py ../chorus "$chorus_revision" </dev/null
+python3 scripts/sync-chorus-demo.py ../chorus "$chorus_revision" --check </dev/null
 ```
 
-Use the reviewed commit for local preview work. Before publishing the site,
-run the check against the shipped tag, which also verifies the source commit
-recorded in the generated page. Rerun the import against the tag and verify
-the browser demo if the check reports differences.
+Before publishing, run the check against the same revision used for the import.
+It compares the generated page and every vendored asset with that revision.
+If the check finds differences, rerun the import and verify the browser demo.
