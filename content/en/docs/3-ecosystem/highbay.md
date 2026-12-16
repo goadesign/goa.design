@@ -101,7 +101,7 @@ In **Agents → Models** (and before starting a request or build), you pick each
 
 ## Architecture and process boundaries {#architecture}
 
-When your design declares a call from Orders to Billing, Highbay generates a Go client for Orders. Highbay blocks changes that add a direct import of Billing’s implementation to Orders. It also rejects Builder edits to the agreed design or the Tester’s scenarios. [See which policies Highbay enforces](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
+Highbay blocks new imports of another service’s packages in implementation code and tests. In the Incidents example, the architecture model declares a gRPC call from `commander` to `correlator`. Highbay generates a typed Go client for `commander` to make that call. It also rejects Builder edits to the agreed design, generated contracts, or the Tester’s scenarios. [See which policies Highbay enforces](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
 
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Highbay architecture showing the Architect, Skeptic, Browser Workspace, Highbay Server, Tester, Builders, and Verifier" class="img-fluid" >}}
 

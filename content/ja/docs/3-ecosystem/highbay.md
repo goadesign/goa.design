@@ -101,7 +101,7 @@ Story のフローからイベント、ジョブ、テストの生成コード�
 
 ## アーキテクチャとプロセス境界 {#architecture}
 
-Orders が Billing を呼び出すと設計に明記すると、Highbay は Orders 用の Go クライアントを生成します。Orders に Billing の実装を直接インポートするコードを追加すると、Highbay はその変更を拒否します。Builder が合意済みの設計や Tester のシナリオを変更した場合も同様です。[Highbay が適用するルールを見る](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
+Highbay は、サービスの実装やテストに他のサービスのパッケージを直接インポートするコードを追加すると、その変更を拒否します。Incidents の例では、アーキテクチャモデルで `commander` から `correlator` への gRPC 呼び出しを宣言します。Highbay はこの呼び出しに使う型付き Go クライアントを `commander` 用に生成します。また、合意済みの設計、生成された契約、Tester のシナリオに対する Builders の変更も拒否します。[Highbay が適用するポリシーを見る](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
 
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Architect、Skeptic、Browser Workspace、Highbay Server、Tester、Builders、Verifier を示す Highbay アーキテクチャ" class="img-fluid" >}}
 

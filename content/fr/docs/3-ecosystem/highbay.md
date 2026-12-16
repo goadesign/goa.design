@@ -101,7 +101,7 @@ Dans **Agents → Models** (et avant de lancer une demande ou un build), vous ch
 
 ## Architecture et limites de processus {#architecture}
 
-Si votre conception prévoit qu’Orders appelle Billing, Highbay génère un client Go pour Orders. Highbay refuse l’ajout d’un import direct de l’implémentation de Billing dans Orders. Il refuse aussi les modifications que les Builders apportent à la conception validée ou aux scénarios du Tester. [Voir les règles appliquées par Highbay](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
+Highbay bloque les nouveaux imports de paquets d’un autre service dans le code d’implémentation et les tests. Dans l’exemple Incidents, le modèle d’architecture déclare un appel gRPC de `commander` à `correlator`. Highbay génère un client Go typé pour que `commander` effectue cet appel. Il refuse également les modifications apportées par les Builders au design validé, aux contrats générés ou aux scénarios du Tester. [Voir les règles appliquées par Highbay](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
 
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Architecture Highbay montrant Architect, Skeptic, Browser Workspace, Highbay Server, Tester, Builders et Verifier" class="img-fluid" >}}
 
