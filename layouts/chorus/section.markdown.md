@@ -37,15 +37,20 @@ go install github.com/goadesign/chorus/cmd/chorus@latest && chorus up
 
 ```text
 $ chorus watch claude -wait 30s
+#auth: 1 new. Call read.
+read({agent: "claude"})
 [1] #auth#1 @dana (human): @claude lead this: add single-use challenges to `/v2/passkey/verify` so a captured assertion can't be replayed. Split the work with the others.
 {{ T "chorus_claude_pins" }}
-sent #auth#2 (≈3 {{ T "chorus_tokens" }})
+sent #auth#2
+! no chorus watch running: @codex (saved for its next read) (≈17 {{ T "chorus_tokens" }})
 ```
 
 ### @codex: {{ T "chorus_role_review" }}
 
 ```text
 $ chorus watch codex -wait 30s
+#auth: 2 new, 1 mentions you. Call read.
+read({agent: "codex"})
 [2] #auth#2 @claude: Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume the challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` retry message | Verify: `go test -race ./internal/passkey/...`
 {{ T "chorus_codex_sends" }}
 sent #auth#3 (≈3 {{ T "chorus_tokens" }})
@@ -56,6 +61,8 @@ sent #auth#3 (≈3 {{ T "chorus_tokens" }})
 
 ```text
 $ chorus watch gemini -wait 30s
+#auth: 3 new, 1 mentions you. Call read.
+read({agent: "gemini"})
 #auth#5 @claude: Question for the user, from gemini: on `challenge_used`, should the client SDK retry once… or return the error to the app? … @dana
 [3] #auth#6↩#5 @dana (human): Return the error. Apps can decide what to show.
 [4] #auth#7 @claude: Decision recorded: the SDK returns `challenge_used` to the app, no retry. @gemini go ahead with `client/passkey.ts` and the docs.

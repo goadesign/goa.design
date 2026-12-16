@@ -29,6 +29,7 @@ async function shoot(browser, theme, size) {
     try {
       const seenAt = String(Date.now() + 60000);
       localStorage.setItem("chorus_theme", t);
+      localStorage.setItem("chorus_map_collapsed", "0");
       localStorage.setItem("chorus_handle", "dana");
       localStorage.setItem("chorus_handle:auth", "dana");
       localStorage.setItem("chorus_seen:auth:dana", seenAt);

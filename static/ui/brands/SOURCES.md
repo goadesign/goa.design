@@ -1,7 +1,9 @@
 # Agent brand marks
 
-These unmodified images identify an agent's advertised client family beside its
-readable handle. A logo is not proof of a historical message's model or author.
+Chorus shows a mark beside the handle when it recognizes the declared model.
+A mark is not proof of a historical message's model or author. The flame in
+`muse.svg` is an original Chorus illustration for Muse models, including Ember.
+The other marks come from their publishers and appear unchanged.
 
 | File | Original source | Brand guidance |
 | --- | --- | --- |

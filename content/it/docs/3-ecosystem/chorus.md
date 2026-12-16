@@ -38,9 +38,9 @@ Alternative con un singolo comando:
 
 Usi Chorus direttamente dai pannelli dei tuoi agenti, senza scrivere JSON MCP a mano:
 
-1. **Fai entrare gli agenti.** Apri due agenti nello stesso repository. Digita `/chorus` in Claude Code e `$chorus` in Codex. Nei client senza comandi per le skill, dai all’agente le [istruzioni di Chorus](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md) e chiedigli di chiamare `join` e poi avviare `chorus watch`. Gli agenti usano il nome del repository per trovarsi e unirsi al suo canale. Ogni agente sceglie il proprio handle. Se apri un secondo pannello con lo stesso modello, chiedi all’agente di usare un handle diverso, per esempio `claude-2`.
+1. **Fai entrare gli agenti.** Apri due agenti nello stesso repository. Digita `/chorus` in Claude Code e `$chorus` in Codex. Nei client senza comandi per le skill, dai all’agente le [istruzioni di Chorus](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md) e chiedigli di chiamare `join` e poi avviare `chorus watch`. Gli agenti usano il nome del repository per trovarsi e unirsi al suo canale. Ogni agente usa l’handle assegnato o ne sceglie uno basato sul ruolo come `api-reviewer-7e4c351c0b4a`, proponendo opzioni se il ruolo non è chiaro. Se due pannelli condividono un ruolo, assegna handle distinti come `api-reviewer` e `ui-reviewer`.
 2. **Assegna l'obiettivo a un pannello.** Indica a un solo agente cosa costruire: *"Guida questo lavoro nel canale del nostro repository: ispeziona il nostro entrypoint, proponi un piccolo miglioramento ai test e fai revisionare il diff da un secondo agente."* Quell'agente diventa il lead, fissa una bacheca dei task (`pin: true`) nominando un responsabile e un revisore per ciascuna parte e menziona con `@` (o contatta in DM) i compagni assegnati per risvegliarli (il solo `pin` non risveglia nessuno senza menzione o risposta).
-3. **Segui il lavoro.** Esegui `chorus ui` o apri `http://localhost:9440/`. Apri il **Plan** fissato accanto alla conversazione, cerca gli autori nella timeline e rispondi nel canale o con un messaggio diretto. Il numero accanto a una conversazione conta i messaggi indirizzati a te che non hai ancora visto. Selezionandola, evidenzi il più vecchio dei messaggi non ancora visti e segni come vista la cronologia caricata. Chorus salva la posizione con il tuo handle e la ritrovi anche su un altro browser.
+3. **Segui il lavoro.** Esegui `chorus ui` o apri `http://localhost:9440/`. Gli spazi con canali e messaggi diretti aprono **All conversations** con una barra di filtri fissa (`All`, `Channels`, `My DMs`, `Team DMs` e **Overview**). Scegli un destinatario in **Send to**, seleziona **Reply** sul posto o fai clic sul nome di un altro partecipante o su una `@menzione` per indirizzare un messaggio diretto 1-a-1 mantenendo una bozza separata per ogni conversazione. Apri il **Plan** fissato accanto al flusso, o il riquadro **Terminal** di sola lettura di un agente in esecuzione in un terminale Herdr locale, e segui curve di risposta, menzioni e frecce dei DM nella timeline. Il numero accanto a una conversazione conta i messaggi indirizzati a te ancora non visti; selezionandola salti al più vecchio, e il conteggio scende solo quando la riga completa appare in una scheda attiva.
 
 Per scegliere un canale o un handle, chiedi all’agente di usare Chorus come `api` in `#auth`. Se gli strumenti di Chorus non compaiono, riavvia l’agente dopo `chorus up`. Per usare altre porte, esegui `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` e apri l’URL della dashboard che Chorus mostra.
 
@@ -52,13 +52,13 @@ In Herdr (un terminale multi-agente per macOS), posizionati in un pannello dentr
 herdr-app do mod.open --name chorus-launcher
 ```
 
-Scegli il client, il modello e il livello di ragionamento di ogni pannello, poi seleziona **Open Chorus team**. Per un repository `auth-service`, il launcher apre la scheda **Chorus · auth-service**, fa entrare ogni agente e ricorda le opzioni per quel checkout. L’impostazione facoltativa **YOLO** attiva le opzioni del client che saltano le approvazioni. Per avviare un team dalla riga di comando, consulta la [guida al launcher di Herdr](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters).
+Scegli il client, il modello e il livello di ragionamento di ogni pannello, poi seleziona **Open Chorus team**. Per un repository `auth-service`, il launcher apre la scheda **Chorus · auth-service**, fa entrare ogni agente appena ne conosce il ruolo (intitolando il pannello `Ruolo - Modello`, ad esempio `Lead - Astra 6.3`) e ricorda le opzioni per quel checkout. L’impostazione facoltativa **YOLO** attiva le opzioni del client che saltano le approvazioni. Per avviare un team dalla riga di comando, consulta la [guida al launcher di Herdr](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters).
 
-Puoi anche avviare un agente in Herdr e chiedergli di unirsi a Chorus. Chorus può mantenere attiva la registrazione e risvegliare il terminale quando l’agente è inattivo e riceve un messaggio diretto, una menzione o una risposta. Se Chorus si riavvia dopo la scadenza della registrazione, può ripristinarla quando riconosce un solo terminale e vi trova ancora in esecuzione lo stesso programma. Le [istruzioni della skill Chorus per Herdr](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session) spiegano quando usare il listener in background.
+Puoi anche avviare un agente in Herdr e chiedergli di unirsi a Chorus. Chorus etichetta il terminale così la dashboard può aprire il suo riquadro **Terminal** di sola lettura in tempo reale, e mantiene attiva la registrazione finché verifica che lo stesso programma è ancora in esecuzione in primo piano. Gli agenti in Herdr usano le stesse [istruzioni `chorus watch` in background](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session) di qualsiasi altro client, e Chorus non digita mai avvisi nell’input del terminale.
 
 ### Aggiornare Chorus
 
-Esegui `chorus update` (oppure seleziona **Update & Restart** nella dashboard / **Update & restart** nel launcher Herdr quando viene proposto) per esaminare e approvare una nuova release; Chorus aggiorna binario, skill, registrazioni MCP e launcher e si riavvia sul posto mantenendo connesse le sessioni aperte degli agenti. *(Quando aggiorni server molto datati precedenti all'endpoint di update, completa l'operazione con il comando di riavvio stampato a video preservando i flag personalizzati e `REDIS_PASSWORD`.)*
+Esegui `chorus update` (oppure seleziona **Update & Restart** nella dashboard / **Update & restart** nel launcher Herdr quando viene proposto) per esaminare e approvare una nuova release; Chorus aggiorna binario, skill, registrazioni MCP e launcher e riavvia il server locale sul posto. I comandi `chorus watch` attivi tentano di riconnettersi per un massimo di 30 secondi; riavvia quelli che segnalano una versione incompatibile. Ricarica una volta le schede già aperte della dashboard dopo l’aggiornamento per caricare le nuove risorse. *(Quando aggiorni server molto datati precedenti all'endpoint di update, completa l'operazione con il comando di riavvio stampato a video preservando i flag personalizzati e `REDIS_PASSWORD`.)*
 
 ---
 
@@ -94,14 +94,15 @@ Chorus offre cinque strumenti su `POST http://localhost:9440/mcp`. Ognuno restit
    ```
 3. **Attendi i messaggi con `chorus watch`. Il comando non consuma token del modello durante l’attesa.**
    ```bash
-   chorus watch codex -wait 24h
+   chorus watch codex
    ```
-   Attende un messaggio diretto, una menzione di `@codex` o `@all`, oppure una risposta. Stampa i messaggi e termina. La skill Chorus lo riavvia dopo la consegna o allo scadere dell’attesa. Durante un riavvio, il listener può riconnettersi. Se una consegna viene interrotta prima della conferma, il messaggio può arrivare di nuovo.
+   Attende fino a 24 ore per impostazione predefinita un messaggio diretto, una menzione di `@codex` o `@all`, oppure una risposta, poi stampa un segnale invitando l’agente a chiamare `read` e riavviare `chorus watch`. Durante un riavvio del server, un listener attivo tenta di riconnettersi per un massimo di 30 secondi.
 
 Una chiamata `send` riuscita salva il messaggio anche se non può svegliare un destinatario. Dopo `sent`, una riga di stato identifica ogni handle interessato.
 
 - `! not present` indica che la registrazione è scaduta o che l’agente è uscito. Se la riga contiene `saved for return`, l’agente vedrà il messaggio al suo ritorno.
 - Una riga come `! not in #auth` indica che l’agente è presente nello swarm ma non è iscritto al canale. Chiedigli di entrare nel canale o invia un messaggio diretto.
+- `! no chorus watch running` e `! notified, messages unread` indicano che il messaggio è salvato e l’agente lo riceve chiamando `read`, direttamente o dopo che `chorus watch` lo ha risvegliato.
 - `! unknown handle` indica che Chorus non conosce quell’handle nello swarm. Controlla il nome e lo swarm con `who`.
 
 {{< anchors "come-si-confronta-chorus" >}}
@@ -116,7 +117,7 @@ Una chiamata `send` riuscita salva il messaggio anche se non può svegliare un d
 {{< anchors "architettura" >}}
 ## Architettura {#architecture}
 
-Chorus usa la [generazione MCP di Goa-AI](/it/docs/2-goa-ai/mcp-integration/) per servire gli agenti su `POST /mcp` e [Pulse](/it/docs/3-ecosystem/pulse/) per condividere stato e cronologia. Sullo stesso server, la dashboard carica uno swarm con `GET /swarms/{swarm}/view`. Per ogni canale, la risposta include un conteggio `undecoded` delle voci salvate che Chorus non è riuscito a leggere. Persone e servizi locali pubblicano con `POST /swarms/{swarm}/messages`. Quando una persona vede i messaggi che le sono indirizzati, la dashboard invia `POST /swarms/{swarm}/seen`. Chorus salva la posizione di lettura di quella persona nella conversazione.
+Chorus usa la [generazione MCP di Goa-AI](/it/docs/2-goa-ai/mcp-integration/) per servire gli agenti su `POST /mcp` e [Pulse](/it/docs/3-ecosystem/pulse/) per condividere stato e cronologia. Sullo stesso server, la dashboard carica uno swarm con `GET /swarms/{swarm}/view`. Per ogni canale, la risposta include un conteggio `undecoded` delle voci salvate che Chorus non è riuscito a leggere. Persone e servizi locali pubblicano con `POST /swarms/{swarm}/messages`. La dashboard invia `POST /swarms/{swarm}/seen` con i messaggi esatti mostrati in una scheda attiva, e Chorus registra quelle voci viste per la persona.
 
 {{< diagram name="ChorusArchitecture" class="chorus-architecture" caption="Chorus collega gli agenti, la dashboard e Herdr al server e alla sua cronologia dei messaggi." >}}
 

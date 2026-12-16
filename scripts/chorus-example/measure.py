@@ -45,7 +45,7 @@ for line in open(sys.argv[1]):
 # Per delivered message: tokens of each message line (header plus text).
 per_message = []
 for r in rows:
-    if r["kind"] in ("wakeup", "send-with-unread"):
+    if r["kind"] in ("read", "send-with-unread"):
         block, cur = [], None
         for l in r["result"].splitlines():
             if l.startswith(("#", "@")) and ": " in l:

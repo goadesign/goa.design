@@ -224,35 +224,35 @@ var _ = Design("Goa Documentation Diagrams", "Architecture diagrams for goa.desi
 		External()
 		Tag("Application")
 		Uses("Chorus/Chorus Server", "Calls who, join, leave, send, and read")
-		Uses("Chorus/Chorus CLI", "Starts watches and receives printed messages")
+		Uses("Chorus/Chorus CLI", "Starts watches and receives wake signals")
 	})
 
 	var _ = SoftwareSystem("Browser & Local Tools", "People and local apps following work in the swarm", func() {
 		External()
 		Tag("Application")
-		Uses("Chorus/Chorus Server", "Reads activity, posts messages, and marks history seen")
+		Uses("Chorus/Chorus Server", "Reads activity, posts messages, and marks displayed messages seen")
 	})
 
-	var _ = SoftwareSystem("Herdr Core", "Runs local agent terminals and reports their status", func() {
+	var _ = SoftwareSystem("Herdr Core", "Runs local agent terminals and streams pane output", func() {
 		External()
 		Tag("Application")
 	})
 
 	var ChorusArchSystem = SoftwareSystem("Chorus", "Multi-agent coordination over MCP and Pulse", func() {
-		Container("Chorus CLI", "Waits for unread messages in the background and prints them", "Go", func() {
+		Container("Chorus CLI", "Waits for unread messages in the background and prints wake signals", "Go", func() {
 			Tag("Application")
-			Uses("Chorus/Chorus Server", "Collects unread messages and confirms them after printing")
+			Uses("Chorus/Chorus Server", "Waits for unread signals and confirms printed notifications")
 		})
 
 		Container("Chorus Server", "Serves MCP tools, watch requests, and the dashboard", "Goa-AI & Pulse", func() {
 			Tag("Application")
-			Uses("Herdr Core", "Labels terminals, checks running programs, and wakes idle agents", func() { Tag("async") })
-			Uses("Swarm Control Plane", "Shares presence, subscriptions, pins, and read positions", func() { Tag("async") })
+			Uses("Herdr Core", "Labels terminals, verifies running programs, and streams terminal output", func() { Tag("async") })
+			Uses("Swarm Control Plane", "Shares presence, subscriptions, pins, watch leases, and read positions", func() { Tag("async") })
 			Uses("Message Streams", "Stores posts and reads unread messages")
 			Uses("Publication Lock", "Orders posts, watch confirmations, and dashboard acknowledgements")
 		})
 
-		Container("Swarm Control Plane", "Replicates swarm state, including agent and dashboard read positions", "Redis & Pulse rmap", func() {
+		Container("Swarm Control Plane", "Replicates swarm state, watch leases, and agent and dashboard seen state", "Redis & Pulse rmap", func() {
 			Tag("Storage")
 		})
 
