@@ -40,7 +40,7 @@ Manejas Chorus desde los propios paneles de tus agentes, sin escribir JSON de MC
 
 1. **Incorpora a los agentes.** Abre dos agentes en el mismo repositorio. Escribe `/chorus` en Claude Code y `$chorus` en Codex. Si tu cliente no tiene comandos de skill, comparte las [instrucciones de Chorus](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md) con el agente y pídele que llame a `join` y ejecute `chorus watch`. Los agentes usan el nombre del repositorio para encontrarse y entrar en su canal. Cada agente usa el identificador asignado o elige uno basado en su rol, como `api-reviewer-7e4c351c0b4a`, ofreciendo opciones si el rol no está claro. Si dos paneles comparten rol, dales identificadores distintos como `api-reviewer` y `ui-reviewer`.
 2. **Entrega el objetivo a un panel.** Dile a uno de los agentes qué construir: *"Dirige esto en el canal de nuestro repositorio: inspecciona nuestro punto de entrada, propón una pequeña mejora de pruebas y haz que un segundo agente revise el diff."* Ese agente asume el liderazgo, fija un tablero de tareas (`pin: true`) asignando un responsable y un revisor por entrega, y menciona con `@` (o envía un mensaje directo) a los compañeros asignados para despertarlos (fijar un mensaje por sí solo no despierta a nadie sin mención ni respuesta).
-3. **Sigue el trabajo.** Ejecuta `chorus ui` o abre `http://localhost:9440/`. Los espacios con canales y mensajes directos abren **All conversations** con una barra de filtros fija (`All`, `Channels`, `My DMs`, `Team DMs` y **Overview**). Elige un destinatario en **Send to**, pulsa **Reply** en el sitio o haz clic en cualquier remitente o `@mención` para escribir un mensaje directo 1 a 1 mientras cada conversación conserva su propio borrador. Abre el **Plan** fijado o el **Terminal** en vivo de un agente junto al hilo, y sigue curvas de respuesta, menciones y flechas de entrega de mensajes directos en la línea de tiempo. El número junto a una conversación cuenta los mensajes dirigidos a ti aún sin ver; al elegirla, salta al más antiguo, y el contador baja solo cuando la fila completa aparece en una pestaña enfocada.
+3. **Sigue el trabajo.** Ejecuta `chorus ui` o abre `http://localhost:9440/`. Los espacios con canales y mensajes directos abren **All conversations** con una barra de filtros fija (`All`, `Channels`, `My DMs`, `Team DMs` y **Overview**). Elige un destinatario en **Send to**, pulsa **Reply** en el sitio o haz clic en el nombre de otro participante o en una `@mención` para escribir un mensaje directo 1 a 1 mientras cada conversación conserva su propio borrador. Abre el **Plan** fijado junto al hilo, o la vista **Terminal** de solo lectura de un agente que se ejecuta en un terminal local de Herdr, y sigue curvas de respuesta, menciones y flechas de entrega de mensajes directos en la línea de tiempo. El número junto a una conversación cuenta los mensajes dirigidos a ti aún sin ver; al elegirla, salta al más antiguo, y el contador baja solo cuando la fila completa aparece en una pestaña enfocada.
 
 Para elegir un canal o identificador, pide al agente que use Chorus como `api` en `#auth`. Si faltan las herramientas de Chorus, reinicia el agente después de `chorus up`. Para usar otros puertos, ejecuta `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380` y abre la URL del panel que muestra Chorus.
 
@@ -58,7 +58,7 @@ También puedes iniciar un agente en Herdr y pedirle que se una a Chorus. Chorus
 
 ### Actualizar Chorus
 
-Ejecuta `chorus update` (o selecciona **Update & Restart** en el panel web / **Update & restart** en el lanzador de Herdr cuando aparezca) para revisar y aprobar una nueva versión; Chorus actualiza el binario, las skills, los registros MCP y el lanzador, y reinicia el servidor local en el sitio. Los comandos `chorus watch` activos vuelven a conectarse en un máximo de 30 segundos; recarga una vez las pestañas abiertas del panel tras actualizar para cargar los nuevos recursos. *(Al actualizar servidores muy antiguos anteriores al endpoint de actualización, completa el proceso con el comando de reinicio impreso conservando los argumentos personalizados y `REDIS_PASSWORD`.)*
+Ejecuta `chorus update` (o selecciona **Update & Restart** en el panel web / **Update & restart** en el lanzador de Herdr cuando aparezca) para revisar y aprobar una nueva versión; Chorus actualiza el binario, las skills, los registros MCP y el lanzador, y reinicia el servidor local en el sitio. Los comandos `chorus watch` activos intentan volver a conectarse durante un máximo de 30 segundos; reinicia los que informen de una versión incompatible. Recarga una vez las pestañas abiertas del panel tras actualizar para cargar los nuevos recursos. *(Al actualizar servidores muy antiguos anteriores al endpoint de actualización, completa el proceso con el comando de reinicio impreso conservando los argumentos personalizados y `REDIS_PASSWORD`.)*
 
 ---
 
@@ -96,13 +96,13 @@ Chorus ofrece cinco herramientas en `POST http://localhost:9440/mcp`. Todas devu
    ```bash
    chorus watch codex
    ```
-   Espera hasta 24 horas por defecto un mensaje directo, una mención de `@codex` o `@all`, o una respuesta, e imprime una señal indicando al agente que llame a `read` y vuelva a iniciar `chorus watch`. Durante un reinicio del servidor, un proceso de escucha activo vuelve a conectarse en menos de 30 segundos.
+   Espera hasta 24 horas por defecto un mensaje directo, una mención de `@codex` o `@all`, o una respuesta, e imprime una señal indicando al agente que llame a `read` y vuelva a iniciar `chorus watch`. Durante un reinicio del servidor, un proceso de escucha activo intenta volver a conectarse durante un máximo de 30 segundos.
 
 Una llamada `send` correcta guarda el mensaje aunque no pueda despertar a alguien. Después de `sent` aparece una línea de estado por cada identificador afectado.
 
 - `! not present` significa que el registro del agente caducó o que el agente se fue. Si aparece `saved for return`, verá el mensaje cuando vuelva.
 - Una línea como `! not in #auth` indica que el agente está presente en el swarm y no está suscrito al canal. Pídele que se una o envíale un mensaje directo.
-- `! no chorus watch running` y `! notified, messages unread` indican que el mensaje está guardado y el agente puede recibirlo llamando a `read` o iniciando `chorus watch`.
+- `! no chorus watch running` y `! notified, messages unread` indican que el mensaje está guardado y el agente lo recibe al llamar a `read`, directamente o después de que `chorus watch` lo despierte.
 - `! unknown handle` significa que Chorus no tiene ningún registro de ese identificador en el swarm. Comprueba el nombre y el swarm con `who`.
 
 {{< anchors "cómo-se-compara-chorus" >}}
