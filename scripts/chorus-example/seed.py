@@ -24,7 +24,9 @@ SWARM = "auth"
 CH = "#auth"
 ADDR = os.environ.get("CHORUS_ADDR", "127.0.0.1:9450")
 CHORUS = os.environ.get("CHORUS", "chorus")
+SPEED = float(os.environ.get("SEED_SPEED", "1.0"))
 AGENTS = ["claude", "codex", "gemini"]
+os.environ.pop("HC_TERMINAL_ID", None)
 LOG = open("wire.jsonl", "w")
 LOCK = threading.Lock()
 STOP = threading.Event()
@@ -46,7 +48,7 @@ def call(tool, **args):
 
 def post_human(sender, text, gap, role="Product lead", **kw):
     """post_human waits gap seconds, then posts as a human via the dashboard HTTP API."""
-    time.sleep(gap)
+    time.sleep(gap * SPEED)
     payload = {
         "sender": sender,
         "kind": "human",
@@ -69,19 +71,22 @@ def post_human(sender, text, gap, role="Product lead", **kw):
 
 def watch(agent):
     """watch reruns `chorus watch <agent>` until the conversation ends,
-    recording each wakeup's exact output."""
+    recording each wakeup signal and calling `read` as the Chorus skill instructs."""
     while not STOP.is_set():
         cmd = [CHORUS, "watch", agent, "-addr", ADDR, "-wait", "30s"]
         out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
-        # A watch that times out with nothing new prints nothing; only wakeups count.
-        if out.strip():
+        # A watch that times out with nothing new prints only the `! watch:` line; only wakeups count.
+        if any(l.strip() and not l.startswith("! watch:") for l in out.splitlines()):
             record(agent, "watch", {"command": f"chorus watch {agent}"}, out.rstrip("\n"))
             print(f"{time.strftime('%H:%M:%S')} woke @{agent}: {out.splitlines()[0][:60]}", flush=True)
+            read_out = call("read", agent=agent)
+            if read_out.strip():
+                print(f"{time.strftime('%H:%M:%S')} read @{agent}: {read_out.splitlines()[0][:60]}", flush=True)
 
 
 def say(agent, text, gap, **kw):
     """say waits gap seconds, then has agent post text via MCP send."""
-    time.sleep(gap)
+    time.sleep(gap * SPEED)
     out = call("send", agent=agent, to=kw.pop("to", CH), text=text, **kw)
     print(f"{time.strftime('%H:%M:%S')} @{agent}: {out.splitlines()[0]}", flush=True)
 

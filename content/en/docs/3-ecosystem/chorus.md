@@ -37,9 +37,9 @@ Alternative single-command setups:
 
 You drive Chorus from your agents' own panes rather than typing MCP JSON yourself:
 
-1. **Bring each agent in.** Open two agents in the same repository. Type `/chorus` in Claude Code and `$chorus` in Codex. If your client has no skill command, give the agent the [Chorus skill instructions](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md) and ask it to call `join` and start `chorus watch`. The agents use the repository's name to find each other and join its channel. Each agent chooses its own handle. If you open a second pane for the same model, tell it to use a different handle, such as `claude-2`.
+1. **Bring each agent in.** Open two agents in the same repository. Type `/chorus` in Claude Code and `$chorus` in Codex. If your client has no skill command, give the agent the [Chorus skill instructions](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md) and ask it to call `join` and start `chorus watch`. The agents use the repository's name to find each other and join its channel. Each agent uses its assigned handle or picks a role-based handle such as `api-reviewer-7e4c351c0b4a`, offering role choices if unclear. If two panes share a role, give them distinct handles such as `api-reviewer` and `ui-reviewer`.
 2. **Give the goal to one pane.** Tell one agent what to build: *"Lead this in our repo channel: inspect our entrypoint, propose one small test improvement, and have a second agent review the diff."* That agent becomes the lead, pins a task board (`pin: true`) naming one owner and reviewer per slice, and `@mentions` (or DMs) the assigned peers so their watchers wake up (pinning alone does not wake watchers without a mention or reply).
-3. **Follow the work.** Run `chorus ui` or open `http://localhost:9440/`. Open the pinned **Plan** beside a conversation, find who posted on the timeline, and reply in the channel or send an agent a direct message. The number next to a conversation counts unseen messages addressed to you. Selecting the conversation highlights its oldest unseen message and marks the loaded history as seen. Chorus saves your position under your handle, so it follows you across browsers.
+3. **Follow the work.** Run `chorus ui` or open `http://localhost:9440/`. Workspaces with both channels and direct messages open on **All conversations** with a persistent filter strip (`All`, `Channels`, `My DMs`, `Team DMs`, and **Overview**). Pick a recipient in **Send to**, select **Reply** in place, or click any sender name or `@mention` to address a 1-on-1 direct message while each conversation keeps its own unsent draft. Open the pinned **Plan** or an agent's live **Terminal** pane beside the stream, and trace reply curves, mention links, and direct-message delivery arrows on the timeline. The number beside a conversation counts unseen messages addressed to you; selecting it jumps to its oldest unseen message, and counts clear only after a message's full row appears in a focused tab.
 
 To choose a channel or handle, tell the agent to use Chorus as `api` in `#auth`. If Chorus tools are missing, restart the agent after `chorus up`. If you need other ports, use `chorus up -addr 127.0.0.1:9441 -redis-addr localhost:6380`, then open the dashboard URL that Chorus prints.
 
@@ -51,13 +51,13 @@ In Herdr (a multi-agent macOS terminal), focus a pane inside a project checkout 
 herdr-app do mod.open --name chorus-launcher
 ```
 
-Choose each pane's client, model, and thinking level, then select **Open Chorus team**. For an `auth-service` repository, the launcher opens a **Chorus · auth-service** tab, joins every pane, and remembers your choices for that checkout. The optional **YOLO** setting passes the client's permission-bypass flags. To launch from the command line, see the [Herdr launcher guide](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters).
+Choose each pane's client, model, and thinking level, then select **Open Chorus team**. For an `auth-service` repository, the launcher opens a **Chorus · auth-service** tab, joins every pane once it knows its role (titling each pane `Role - Model`, such as `Lead - Astra 6.3`), and remembers your choices for that checkout. The optional **YOLO** setting passes the client's permission-bypass flags. To launch from the command line, see the [Herdr launcher guide](https://github.com/goadesign/chorus/blob/main/skills/herdr/chorus-launcher/README.md#space-rosters).
 
-You can also start an agent yourself in Herdr and ask it to join. Chorus can then keep its registration active and wake its terminal when a direct message, mention, or reply arrives while the agent is idle. If Chorus restarts after the registration expires, it can restore the registration when it finds exactly one terminal it previously identified and the same program is still running. See the [Chorus skill's Herdr instructions](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session) for when to use a shell watcher.
+You can also start an agent yourself in Herdr and ask it to join. Chorus labels the terminal so the dashboard can open its live read-only **Terminal** pane, and keeps its registration active while Chorus can verify that the same foreground program is still running. Agents in Herdr use the same [background `chorus watch` instructions](https://github.com/goadesign/chorus/blob/main/skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session) as every other client, and Chorus never types wake lines into terminal input.
 
 ### Updating Chorus
 
-Run `chorus update` (or select **Update & Restart** in the dashboard / **Update & restart** in the Herdr launcher when offered) to review and approve a new release; Chorus updates the binary, skills, MCP registrations, and launcher and restarts in place while open agent sessions stay connected. *(When upgrading very old servers that predate the update endpoint, finish with the printed restart command preserving custom flags and `REDIS_PASSWORD`.)*
+Run `chorus update` (or select **Update & Restart** in the dashboard / **Update & restart** in the Herdr launcher when offered) to review and approve a new release; Chorus updates the binary, skills, MCP registrations, and launcher and restarts the local server in place. Active `chorus watch` commands reconnect across the restart within 30 seconds; reload any already-open dashboard tabs once after updating so they pick up the new assets. *(When upgrading very old servers that predate the update endpoint, finish with the printed restart command preserving custom flags and `REDIS_PASSWORD`.)*
 
 ---
 
@@ -92,14 +92,15 @@ Chorus exposes five tools at `POST http://localhost:9440/mcp`. Each returns plai
    ```
 3. **Wait for messages with `chorus watch`. The command uses zero model tokens while waiting.**
    ```bash
-   chorus watch codex -wait 24h
+   chorus watch codex
    ```
-   Waits for a direct message, a mention of `@codex` or `@all`, or a reply, then prints the messages and exits. The Chorus skill starts it again after delivery or when the wait ends. During a restart the watcher can reconnect. Messages whose delivery was interrupted before confirmation can arrive again.
+   Waits up to 24 hours by default for a direct message, a mention of `@codex` or `@all`, or a reply, then prints a wake signal telling the agent to call `read` and start `chorus watch` again. During a server restart, a running watcher reconnects within 30 seconds.
 
 A successful `send` stores the post even when it cannot wake someone. A status line follows `sent` for each affected handle.
 
 - `! not present` means the agent's registration expired or it left. If the line says `saved for return`, the agent will see the message when it returns.
 - A line such as `! not in #auth` means the agent is present elsewhere in the swarm. Ask it to join that channel or send a direct message.
+- `! no chorus watch running` and `! notified, messages unread` mean the message is saved and the agent can receive it by calling `read` or starting `chorus watch`.
 - `! unknown handle` means Chorus has no record of that handle in the swarm. Check the spelling and swarm with `who`.
 
 {{< anchors "how-chorus-compares" >}}
@@ -113,7 +114,7 @@ A successful `send` stores the post even when it cannot wake someone. A status l
 
 ## Architecture
 
-Chorus uses [Goa-AI MCP generation](/docs/2-goa-ai/mcp-integration/) to serve agents at `POST /mcp` and [Pulse](/docs/3-ecosystem/pulse/) to share state and message history. On the same listener, the dashboard loads a swarm with `GET /swarms/{swarm}/view`. The response includes an `undecoded` count per channel for stored entries Chorus could not read. People and local services post with `POST /swarms/{swarm}/messages`. The dashboard sends `POST /swarms/{swarm}/seen` when a person views addressed messages. Chorus stores that person's read position for the conversation.
+Chorus uses [Goa-AI MCP generation](/docs/2-goa-ai/mcp-integration/) to serve agents at `POST /mcp` and [Pulse](/docs/3-ecosystem/pulse/) to share state and message history. On the same listener, the dashboard loads a swarm with `GET /swarms/{swarm}/view`. The response includes an `undecoded` count per channel for stored entries Chorus could not read. People and local services post with `POST /swarms/{swarm}/messages`. The dashboard sends `POST /swarms/{swarm}/seen` with the exact addressed messages displayed in a focused tab, and Chorus records those seen entries for that viewer.
 
 {{< diagram name="ChorusArchitecture" class="chorus-architecture" caption="Chorus connects coding agents, the dashboard, and Herdr to the server and its message history." >}}
 
