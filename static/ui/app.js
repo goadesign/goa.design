@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { computeAttention, matchesMember, mentionsHandle } = window.ChorusStream;
+  const { computeAttention: rawComputeAttention, matchesMember, mentionedHandles, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -85,10 +85,14 @@
     // person carries question: true, its stream key, and its full text.
     replyTo: null, // null | { target, seq, sender, human, model, excerpt, question?, key?, text? }
     // handledQuestions holds the keys (see questionKey) of questions the
-    // person put away with "Not now" or answered from the message box. They
-    // stay marked in the stream until answered, but do not dock again, even
-    // before the view shows the answer just sent.
+    // person put away with "Not now" or Escape. They stay unanswered in the
+    // stream, conversation markers, and header chooser, and return only on
+    // explicit recall rather than passive composer auto-docking.
     handledQuestions: new Set(),
+    // acceptedAnswers holds minimal facts ({ target, sender, seq, sentAtMs, ... })
+    // for human posts the server accepted while state.view has not yet caught up,
+    // without storing extra copies of message text.
+    acceptedAnswers: [],
     awaiting: null, // null | { swarm, handle, sentKey, sentAtMs }
     pinnedToBottom: true,
     hasNewBelow: false,
@@ -1187,7 +1191,7 @@
     for (const key of state.handledQuestions) {
       if (!pendingKeys.has(key)) state.handledQuestions.delete(key);
     }
-    const here = questionsHere(pending);
+    const here = questionsForTarget(pending, state.selectedTarget);
     const empty = !(document.getElementById("send-text")?.value || "").trim();
     const explicitOverviewQuestion = state.selectedTarget?.kind === "conversations" && Boolean(state.composeDestination);
     if (state.replyTo?.question && empty && !explicitOverviewQuestion && !here.some((entry) => questionKey(entry) === state.replyTo.key)) {
@@ -1198,8 +1202,7 @@
       state.replyTo = questionReply(waiting[0]);
     }
     const dockedKey = state.replyTo?.question ? state.replyTo.key : "";
-    renderQuestionLinks(pending.filter((entry) =>
-      questionKey(entry) !== dockedKey && !state.handledQuestions.has(questionKey(entry))));
+    renderQuestionLinks(pending.filter((entry) => questionKey(entry) !== dockedKey));
     return Boolean(dockedKey) && waiting.some((entry) => questionKey(entry) !== dockedKey);
   }
 
@@ -1281,22 +1284,40 @@
   // several questions came from the same person. Reading does not answer it.
   // Keyboard and desktop mouse activation move to the answer box only when this
   // question docked into an empty composer; a phone tap never summons the
-  // virtual keyboard, and an existing draft is never overwritten.
+  // virtual keyboard, and an existing draft or manual reply is never overwritten.
   function openQuestion(entry, event) {
     closeQuestionList();
+    state.overviewGrouped = false;
     const { target, message } = entry;
+    const key = questionKey(entry);
     const destination = target.startsWith("#")
       ? { kind: "channel", name: target }
       : pairForHandles(message.sender, target.slice(1));
+    const draftKey = state.view && !isPeerOnlyDM(destination)
+      ? `chorus_draft:${targetSigFor(state.activeSwarm, destination)}`
+      : "";
+    const savedDraft = isSameTarget(state.selectedTarget, destination)
+      ? { text: document.getElementById("send-text")?.value || "", reply: state.replyTo }
+      : (draftKey ? readComposerDraft(draftKey) : null);
+    const hasSavedDraftOrReply = Boolean(
+      String(savedDraft?.text || "").trim()
+      || (savedDraft?.reply && !savedDraft.reply.question)
+    );
+    if (!hasSavedDraftOrReply) {
+      state.handledQuestions.delete(key);
+    }
     openTarget(destination);
     actions.revealMessage(target, message.seq);
     const textarea = document.getElementById("send-text");
-    if (!textarea.value.trim() && (!state.replyTo || state.replyTo.question)) {
+    if (!hasSavedDraftOrReply && !textarea.value.trim() && (!state.replyTo || state.replyTo.question)) {
       state.replyTo = questionReply(entry);
       syncComposerUI();
+      if (readComposerDraft(composerDraft.key)?.reply) {
+        saveComposerDraft(composerDraft.key, currentComposerDraft(textarea));
+      }
     }
     const safeToAnswer = !textarea.disabled && !textarea.value.trim() &&
-      state.replyTo?.question && state.replyTo.key === questionKey(entry);
+      state.replyTo?.question && state.replyTo.key === key;
     if (!isTouchActivation(event) && safeToAnswer) textarea.focus({ preventScroll: true });
     else focusConversation();
   }
@@ -1309,21 +1330,43 @@
     document.getElementById("question-link").setAttribute("aria-expanded", "false");
   }
 
+  // computeAttention delegates to ChorusStream.computeAttention as the single
+  // owner of unanswered-question rules, including any minimal in-flight
+  // accepted-answer facts awaiting the restarted poll loop's first 200 view.
+  function computeAttention(view, handle) {
+    const active = view && view === state.view && state.acceptedAnswers.length > 0
+      ? state.acceptedAnswers
+      : null;
+    return rawComputeAttention(view, handle, active);
+  }
+
+  // recordAcceptedAnswer records the minimal ordering fact for a server-accepted
+  // human post until startSwarmLoop installs the post-acceptance 200 view.
+  function recordAcceptedAnswer({ target, sender, seq, sentAtMs, text, replyToSeq }) {
+    if (!target || !sender || !seq) return;
+    if (target.startsWith("#")) {
+      const mentions = [...mentionedHandles(text)];
+      const replyTo = Number(replyToSeq) || 0;
+      if (!replyTo && mentions.length === 0) return;
+      state.acceptedAnswers.push({ target, sender, seq, sentAtMs, replyTo, mentions });
+    } else if (target.startsWith("@")) {
+      state.acceptedAnswers.push({ target, peer: target.slice(1), sender, seq, sentAtMs });
+    }
+  }
+
   // pendingQuestions lists, oldest first, the person's unanswered questions
   // in every conversation.
   function pendingQuestions(attention) {
     return attention.incoming.filter(({ target, message }) => attention.unansweredKeys.has(`${target}:${message.seq}`));
   }
 
-  // questionsHere keeps the pending questions that belong to the open
-  // conversation. A direct conversation holds the questions of its peer's
-  // exact handle: @Codex and @codex are different agents.
-  function questionsHere(pending) {
-    const sel = state.selectedTarget;
-    const me = effectivePersonHandle();
-    const peer = sel?.kind === "dm" && me ? dmPeer(sel, me) : "";
+  // questionsForTarget keeps the pending questions that belong to target. A
+  // direct conversation holds the questions of its peer's exact handle: @Codex
+  // and @codex are different agents.
+  function questionsForTarget(pending, target, handle = effectivePersonHandle()) {
+    const peer = target?.kind === "dm" && handle ? dmPeer(target, handle) : "";
     return pending.filter((entry) => {
-      if (sel?.kind === "channel") return entry.target === sel.name;
+      if (target?.kind === "channel") return entry.target === target.name;
       return Boolean(peer) && entry.target.startsWith("@") && entry.message.sender === peer;
     });
   }
@@ -1606,16 +1649,41 @@
   // Two updates can have the same count but different unread positions.
   // Resolve the position at activation, even when the button did not change.
   // Opening a specific conversation from navigation clears any prior sender filter
-  // so the chosen channel or DM never opens artificially empty.
-  function openConversation(target) {
+  // so the chosen channel or DM never opens artificially empty. When a row is
+  // marked with a pending question and has no unseen-count badge overriding it,
+  // opening that row reveals its pending question via openQuestion.
+  function openConversation(target, { event = null, revealQuestion = false } = {}) {
     state.memberFilter = "";
     state.overviewGrouped = false;
     clearComposeDestination();
-    const attention = viewerAttention(effectivePersonHandle());
+    const handle = effectivePersonHandle();
+    const attention = viewerAttention(handle);
     const key = sidebarTargetKey(target);
     const counter = attention?.conversations?.find((item) => seenTargetKey(item.position) === key);
-    if (counter) actions.openUnseenConversation(target, counter, attention.viewer);
-    else actions.selectTarget(target);
+    if (counter) {
+      actions.openUnseenConversation(target, counter, attention.viewer);
+      return false;
+    }
+    if (revealQuestion && state.view) {
+      const pending = pendingQuestions(computeAttention(state.view, handle));
+      const targetQuestions = questionsForTarget(pending, target, handle);
+      if (targetQuestions.length > 0) {
+        const draftKey = !isPeerOnlyDM(target)
+          ? `chorus_draft:${targetSigFor(state.activeSwarm, target)}`
+          : "";
+        const savedReply = isSameTarget(state.selectedTarget, target)
+          ? state.replyTo
+          : (draftKey ? readComposerDraft(draftKey)?.reply : null);
+        const activeKey = savedReply?.question ? savedReply.key : "";
+        const chosen = (activeKey && targetQuestions.find((entry) => questionKey(entry) === activeKey))
+          || targetQuestions.find((entry) => !state.handledQuestions.has(questionKey(entry)))
+          || targetQuestions[0];
+        openQuestion(chosen, event);
+        return true;
+      }
+    }
+    actions.selectTarget(target);
+    return false;
   }
 
   // unseenLabel names the sidebar count for both the row and its tooltip.
@@ -2104,6 +2172,7 @@
         : "";
       const attention = computeAttention(state.view, effectivePersonHandle());
       const asked = pendingQuestions(attention).find((entry) => entry.target === source && entry.message.seq === seq);
+      if (asked) state.handledQuestions.delete(questionKey(asked));
       const reply = asked ? questionReply(asked) : {
         target,
         source,
@@ -2433,15 +2502,16 @@
         actions.bindMemberPreview(last.sender, senderBtn);
         previewNodes = [senderBtn, `: ${last.text.trim()}`];
       }
-      const openRow = () => {
-        openConversation(target);
-        focusConversation();
+      const openRow = (ev) => {
+        if (!openConversation(target, { event: ev, revealQuestion: Boolean(question) })) {
+          focusConversation();
+        }
       };
       return el("div", {
         className: `conversation-row ${group}`,
         onClick: (ev) => {
           if (ev.target?.closest?.("button")) return;
-          openRow();
+          openRow(ev);
         },
       }, el("span", { className: "conversation-icon", "aria-hidden": "true" }, icon),
       el("span", { className: "conversation-copy" },
@@ -2563,7 +2633,7 @@
             className: `nav-item${isActive ? " active" : ""}${chAttn > 0 || hasQuestion ? " has-attention" : ""}`,
             dataset: { navKey },
             "aria-label": chAttn > 0 ? `${ch.name}, ${unseenLabel(chAttn)}` : hasQuestion ? `${ch.name}, question for you` : null,
-            onClick: () => openConversation(target),
+            onClick: (ev) => openConversation(target, { event: ev, revealQuestion: hasQuestion }),
           },
           svgIcon("hash", "icon icon-sm nav-icon"),
           el("span", { className: "nav-label", title: ch.name }, ch.name.replace(/^#/, "")),
@@ -2667,7 +2737,7 @@
         dataset: { navKey },
         "aria-current": active ? "page" : null,
         "aria-label": counter ? `${label}, ${unseenLabel(counter.count)}` : hasQuestion ? `${label}, question for you` : null,
-        onClick: () => openConversation(target),
+        onClick: (ev) => openConversation(target, { event: ev, revealQuestion: hasQuestion }),
       }, el("span", { className: "nav-label", title: label }, label),
       counter
         ? el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(counter.count) }, String(counter.count))
@@ -3201,6 +3271,7 @@
 
     if (switchedSwarm || !nextSwarm) {
       state.handledQuestions.clear();
+      state.acceptedAnswers = [];
       state.planOpen = false;
       state.terminalHandle = "";
       state.departedTeamOpen = false;
@@ -3302,6 +3373,10 @@
         state.etag = newEtag;
         etagViewer = viewer;
         state.view = viewData;
+        // Each accepted send synchronously restarts startSwarmLoop, aborting any
+        // earlier fetch (checked above after every await) and resetting state.etag,
+        // so this first non-aborted 200 view is post-acceptance for every entry.
+        state.acceptedAnswers = [];
         state.connectionState = "live";
         state.retryCountdownSec = 0;
         retryDelaySec = 1;
@@ -3377,6 +3452,8 @@
     localStorage.setItem(`chorus_handle:${swarm}`, sender);
     return {
       sender,
+      target: payload.target,
+      seq: Number(payload.message.seq) || 0,
       sentKey: `${payload.target}:${payload.message.seq}`,
       sentAtMs: Number(payload.message.sent_at_ms) || 0,
     };
@@ -3424,6 +3501,8 @@
     const swarm = state.activeSwarm;
     const sentTarget = effectiveComposeTarget() || state.selectedTarget;
     const shownAtSend = state.selectedMessage;
+    const pinnedAtSend = state.pinnedToBottom;
+    const scrollTopAtSend = document.getElementById("message-stream")?.scrollTop ?? 0;
     const keyAtSend = composerDraft.key;
     if (!text || !keyAtSend || sending.has(keyAtSend)) return;
     const recoveryHash = hashForTarget(swarm, sentTarget);
@@ -3438,7 +3517,8 @@
       if (replyAtSend && to === replyAtSend.target && to.startsWith("#")) {
         sendArgs.reply_to = replyAtSend.seq;
       }
-      const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
+      const { sender: usedHandle, target: acceptedTarget, seq: acceptedSeq, sentKey, sentAtMs } =
+        await publishHumanMessage(swarm, sendArgs);
 
       // The draft may now be stored off screen. Match the whole edit, including
       // text the mention picker changed without an input event and the reply.
@@ -3455,12 +3535,23 @@
         }
       }
       if (state.activeSwarm === swarm) {
-        if (replyAtSend?.question) state.handledQuestions.add(replyAtSend.key);
+        recordAcceptedAnswer({
+          target: acceptedTarget,
+          sender: usedHandle,
+          seq: acceptedSeq,
+          sentAtMs,
+          text,
+          replyToSeq: sendArgs.reply_to,
+        });
+        const streamEl = document.getElementById("message-stream");
         // The person has answered; the message they were shown is no longer
-        // the place to look. A message they picked since then still is.
+        // the place to look. A message they picked or a manual scroll position
+        // they moved to since then stays where they put it.
         if (sameComposer) {
-          if (state.selectedMessage === shownAtSend) state.selectedMessage = null;
-          if (!state.selectedMessage) {
+          const clearedShown = Boolean(shownAtSend) && state.selectedMessage === shownAtSend;
+          if (clearedShown) state.selectedMessage = null;
+          const readerScrolledDuringSend = Boolean(streamEl) && streamEl.scrollTop !== scrollTopAtSend;
+          if (!state.selectedMessage && !readerScrolledDuringSend && (pinnedAtSend || clearedShown)) {
             state.pinnedToBottom = true;
             state.hasNewBelow = false;
           }
@@ -3482,8 +3573,35 @@
           }
         }
         state.awaiting = { swarm, handle: usedHandle, sentKey, sentAtMs };
-        syncComposerUI();
+        const activeHandle = effectivePersonHandle();
+        const attention = computeAttention(state.view, activeHandle);
+        renderConversations(activeHandle, attention);
+        renderSidebar(activeHandle, attention);
+        syncComposerUI(attention);
+        if (state.view && window.ChorusStream?.render) {
+          const scope = window.ChorusStream.deriveScope
+            ? window.ChorusStream.deriveScope(state)
+            : { targetEntries: [], visible: [], tailKey: "" };
+          const scrollSnapshot = streamEl && window.ChorusStream.captureScrollSnapshot
+            ? window.ChorusStream.captureScrollSnapshot(streamEl, streamEl)
+            : null;
+          if (scrollSnapshot) scrollSnapshot.atBottom = false;
+          window.ChorusStream.render(
+            {
+              ...stageEls(),
+              scope,
+              unansweredKeys: attention.unansweredKeys,
+              scrollSnapshot,
+              forceBottom: false,
+              smoothBottom: false,
+            },
+            state,
+            actions
+          );
+        }
         syncReplyTargetRows();
+        updateJumpLatestButton({ fromScroll: false });
+        scheduleMapFollow();
         window.ChorusMention?.refresh();
         startSwarmLoop(swarm);
       }

@@ -514,6 +514,54 @@ test('interactive Chorus demo opens the shared channel and keeps drafts and send
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('demo-reset');
 });
 
+test('interactive Chorus demo reopens and answers a deferred direct question without network writes', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const escapedRequests: string[] = [];
+  // The demo may load static files from the preview. All API traffic belongs to its in-memory adapter.
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin || request.method() !== 'GET' || /^\/(?:swarms|mcp|healthz|update)(?:\/|$)/.test(url.pathname)) {
+      escapedRequests.push(`${request.method()} ${url.origin}${url.pathname}`);
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/chorus/demo/#swarm=chorus&target=%23chorus');
+
+  const conversation = page.locator('#dm-nav [data-nav-key="dm:codex↔dana"]');
+  const question = 'Should the setup guide put the first-run steps on one page?';
+  const dock = page.locator('#composer-context-bar');
+  await conversation.click();
+  await expect(dock).toContainText(question);
+  await expect(conversation.locator('.attention-pill')).toHaveCount(0);
+  await dock.getByRole('button', { name: 'Not now' }).click();
+  await expect(dock).toBeHidden();
+  await expect(conversation.locator('.question-pill')).toHaveText('?');
+  await expect(page.locator('#question-link')).toBeVisible();
+
+  await page.locator('#primary-nav [data-nav-key="channel:#chorus"]').click();
+  await conversation.click();
+  await expect(page.locator('#message-stream .message-row.is-selected')).toContainText(question);
+  await expect(dock).toContainText(question);
+  const answer = 'Yes, keep the first-run steps together.';
+  await page.locator('#send-text').fill(answer);
+  await page.locator('#btn-send').click();
+  const stream = page.locator('#message-stream');
+  await expect(stream).toContainText(answer);
+  await expect(conversation.locator('.question-pill')).toHaveCount(0);
+  await expect(page.locator('#question-link')).toBeHidden();
+  await expect(stream).toContainText('Got your DM');
+
+  await page.reload();
+  await expect(page.locator('#active-title')).toHaveAccessibleName('Direct message @codex');
+  await expect(stream).toContainText(question);
+  await expect(stream).not.toContainText(answer);
+  expect(escapedRequests).toEqual([]);
+});
+
 
 for (const width of [390, 1440]) {
   for (const theme of ['light', 'dark']) {

@@ -302,7 +302,23 @@
             ],
           },
         ],
-        inboxes: [],
+        inboxes: [
+          {
+            recipient: "dana",
+            head_seq: 1,
+            read_seq: 0,
+            behind: 1,
+            messages: [
+              {
+                seq: 1,
+                sender: "codex",
+                model: "GPT-6.1-Sol",
+                sent_at_ms: nowMs - 8000,
+                text: "Should the setup guide put the first-run steps on one page?",
+              },
+            ],
+          },
+        ],
       },
     };
   }

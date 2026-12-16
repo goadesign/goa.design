@@ -947,6 +947,7 @@ html, body {
 
 .stage-header {
   position: relative;
+  z-index: 15;
   container-type: inline-size;
   container-name: stage-header;
   display: flex;

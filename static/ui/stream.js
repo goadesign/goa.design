@@ -16,6 +16,7 @@
   window.ChorusStream = Object.freeze({
     render,
     computeAttention,
+    mentionedHandles,
     mentionsHandle,
     syncPlanToggle,
     syncMapToggle,
@@ -921,7 +922,7 @@
 
     const scope = els.scope || deriveScope(state);
     const me = personHandle(state);
-    const unansweredKeys = els.unansweredKeys ?? computeAttention(state.view, me).unansweredKeys;
+    const unansweredKeys = els.unansweredKeys ?? computeAttention(state.view, me, state.acceptedAnswers).unansweredKeys;
 
     renderStageHeader(els, state);
     renderPlanPane(els.planPaneEl, state, actions);
@@ -1032,7 +1033,7 @@
     const existing = mapResizeState.get(els.discussionMapEl);
     let unansweredKeys = existing?.unansweredKeys;
     if (!unansweredKeys && !state.mapCollapsed) {
-      unansweredKeys = computeAttention(state.view, personHandle(state)).unansweredKeys;
+      unansweredKeys = computeAttention(state.view, personHandle(state), state.acceptedAnswers).unansweredKeys;
     }
     keepStreamBottom(els.streamEl, () => {
       renderDiscussionMap(els.discussionMapEl, els.mapToggleBtn, state, actions, unansweredKeys || new Set());
@@ -1196,7 +1197,7 @@
   // theirs that mentions whoever asked; in a direct conversation, by any later
   // message of theirs to the asker, since every such message is addressed to
   // the asker.
-  function computeAttention(view, me) {
+  function computeAttention(view, me, acceptedAnswers = null) {
     const byChannel = new Map();
     const byDMPair = new Map();
     const incoming = [];
@@ -1222,6 +1223,13 @@
         if (m.reply_to && m.reply_to < m.seq) repliedSeqs.add(m.reply_to);
         for (const handle of mentionedHandles(m.text)) {
           lastMentionSeq.set(handle, Math.max(lastMentionSeq.get(handle) || 0, m.seq));
+        }
+      }
+      for (const a of acceptedAnswers || []) {
+        if (a.target !== ch.name || a.sender !== me) continue;
+        if (a.replyTo && a.replyTo < a.seq) repliedSeqs.add(a.replyTo);
+        for (const handle of a.mentions || []) {
+          lastMentionSeq.set(handle, Math.max(lastMentionSeq.get(handle) || 0, a.seq));
         }
       }
       let newestUnansweredMs;
@@ -1256,6 +1264,11 @@
         if (isMine(m)) {
           lastMineDMByPeer.set(ib.recipient, Math.max(lastMineDMByPeer.get(ib.recipient) || 0, m.sent_at_ms));
         }
+      }
+    }
+    for (const a of acceptedAnswers || []) {
+      if (a.peer && a.sender === me) {
+        lastMineDMByPeer.set(a.peer, Math.max(lastMineDMByPeer.get(a.peer) || 0, a.sentAtMs));
       }
     }
     for (const ib of view.inboxes || []) {
