@@ -648,6 +648,7 @@ test('localized Highbay pages, ecosystem guides, and Markdown are reachable', as
       expect(response.status(), `${lang}${path}`).toBe(200);
       const mdText = await response.text();
       expect(mdText).toContain('github.com/goadesign/highbay/cmd/highbay@latest');
+      expect(mdText).toContain('](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)');
       expect(mdText).toContain('1.27.3');
       expect(mdText).toContain('{#codegen}');
       expect(mdText).not.toContain('`example: true`');

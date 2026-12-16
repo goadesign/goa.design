@@ -101,6 +101,8 @@ Story のフローからイベント、ジョブ、テストの生成コード�
 
 ## アーキテクチャとプロセス境界 {#architecture}
 
+Highbay は、サービスの実装やテストに他のサービスのパッケージを直接インポートするコードを追加すると、その変更を拒否します。Incidents の例では、アーキテクチャモデルで `commander` から `correlator` への gRPC 呼び出しを宣言します。Highbay はこの呼び出しに使う型付き Go クライアントを `commander` 用に生成します。また、合意済みの設計、生成された契約、Tester のシナリオに対する Builders の変更も拒否します。[Highbay が適用するポリシーを見る](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
+
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Architect、Skeptic、Browser Workspace、Highbay Server、Tester、Builders、Verifier を示す Highbay アーキテクチャ" class="img-fluid" >}}
 
 1. **ポータブルな `Story` DSL（`github.com/goadesign/highbay/story/dsl`）**: `design/` と並べて `design/stories/` にアクター、ドメイン領域、因果フロー（`Trigger`、`Happens`、`Reaction`、`AsOutcome`）、未決の `Decision`、具体的な `Example` を Go で宣言します。ビルドが有効になるには、変更されたすべてのフローに対応するシナリオテストが `eval/` に必要です（Highbay は必須シナリオが宣言されていることを確認して実行しますが、テスト内のアサーションが十分かどうかまでは判定しません）。

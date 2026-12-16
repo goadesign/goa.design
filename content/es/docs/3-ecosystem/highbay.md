@@ -101,6 +101,8 @@ En **Agents → Models** (y antes de iniciar una solicitud o un build) eliges el
 
 ## Arquitectura y límites de procesos {#architecture}
 
+Highbay bloquea las nuevas importaciones de paquetes de otro servicio en el código de implementación y en las pruebas. En el ejemplo Incidents, el modelo de arquitectura declara una llamada gRPC de `commander` a `correlator`. Highbay genera un cliente Go tipado para que `commander` haga esa llamada. También rechaza los cambios de los Builders en el diseño acordado, los contratos generados o los escenarios del Tester. [Consulta las reglas que aplica Highbay](https://github.com/goadesign/highbay/blob/main/docs/POLICIES.md)
+
 {{< figure src="/images/diagrams/HighbayArchitecture.svg" alt="Arquitectura de Highbay mostrando Architect, Skeptic, Browser Workspace, Highbay Server, Tester, Builders y Verifier" class="img-fluid" >}}
 
 1. **DSL portable `Story` (`github.com/goadesign/highbay/story/dsl`)**: Declara actores, áreas de dominio, flujos causales (`Trigger`, `Happens`, `Reaction`, `AsOutcome`), decisiones abiertas `Decision` y ejemplos concretos `Example` en `design/stories/` junto a `design/`. Cada flujo modificado exige una prueba de escenario correspondiente en `eval/` para que un build cuente (Highbay comprueba que cada escenario requerido esté declarado y lo ejecuta; no juzga si las aserciones internas de la prueba son suficientes).
