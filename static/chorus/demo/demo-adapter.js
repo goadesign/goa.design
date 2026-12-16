@@ -406,7 +406,12 @@
       includeConversation(channel.name, "", channel.messages, channel);
     }
     const inbox = view.inboxes.find(({ recipient }) => recipient === viewer);
-    for (const [peer, messages] of Object.entries(Object.groupBy(inbox?.messages || [], (message) => message.sender))) {
+    const byPeer = new Map();
+    for (const message of inbox?.messages || []) {
+      if (!byPeer.has(message.sender)) byPeer.set(message.sender, []);
+      byPeer.get(message.sender).push(message);
+    }
+    for (const [peer, messages] of byPeer) {
       includeConversation(`@${viewer}`, peer, messages);
     }
     return {

@@ -399,6 +399,8 @@ test('interactive Chorus demo opens the shared channel and keeps drafts and send
   // The phone opens the requested channel with Timeline and Plan closed.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
+    // Older browsers must be able to open the demo without this built-in.
+    Object.defineProperty(Object, 'groupBy', { value: undefined });
     localStorage.setItem('goa-theme', 'dark');
   });
   await page.goto(demo);

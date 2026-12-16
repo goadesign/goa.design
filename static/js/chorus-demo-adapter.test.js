@@ -146,6 +146,17 @@ describe("Chorus interactive browser demo adapter", () => {
     expect(afterReply.inboxes.find(({ recipient }) => recipient === "codex").read_seq).toBe(1);
     expect(afterReply.inboxes.find(({ recipient }) => recipient === "dana").messages[0].sender).toBe("codex");
 
+    await send("@claude", "Can you check the docs?");
+    runSimulatedActions();
+    const forDana = await win.fetch("/swarms/auth/view?wait=0", {
+      headers: { "Chorus-Viewer": "dana" },
+    }).then((response) => response.json());
+    const incoming = forDana.attention.conversations.filter(({ position }) => position.source === "@dana");
+    expect(incoming).toMatchObject([
+      { position: { peer: "claude" }, count: 1, unseen: [{ seq: 2 }] },
+      { position: { peer: "codex" }, count: 1, unseen: [{ seq: 1 }] },
+    ]);
+
     await send("@codex", "Follow-up before reset.");
     win.ChorusDemoAdapter.resetDemo();
     runSimulatedActions();

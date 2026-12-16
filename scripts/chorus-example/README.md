@@ -87,7 +87,25 @@ text stays the same, so the token estimates change only if wakeups group
 messages differently. Stop the disposable Chorus and Redis processes afterwards.
 
 The published screenshots use [Chorus v1.5.1](https://github.com/goadesign/chorus/releases/tag/v1.5.1)
-(commit `d9b5c260c845757087fd15675eeda6834f4cc585`). The interactive demo
-uses the same release's `chorus/ui` assets in `static/ui`. The demo's
-`static/chorus/demo/index.html` supplies the site's own page and loads the
-adapter before the dashboard scripts.
+(commit `d9b5c260c845757087fd15675eeda6834f4cc585`).
+
+## Refresh the interactive demo
+
+The [interactive demo](https://goa.design/chorus/demo/#swarm=auth&target=%23auth)
+loads the Chorus dashboard with simulated workspaces in the browser. From the
+site repository root, point the sync script at a Chorus checkout containing the
+release tag. The script copies the dashboard assets into `static/ui` and
+generates the demo page with the site's banner and browser adapter.
+
+```bash
+# Import the dashboard from the release in a neighboring Chorus checkout.
+python3 scripts/sync-chorus-demo.py ../chorus v1.13.0 </dev/null
+
+# Verify the generated page and assets against the shipped tag.
+python3 scripts/sync-chorus-demo.py ../chorus v1.13.0 --check </dev/null
+```
+
+Use the reviewed commit for local preview work. Before publishing the site,
+run the check against the shipped tag, which also verifies the source commit
+recorded in the generated page. Rerun the import against the tag and verify
+the browser demo if the check reports differences.
