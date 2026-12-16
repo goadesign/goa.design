@@ -60,6 +60,10 @@
   /* Unified desktop stage column & proportional Plan document split */
   --sidebar-w: 248px;
   --reading-max-w: clamp(880px, 54vw, 1040px);
+  /* Panes (Timeline, Plan, phone sidebar) close at once and enter with
+     transform and opacity only, on Material 3's emphasized decelerate curve. */
+  --motion-enter: 180ms cubic-bezier(0.05, 0.7, 0.1, 1);
+  --motion-fade: 150ms cubic-bezier(0.2, 0, 0, 1);
   --stage-min-w: 440px;
   --plan-min-w: 352px;
   --plan-default-w: clamp(440px, 38vw, 900px);
@@ -177,7 +181,7 @@
   box-sizing: border-box;
 }
 
-[hidden]:not(.sheet-backdrop) {
+[hidden] {
   display: none !important;
 }
 
@@ -377,6 +381,68 @@ html, body {
   display: block;
 }
 
+/* The release that served the page sits in small type under the name, so it
+   adds no width to a header that is already full. Its line is reserved before
+   the deferred script fills it, so the name never shifts after first paint. */
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-version {
+  align-self: flex-start;
+  min-block-size: 1.15em;
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-decoration: none;
+}
+
+.brand-version:hover,
+.brand.is-new .brand-version {
+  color: var(--accent);
+}
+
+.brand-version:hover {
+  text-decoration: underline;
+}
+
+.brand-version:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* When a newer release arrives, the logo's three bars sing once. */
+@media (prefers-reduced-motion: no-preference) {
+  .brand-version {
+    transition: color 160ms ease;
+  }
+
+  .brand.is-new .brand-bar {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: brand-sing 720ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+  }
+
+  .brand.is-new .brand-bar:nth-of-type(2) {
+    animation-delay: 90ms;
+  }
+
+  .brand.is-new .brand-bar:nth-of-type(3) {
+    animation-delay: 180ms;
+  }
+}
+
+@keyframes brand-sing {
+  0%, 100% { transform: scaleY(1); }
+  35% { transform: scaleY(1.45); }
+  65% { transform: scaleY(0.75); }
+}
+
 .sidebar-workspace-bar {
   padding: 10px 10px 0;
   flex-shrink: 0;
@@ -509,13 +575,16 @@ html, body {
   }
 }
 
-.live-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.sidebar-header .status-dot {
   margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.sidebar-retry {
+  padding: 4px 14px 2px;
   font-size: 11.5px;
-  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
   flex-shrink: 0;
 }
 
@@ -618,6 +687,15 @@ html, body {
   opacity: 0.78;
 }
 
+.dm-disclosure {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.dm-disclosure[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
 .nav-label {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -632,6 +710,17 @@ html, body {
   border-radius: 999px;
   background: var(--attention-pill-bg);
   color: var(--attention-pill-ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.question-pill {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--attention-pill-bg) 22%, var(--bg-canvas));
+  color: var(--text-primary);
   font-size: 11px;
   font-weight: 700;
   line-height: 1.4;
@@ -691,6 +780,17 @@ html, body {
 
 .team-row-btn:hover {
   background: var(--bg-hover);
+}
+
+.team-departed-toggle {
+  min-block-size: 32px;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.team-departed-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
 }
 
 .team-avatar,
@@ -846,15 +946,35 @@ html, body {
 }
 
 .stage-header {
+  position: relative;
+  z-index: 15;
+  container-type: inline-size;
+  container-name: stage-header;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   block-size: 48px;
   padding-inline: max(clamp(12px, 2.5vw, 28px), calc((100% - var(--reading-max-w)) / 2));
   border-block-end: 1px solid var(--border);
   background: var(--bg-canvas);
   flex-shrink: 0;
+}
+
+.stage-heading {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  flex: 1 1 5rem;
+}
+
+.open-conversations {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.open-conversations:hover {
+  color: var(--text-primary);
 }
 
 .stage-title-group {
@@ -865,13 +985,236 @@ html, body {
   flex: 1 1 auto;
 }
 
+.conversation-kind {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Browsing never selects a destination for a new message. */
+.conversations:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  block-size: 100%;
+  inline-size: 100%;
+}
+
+.conversation-filters:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  margin-inline: auto;
+  inline-size: min(calc(100% - 2 * clamp(12px, 2.5vw, 28px)), var(--reading-max-w));
+  padding-block: 8px 4px;
+}
+
+.conversation-filters .conversation-mode-toggle {
+  margin-inline-start: auto;
+}
+
+.conversation-filters > button:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  block-size: 32px;
+  min-block-size: 32px;
+  padding: 0 clamp(10px, 1.1vw, 14px);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.conversation-filters > button:hover, .conversation-row:hover {
+  background: var(--bg-hover);
+}
+
+.conversation-filters > button[aria-pressed="true"] {
+  background: var(--text-primary);
+  color: var(--bg-canvas);
+  border-color: transparent;
+}
+
+.conversation-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: max(8px, calc((100% - var(--reading-max-w)) / 2 - 10px));
+  padding-block-end: 18px;
+}
+
+.conversation-row {
+  position: relative;
+  border: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  text-align: start;
+  background: transparent;
+  color: var(--text-primary);
+  inline-size: 100%;
+  border-radius: 10px;
+  padding: 14px 10px;
+  gap: 14px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.conversation-open-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.conversation-open-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
+
+.conversation-sender-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversation-sender-btn:hover {
+  text-decoration: underline;
+}
+
+.conversation-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.mine .conversation-icon {
+  color: var(--text-primary);
+  background: color-mix(in srgb, #0ca796 17%, var(--bg-canvas));
+}
+
+.channels .conversation-icon {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+
+.conversation-copy, .conversation-when {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.conversation-when {
+  justify-items: end;
+  gap: 10px;
+}
+
+.conversation-label, .conversation-when {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.conversation-name {
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.conversation-preview {
+  color: var(--text-secondary);
+  font-size: 14px;
+  overflow: hidden;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.question-notice {
+  margin-inline-start: 10px;
+  color: var(--text-primary);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--attention-pill-bg) 22%, var(--bg-canvas));
+  padding: 2px 7px;
+}
+
+.conversation-empty {
+  color: var(--text-secondary);
+  padding-inline: 12px;
+}
+
+@media (max-width: 600px) {
+  .conversation-row {
+    gap: 9px;
+    padding: 12px 5px;
+  }
+
+  .conversation-icon {
+    inline-size: 30px;
+    block-size: 30px;
+  }
+
+  .conversation-label {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .question-notice {
+    margin: 0;
+  }
+
+  .conversation-kind {
+    font-size: 11px;
+  }
+
+  .stage-title-group {
+    gap: 5px;
+  }
+
+  .stage-title-group .stage-subtitle:not(.is-plan-summary) {
+    display: none;
+  }
+}
+
 .stage-title {
   margin: 0;
+  flex: 0 1 auto;
+  min-inline-size: min(14ch, 100%);
   font-size: 15.5px;
   font-weight: 700;
   letter-spacing: -0.01em;
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stage-title:focus {
@@ -879,6 +1222,7 @@ html, body {
 }
 
 .stage-subtitle {
+  flex: 1 1 0;
   font-size: 13px;
   color: var(--text-muted);
   max-inline-size: 56ch;
@@ -904,67 +1248,332 @@ html, body {
   flex-shrink: 0;
 }
 
-.btn-tonal.map-toggle-btn {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-muted);
-}
-
-.btn-tonal.map-toggle-btn.is-collapsed {
-  border-color: var(--border);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-}
-
-.btn-tonal.map-toggle-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
+.scope-chip:not([hidden]),
+.member-filter:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 32px;
+  block-size: auto;
+  padding-inline: 2px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
   color: var(--text-primary);
 }
 
+.scope-chip-label,
+.scope-chip-action,
+.member-filter-details {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+  min-block-size: 28px;
+  block-size: auto;
+  padding: 2px 2px 2px 8px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.scope-chip-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.scope-chip-icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.scope-chip-action,
+.member-filter-details {
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.scope-chip-action:hover,
+.member-filter-details:hover {
+  text-decoration: underline;
+}
+
+.scope-chip .scope-chip-clear,
+.member-filter-clear {
+  inline-size: 26px;
+  block-size: 26px;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  padding: 0;
+  border-radius: 50%;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.scope-chip .scope-chip-clear:hover,
+.member-filter-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media (max-width: 767px) {
+  .conversation-filters:not([hidden]) {
+    inline-size: calc(100% - 16px);
+    gap: 6px 5px;
+    padding-block: 6px 4px;
+  }
+
+  .conversation-filters > button:not([hidden]) {
+    block-size: 32px;
+    min-block-size: 32px;
+    padding-inline: 10px;
+    font-size: 12.5px;
+  }
+
+  .member-filter-prefix {
+    display: none;
+  }
+
+  .scope-chip:not([hidden]),
+  .member-filter:not([hidden]) {
+    min-block-size: 32px;
+    max-inline-size: 100%;
+  }
+
+  .scope-chip-label,
+  .scope-chip-action,
+  .member-filter-details {
+    min-block-size: 28px;
+    padding-inline: 7px 2px;
+    font-size: 12px;
+  }
+}
+
+.question-links {
+  position: relative;
+}
+
+.question-link {
+  display: flex;
+  align-items: center;
+  max-inline-size: min(36vw, 25rem);
+  min-block-size: 32px;
+  padding: 4px 10px;
+  gap: 4px;
+  border: 0;
+  border-radius: 16px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--attention-pill-bg) 17%, var(--bg-canvas));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.question-link:hover {
+  background: color-mix(in srgb, var(--attention-pill-bg) 28%, var(--bg-canvas));
+}
+
+.question-link[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.question-compact-icon {
+  display: none;
+}
+
+.question-count-num,
+.question-count-word,
+.question-kind {
+  flex: none;
+}
+
+.question-kind {
+  font-weight: 500;
+}
+
+@container stage-header (max-width: 540px) {
+  .question-compact-icon {
+    display: block;
+  }
+
+  .question-count-word,
+  .question-kind,
+  .question-source,
+  .question-link > .icon:not(.question-compact-icon) {
+    display: none;
+  }
+
+  .question-link {
+    padding-inline: 9px;
+    gap: 5px;
+  }
+}
+
+.question-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+
+.question-list {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 30;
+  inline-size: min(380px, 64vw);
+  max-block-size: 55dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+}
+
+.question-list .nav-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 9px 12px;
+}
+
+.question-list strong {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .question-links {
+    position: static;
+  }
+
+  .question-list {
+    position: absolute;
+    inset-block-start: calc(100% + 4px);
+    inset-inline: 10px;
+    inline-size: auto;
+  }
+}
+
+/* The Timeline and Plan toggles are one control: an outline of the window
+   whose pane area fills in, growing from its edge, while that pane is open.
+   aria-expanded is the only state, so the look cannot disagree with it. */
+.pane-toggle {
+  color: var(--text-muted);
+}
+
+.pane-toggle[aria-expanded="true"] {
+  color: var(--text-secondary);
+}
+
+.pane-toggle:hover {
+  color: var(--text-primary);
+}
+
+.pane-icon .pane-icon-fill {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0;
+  transform-box: fill-box;
+  transform: scale(1, 0.3);
+  transform-origin: top;
+}
+
+.pane-icon-right .pane-icon-fill {
+  transform: scale(0.3, 1);
+  transform-origin: right;
+}
+
+.pane-toggle[aria-expanded="true"] .pane-icon-fill {
+  opacity: 0.85;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pane-icon .pane-icon-fill {
+    transition: opacity 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
 /* Bounded, Aligned SVG Discussion Map + Timeline */
+/* The timeline takes its space at once when shown and frees it at once when
+   hidden; only its frame animates in (see "Pane motion" below). */
 .discussion-map {
   flex-shrink: 0;
   display: grid;
-  grid-template-rows: 1fr;
   inline-size: min(calc(100% - 2 * clamp(12px, 2.5vw, 28px)), var(--reading-max-w));
   margin: 10px auto 2px;
   min-inline-size: 0;
-  opacity: 1;
-  transition:
-    grid-template-rows 0.15s cubic-bezier(0.2, 0, 0, 1),
-    margin-block 0.15s cubic-bezier(0.2, 0, 0, 1),
-    opacity 0.12s ease;
-}
-
-.discussion-map[data-closing] {
-  grid-template-rows: 0fr;
-  margin-block: 0;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .map-frame {
+  --map-top-padding: 8px;
+  position: relative;
   min-block-size: 0;
   min-inline-size: 0;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-panel);
-  padding: 0;
+  padding-block-start: var(--map-top-padding);
   overflow: hidden;
   contain: layout style paint;
 }
 
-.discussion-map[data-closing] .map-frame {
-  border-block-width: 0;
+.map-connection-hint {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  z-index: 3;
+  max-inline-size: min(280px, calc(100% - 16px));
+  padding: 5px 8px;
+  border: 1px solid var(--border-popover);
+  border-radius: 6px;
+  background: var(--bg-popover);
+  color: var(--text-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* The rail (participant labels) and the time axis stay on the scroller's
+   start and bottom edges while the lanes scroll under them; the corner
+   covers the lanes where the two meet. */
+.map-rail,
+.map-axis,
+.map-corner {
+  position: sticky;
+  background: var(--bg-panel);
 }
 
 .map-rail {
-  background: var(--bg-panel);
+  inset-inline-start: 0;
+  z-index: 2;
   border-inline-end: 1px solid transparent;
+}
+
+.map-axis {
+  inset-block-end: 0;
+  z-index: 1;
+}
+
+.map-corner {
+  inset-inline-start: 0;
+  inset-block-end: 0;
+  z-index: 3;
 }
 
 .map-viewport {
@@ -984,7 +1593,7 @@ html, body {
 }
 
 .discussion-map.has-earlier .map-viewport::before {
-  inset-inline-start: 0;
+  inset-inline-start: var(--map-rail-w, 0px);
   background: linear-gradient(to right, var(--bg-panel), transparent);
 }
 
@@ -993,16 +1602,50 @@ html, body {
   background: linear-gradient(to left, var(--bg-panel), transparent);
 }
 
+/* Many participants would push the messages off the screen, so the lanes
+   scroll inside a capped height; a few-participant timeline stays shorter
+   than the cap and looks unchanged. */
 .map-scroller {
+  display: grid;
+  grid-template-columns: max-content max-content;
   min-inline-size: 0;
-  overflow: hidden;
+  --map-height-budget: calc(clamp(7.5rem, 24dvh, 16rem) - var(--map-top-padding));
+  max-block-size: var(--map-height-budget);
+  overflow: hidden auto;
+  scroll-snap-type: y mandatory;
+  scroll-padding-block-end: var(--map-axis-height);
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  /* A classic vertical scrollbar keeps its space whether or not the lanes
+     overflow, so the plot width measured at render stays true. */
+  scrollbar-gutter: stable;
 }
 
+/* Only the row area rounds down. A classic scrollbar and the sticky axis
+   still need their full height. */
+@supports (max-block-size: round(down, 100px, 25px)) {
+  .map-scroller {
+    --map-fixed-height: calc(var(--map-axis-height) + var(--map-scrollbar-height, 0px));
+    max-block-size: calc(round(down, var(--map-height-budget) - var(--map-fixed-height), var(--map-lane-height)) + var(--map-fixed-height));
+  }
+}
+
+/* The SVG owns the labels and controls. These empty boxes give native
+   scrolling a snap point at each row's top, without affecting hit testing. */
+.map-row-targets {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: grid;
+  grid-auto-rows: var(--map-lane-height);
+  pointer-events: none;
+}
+
+.map-row-targets > span { scroll-snap-align: start none; }
+
 .discussion-map.is-scrollable .map-scroller {
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: auto;
   overscroll-behavior-x: contain;
-  padding-block-end: 4px;
   cursor: grab;
   -webkit-user-select: none;
   user-select: none;
@@ -1014,7 +1657,8 @@ html, body {
 }
 
 .map-rail-svg,
-.map-svg {
+.map-svg,
+.map-axis-svg {
   display: block;
   block-size: auto;
   overflow: hidden;
@@ -1067,6 +1711,16 @@ html, body {
   pointer-events: none;
 }
 
+.map-dm-delivery {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.25;
+  stroke-opacity: 0.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
 .map-dot {
   cursor: pointer;
 }
@@ -1076,6 +1730,7 @@ html, body {
 }
 
 .map-dot.is-dim,
+.map-dm-delivery.is-dim,
 .map-arc.is-dim {
   opacity: 0.2;
 }
@@ -1092,6 +1747,33 @@ html, body {
   stroke-opacity: 0.55;
 }
 
+/* While the reader is scrolled back in the stream, a soft band covers the
+   dots of the messages on screen and a ring marks the newest of them. Both
+   follow the stream's scroll exactly and fade out back at the newest
+   message. */
+.map-view-band {
+  fill: color-mix(in srgb, var(--accent) 8%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 30%, transparent);
+  stroke-width: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+
+.map-view-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+
+.map-view-band.is-shown,
+.map-view-ring.is-shown {
+  opacity: 1;
+}
+
 /* Main Chronological Stream */
 .stream-main {
   flex: 1 1 0;
@@ -1103,6 +1785,7 @@ html, body {
 }
 
 .message-stream {
+  --stream-fade-height: 18px;
   flex: 1 1 0;
   min-block-size: 0;
   overflow-y: auto;
@@ -1115,8 +1798,8 @@ html, body {
 }
 
 .message-stream.is-scrolled-y {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--stream-fade-height));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--stream-fade-height));
 }
 
 .jump-latest-btn {
@@ -1174,6 +1857,40 @@ html, body {
   padding-inline: 10px;
 }
 
+/* A new message rises into place while the stream glides down to it; a
+   message the reader was brought to glows once and settles into the
+   highlight. stream.js removes both classes when the animation ends. */
+@media (prefers-reduced-motion: no-preference) {
+  .message-row.is-arriving {
+    animation: message-arrive 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--arrival-index, 0) * 70ms);
+  }
+
+  .message-row.is-revealed {
+    animation: message-revealed 1400ms cubic-bezier(0.25, 1, 0.5, 1);
+  }
+}
+
+@keyframes message-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes message-revealed {
+  from {
+    background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+}
+
 /* The amber bar of a message that waits for a reply stays straight and the
    text stays in place when the message is highlighted. */
 .message-row.is-unanswered.is-selected {
@@ -1223,6 +1940,40 @@ html, body {
   text-decoration: underline;
 }
 
+.message-source-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 22px;
+  max-inline-size: min(26ch, 48vw);
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.message-source-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.stream-earlier-row {
+  inline-size: min(100%, var(--reading-max-w));
+  margin-inline: auto;
+  padding: 2px 4px 6px;
+  display: flex;
+  justify-content: center;
+}
+
 /* One-line event rows: the pinned-plan caption and the line Chorus adds when
    a member expired or left. Both reuse the .plan-event-* line parts. */
 .message-row.is-plan-event,
@@ -1252,9 +2003,22 @@ html, body {
 }
 
 .plan-event-author {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-family: var(--font-mono);
+  font-size: 12.5px;
   font-weight: 600;
   flex-shrink: 0;
+  cursor: pointer;
+}
+
+.plan-event-author:hover {
+  text-decoration: underline;
 }
 
 .plan-event-summary {
@@ -1340,18 +2104,10 @@ html, body {
   gap: 5px;
   align-self: flex-start;
   max-inline-size: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--text-muted);
   font-family: inherit;
   font-size: 12px;
   text-align: left;
-  cursor: pointer;
-}
-
-.message-parent-quote:hover {
-  color: var(--text-primary);
 }
 
 .parent-quote-arrow {
@@ -1359,9 +2115,40 @@ html, body {
 }
 
 .parent-quote-sender {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-family: var(--font-mono);
+  font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
+  cursor: pointer;
+}
+
+.parent-quote-sender:hover {
+  text-decoration: underline;
+}
+
+.parent-quote-jump {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.parent-quote-jump:hover {
+  color: var(--text-primary);
 }
 
 .message-parent-excerpt {
@@ -1550,14 +2337,236 @@ html, body {
    4. Context-Locked Bottom Composer
    ========================================================================== */
 
-.composer-dock {
-  flex-shrink: 0;
+.composer-dock:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
   padding: 6px clamp(12px, 2.5vw, 28px) 14px;
   background: var(--bg-canvas);
 }
 
+.composer-sendto:not([hidden]) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 6px 10px 6px 14px;
+  border-block-end: 1px solid var(--border);
+}
+
+.composer-sendto-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.composer-sendto-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 30px;
+  block-size: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.composer-sendto-trigger:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.composer-sendto-trigger.is-selected {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  color: var(--text-primary);
+}
+
+.composer-sendto-trigger.is-selected.is-dm {
+  background: color-mix(in srgb, #0ca796 16%, var(--bg-canvas));
+  border-color: color-mix(in srgb, #0ca796 32%, var(--border));
+}
+
+.sendto-trigger-address {
+  min-inline-size: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.sendto-trigger-placeholder {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sendto-trigger-kind {
+  flex: none;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.sendto-trigger-icon,
+.sendto-trigger-chevron {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.sendto-trigger-chevron {
+  transform: rotate(-90deg);
+}
+
+.composer-sendto-trigger[aria-expanded="true"] .sendto-trigger-chevron {
+  transform: rotate(90deg);
+}
+
+.composer-sendto-clear {
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--text-secondary);
+}
+
+.sendto-popover:not([hidden]) {
+  position: absolute;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 8px;
+  inline-size: min(400px, calc(100% - 16px));
+  max-block-size: min(260px, calc(100dvh - 172px));
+  min-block-size: min(96px, calc(100dvh - 172px));
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 4px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  z-index: 46;
+}
+
+.sendto-filter {
+  flex: none;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.sendto-filter:focus {
+  border-color: var(--accent);
+}
+
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.sendto-list {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sendto-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  min-block-size: 34px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sendto-option.is-active {
+  background: var(--accent-soft);
+}
+
+.sendto-option-icon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.sendto-option-address {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.sendto-option-draft {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.sendto-option-kind {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.sendto-empty {
+  padding: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.message-row.is-reply-target {
+  background: color-mix(in srgb, var(--accent-soft) 65%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+@media (max-width: 600px) {
+  .sendto-trigger-kind {
+    display: none;
+  }
+
+  .sendto-popover:not([hidden]) {
+    inset-inline: 4px;
+    inline-size: auto;
+  }
+}
+
 .composer-card {
   position: relative;
+  min-block-size: 0;
   display: flex;
   flex-direction: column;
   inline-size: min(100%, var(--reading-max-w));
@@ -1566,7 +2575,12 @@ html, body {
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   box-shadow: 0 2px 10px rgba(2, 6, 23, 0.12);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.composer-form {
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .composer-card:focus-within {
@@ -1604,14 +2618,181 @@ html, body {
   margin-inline-start: auto;
 }
 
+/* An agent's question docked in the message box: the reply bar grows into a
+   card that shows the whole question, who asked, and "Not now". A second
+   card edge above the box says that more questions wait; there is no count. */
+.composer-context-bar.is-question {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: 0 10px 10px 14px;
+  background: var(--bg-hover);
+  border-start-start-radius: 11px;
+  border-start-end-radius: 11px;
+}
+
+/* On a narrow screen the head wraps and a long handle breaks, so "Not now"
+   stays on screen: a 32-character handle alone is wider than a phone's card. */
+.question-dock-head {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  font-size: 12.5px;
+}
+
+.question-dock-head .handle-with-logo {
+  min-inline-size: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.question-dock-label,
+.question-dock-time {
+  color: var(--text-secondary);
+}
+
+.question-dock-time {
+  font-size: 11.5px;
+}
+
+.question-later-btn {
+  margin-inline-start: auto;
+  min-block-size: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.question-later-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.question-later-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.question-dock-text {
+  margin: 4px 0 2px;
+  min-block-size: 0;
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer-card.has-more-questions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 16px;
+  inset-block-start: -7px;
+  block-size: 6px;
+  border: 1px solid var(--border-strong);
+  border-block-end: 0;
+  border-start-start-radius: 9px;
+  border-start-end-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+.question-divider {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  flex: 0 0 24px;
+  inline-size: min(112px, 50%);
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px;
+}
+
+.question-divider::after {
+  content: "";
+  inline-size: 42px;
+  block-size: 4px;
+  border-radius: 4px;
+  background: var(--text-muted);
+}
+
+.question-divider:is(:hover, :focus-visible, [data-dragging])::after {
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .question-dock-text, .question-list:not([hidden]) {
+    animation: question-appear 140ms ease-out;
+  }
+}
+
+@keyframes question-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .composer-row {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-end;
   gap: 10px;
   padding: 7px 8px 7px 14px;
 }
 
+/* The message box and the mirror behind it share one box, font, padding,
+   line height, wrapping and scrollbar space, so the mirror's letters sit
+   exactly under the box's caret and selection. Once mention.js marks the
+   field (.has-mirror), the box's own text turns transparent and the mirror
+   shows it. */
+.composer-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  display: none;
+  padding: 5px 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.composer-field.has-mirror .composer-mirror {
+  display: block;
+}
+
+.composer-field.has-mirror .composer-textarea {
+  position: relative;
+  color: transparent;
+  caret-color: var(--text-primary);
+}
+
+.composer-field.has-mirror .composer-textarea::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
 .composer-textarea {
+  scrollbar-gutter: stable;
   field-sizing: content;
   inline-size: 100%;
   block-size: auto;
@@ -1654,6 +2835,22 @@ html, body {
 .char-count.is-near-limit {
   color: var(--danger);
   font-weight: 600;
+}
+
+.send-failures {
+  max-block-size: 20dvh;
+  overflow-y: auto;
+}
+
+.send-failures button {
+  display: block;
+  inline-size: 100%;
+  padding: 10px 16px;
+  background: var(--bg-elevated);
+  color: var(--danger);
+  font-size: 13px;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
 }
 
 .composer-feedback {
@@ -1723,19 +2920,10 @@ html, body {
   background: var(--bg-panel);
   border-inline-start: 1px solid var(--border);
   z-index: 25;
-  opacity: 1;
-  transition:
-    inline-size 0.16s cubic-bezier(0.2, 0, 0, 1),
-    opacity 0.12s ease,
-    border-color 0.12s ease;
 }
 
 .plan-pane:focus {
   outline: none;
-}
-
-.plan-pane.is-resizing {
-  transition: none;
 }
 
 .plan-surface {
@@ -1746,27 +2934,61 @@ html, body {
   display: flex;
   flex-direction: column;
   contain: layout style paint;
-  translate: 0 0;
-  transition: translate 0.16s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.plan-pane.is-resizing .plan-surface {
-  transition: none;
+.terminal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-block-end: 1px solid var(--border);
 }
 
-.plan-pane:not(.is-sheet)[data-closing] {
-  inline-size: 0px;
-  opacity: 0;
-  border-inline-start-color: transparent;
-  pointer-events: none;
+.terminal-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
 }
 
-.plan-pane:not(.is-sheet)[data-closing] .plan-surface {
-  translate: 14px 0;
+.terminal-pane-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  background: #14181f;
+  color: #e8edf4;
 }
 
-.plan-pane:not(.is-sheet):dir(rtl)[data-closing] .plan-surface {
-  translate: -14px 0;
+.terminal-screen {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 12px;
+}
+
+.terminal-host {
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+
+.terminal-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-block-size: 36px;
+  padding: 4px 12px;
+}
+
+.terminal-footer .stream-action {
+  color: inherit;
+}
+
+.terminal-footer .stream-action:hover {
+  background: rgb(255 255 255 / 12%);
 }
 
 .plan-resizer {
@@ -1972,6 +3194,18 @@ html, body {
   gap: 8px;
 }
 
+.agent-popover[role="tooltip"] {
+  inline-size: min(280px, calc(100vw - 24px));
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.agent-preview-fact {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
 .details-agent-title {
   margin: 0;
   display: flex;
@@ -2004,6 +3238,13 @@ html, body {
   margin: 0;
   color: var(--text-primary);
   word-break: break-word;
+}
+
+.agent-wake-help {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 .detail-actions {
@@ -2130,20 +3371,45 @@ html, body {
   flex-shrink: 0;
 }
 
+/* A participant mention looks the same in a sent message and in the message
+   box while it is typed. The box can only paint its text from a layer behind
+   it, letter for letter, so the emphasis must not change letter widths: the
+   accent color plus a hairline outline that reads as semibold. */
+.mention-token {
+  color: var(--accent);
+  -webkit-text-stroke: 0.32px currentColor;
+}
+
 .handle-mention-btn {
   display: inline;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 0.94em;
-  font-weight: 600;
+  font: inherit;
   cursor: pointer;
 }
 
 .handle-mention-btn:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A message number (#289 or #chorus#289) that brings its message into view. */
+.message-ref {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline dotted color-mix(in srgb, currentColor 60%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.message-ref:hover {
+  text-decoration-style: solid;
 }
 
 .nav-attention-dot {
@@ -2400,17 +3666,7 @@ html, body {
   position: fixed;
   inset: 0;
   background: rgba(2, 6, 23, 0.72);
-  backdrop-filter: blur(2px);
   z-index: 35;
-  opacity: 1;
-  transition: opacity 0.2s ease, display 0.2s;
-  transition-behavior: allow-discrete;
-}
-
-.sheet-backdrop[hidden] {
-  display: none;
-  opacity: 0;
-  pointer-events: none;
 }
 
 @media (max-width: 1120px) {
@@ -2427,10 +3683,6 @@ html, body {
     inline-size: min(440px, 92vw);
     z-index: 40;
     box-shadow: var(--shadow-lg);
-    translate: 0 0;
-    transition:
-      translate 0.16s cubic-bezier(0.2, 0, 0, 1),
-      opacity 0.12s ease;
   }
 
   .plan-pane.is-sheet .plan-resizer {
@@ -2440,112 +3692,61 @@ html, body {
   .plan-pane.is-sheet .plan-surface {
     inline-size: 100%;
     min-inline-size: 0;
-    translate: none;
-    transition: none;
-  }
-
-  .plan-pane.is-sheet[data-closing] {
-    opacity: 0;
-    translate: 100% 0;
-    pointer-events: none;
-  }
-
-  .plan-pane.is-sheet:dir(rtl)[data-closing] {
-    translate: -100% 0;
   }
 }
 
-/* Top-level @starting-style rules for discrete entry transitions */
-@starting-style {
-  .discussion-map {
-    grid-template-rows: 0fr;
-    margin-block: 0;
-    opacity: 0;
-  }
-  .discussion-map .map-frame {
-    border-block-width: 0;
-  }
-  .plan-pane:not(.is-sheet) {
-    inline-size: 0px;
-    opacity: 0;
-    border-inline-start-color: transparent;
-  }
-  .plan-pane:not(.is-sheet) .plan-surface {
-    translate: 14px 0;
-  }
-  .plan-pane:not(.is-sheet):dir(rtl) .plan-surface {
-    translate: -14px 0;
-  }
+/* Pane motion. The Timeline, the Plan (split pane or sheet), its backdrop
+   and the phone sidebar close at once and free their space in the same
+   frame. Opening places them at once too; only their content enters, with
+   opacity and translate, which the compositor animates without layout.
+   Reduced motion keeps the fade and drops the movement. */
+@media (prefers-reduced-motion: no-preference) {
+  .map-frame,
+  .plan-pane:not(.is-sheet) .plan-surface,
   .plan-pane.is-sheet {
-    opacity: 0;
-    translate: 100% 0;
-  }
-  .plan-pane.is-sheet:dir(rtl) {
-    translate: -100% 0;
-  }
-  .sheet-backdrop {
-    opacity: 0;
+    transition: opacity var(--motion-fade), translate var(--motion-enter);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .discussion-map,
-  .plan-pane,
-  .plan-pane.is-sheet,
-  .plan-surface,
-  .sheet-backdrop {
-    transition-duration: 0.08s;
-    translate: none;
+  .map-frame,
+  .plan-pane:not(.is-sheet) .plan-surface,
+  .plan-pane.is-sheet {
+    transition: opacity var(--motion-fade);
   }
   .btn-primary:active:not(:disabled),
   .btn-tonal:active:not(:disabled),
   .icon-btn:active:not(:disabled) {
     scale: none;
   }
-  .discussion-map {
-    transition-property: opacity;
-  }
-  .discussion-map[data-closing] {
-    grid-template-rows: 1fr;
-    margin-block: 10px 2px;
-  }
-  .discussion-map[data-closing] .map-frame {
-    border-block-width: 1px;
-  }
-  .plan-pane:not(.is-sheet) {
-    transition-property: opacity, border-color;
-  }
-  .plan-pane:not(.is-sheet)[data-closing] {
-    inline-size: var(--plan-resolved-w);
-  }
-  .plan-pane.is-sheet {
-    transition-property: opacity;
-  }
-  .plan-pane:not(.is-sheet)[data-closing] .plan-surface,
-  .plan-pane:not(.is-sheet):dir(rtl)[data-closing] .plan-surface,
-  .plan-pane.is-sheet[data-closing],
-  .plan-pane.is-sheet:dir(rtl)[data-closing] {
-    translate: none;
-  }
+}
+
+.sheet-backdrop {
+  transition: opacity var(--motion-fade);
 }
 
 @starting-style {
-  @media (prefers-reduced-motion: reduce) {
-    .discussion-map {
-      grid-template-rows: 1fr;
-      margin-block: 10px 2px;
+  .map-frame,
+  .plan-pane:not(.is-sheet) .plan-surface,
+  .plan-pane.is-sheet,
+  .sheet-backdrop {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .map-frame {
+      translate: 0 -8px;
     }
-    .discussion-map .map-frame {
-      border-block-width: 1px;
+    .plan-pane:not(.is-sheet) .plan-surface {
+      translate: 16px 0;
     }
-    .plan-pane:not(.is-sheet) {
-      inline-size: var(--plan-resolved-w);
+    .plan-pane:not(.is-sheet):dir(rtl) .plan-surface {
+      translate: -16px 0;
     }
-    .plan-pane:not(.is-sheet) .plan-surface,
-    .plan-pane:not(.is-sheet):dir(rtl) .plan-surface,
-    .plan-pane.is-sheet,
+    .plan-pane.is-sheet {
+      translate: 100% 0;
+    }
     .plan-pane.is-sheet:dir(rtl) {
-      translate: none;
+      translate: -100% 0;
     }
   }
 }
@@ -2577,14 +3778,87 @@ html, body {
 
   @media (prefers-reduced-motion: no-preference) {
     .sidebar.is-open {
-      transition: transform 0.16s ease-out;
+      transition: transform var(--motion-enter);
     }
   }
 
   .stage-header {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
     block-size: 52px;
-    padding-inline: 10px;
-    gap: 8px;
+    min-block-size: 52px;
+    padding-inline: 8px;
+    padding-block: 0;
+    gap: 4px;
+  }
+
+  .stage-header .icon-btn:not(.icon-btn-sm) {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+    padding: 6px;
+  }
+
+  .open-conversations {
+    margin-inline-start: -2px;
+  }
+
+  .stage-heading {
+    flex: 1 1 auto;
+    min-inline-size: 3.5rem;
+  }
+
+  .stage-title-group {
+    min-inline-size: 0;
+    gap: 4px;
+  }
+
+  .stage-title-group .conversation-kind,
+  .stage-title-group .stage-subtitle {
+    display: none;
+  }
+
+  .stage-title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    font-size: 14.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .stage-actions {
+    /* Shrinkable so the question pill takes the row's leftover width
+       instead of wrapping or clipping when a sender name is long. */
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    margin-inline-start: auto;
+    gap: 2px;
+  }
+
+  .question-links {
+    display: flex;
+    min-inline-size: 0;
+  }
+
+  .question-compact-icon {
+    display: block;
+  }
+
+  .question-count-word,
+  .question-kind,
+  .question-source,
+  .question-link > .icon:not(.question-compact-icon) {
+    display: none;
+  }
+
+  .question-link {
+    max-inline-size: none;
+    min-inline-size: 40px;
+    min-block-size: 34px;
+    justify-content: center;
+    padding: 4px 9px;
+    gap: 5px;
+    font-size: 12.5px;
   }
 
   .message-header {
@@ -2621,6 +3895,10 @@ html, body {
   .icon-btn:not(.icon-btn-sm) {
     min-inline-size: 44px;
     min-block-size: 44px;
+  }
+  .stage-header .icon-btn:not(.icon-btn-sm) {
+    min-inline-size: 38px;
+    min-block-size: 38px;
   }
   .btn-primary,
   .nav-item {

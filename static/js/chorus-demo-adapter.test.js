@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { JSDOM } from "jsdom";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,40 +27,73 @@ describe("Chorus interactive browser demo adapter", () => {
     bootDemo();
   });
 
-  it("returns and acknowledges only the displayed viewer's unseen conversation", async () => {
+  it("loads bundled brand images and refuses unsupported requests inside the demo", async () => {
+    const nativeFetch = vi.fn(async () => new Response("image"));
+    bootDemo((w) => { w.fetch = nativeFetch; });
+
+    expect(await (await win.fetch("/ui/brands/muse.svg")).text()).toBe("image");
+    expect(nativeFetch).toHaveBeenCalledWith(
+      "https://goa.design/ui/brands/muse.svg",
+      expect.objectContaining({ method: "GET", credentials: "omit", redirect: "error" }),
+    );
+    for (const [url, init] of [
+      ["/unsupported"],
+      ["/demo-isolation-check", { method: "POST" }],
+      ["/ui/brands/muse.svg", { method: "POST" }],
+      [new Request("https://goa.design/ui/brands/muse.svg", { method: "POST" })],
+      ["https://example.invalid/ui/brands/muse.svg"],
+      ["https://example.invalid/swarms"],
+    ]) {
+      expect((await win.fetch(url, init)).status).toBe(404);
+    }
+    expect(nativeFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("acknowledges only the viewer's exact displayed messages", async () => {
     const swarmPath = "/swarms/auth";
     const headers = { "Chorus-Viewer": "dana" };
     const view = () => win.fetch(`${swarmPath}/view?wait=0`, { headers }).then((response) => response.json());
-    const acknowledge = (position, viewer = "dana") => win.fetch(`${swarmPath}/seen`, {
+    const acknowledge = (position, messages, viewer = "dana") => win.fetch(`${swarmPath}/seen`, {
       method: "POST",
       headers: { "Chorus-Viewer": viewer, "Content-Type": "application/json" },
-      body: JSON.stringify({ position }),
+      body: JSON.stringify({ conversations: [{ ...position, messages }] }),
     });
 
     const initial = await view();
     expect(initial.attention.viewer).toBe("dana");
     expect(initial.attention.conversations).toHaveLength(1);
-    const [first] = initial.attention.conversations;
-    expect(first).toMatchObject({ count: 2, oldest_seq: 4, position: { source: "#auth", through: 9 } });
+    const [{ position, unseen }] = initial.attention.conversations;
+    expect(initial.attention.conversations[0]).toMatchObject({
+      count: 2,
+      oldest_seq: 4,
+      position: { source: "#auth" },
+      unseen: [{ seq: 4 }, { seq: 6 }],
+    });
+    const [earlier, later] = unseen;
     expect(initial.departed.map(({ handle }) => handle)).toEqual(["qa"]);
     expect(initial.channels[0].undecoded).toBe(0);
     expect((await view()).attention).toEqual(initial.attention);
     const anonymous = await win.fetch(`${swarmPath}/view?wait=0`).then((response) => response.json());
     expect(anonymous.attention).toBeUndefined();
 
-    expect((await acknowledge({ ...first.position, peer: "claude" })).status).toBe(400);
-    expect((await acknowledge(first.position, "@dana")).status).toBe(400);
-    expect((await acknowledge(first.position, "codex")).status).toBe(409);
+    expect((await acknowledge({ ...position, peer: "claude" }, [earlier])).status).toBe(400);
+    expect((await acknowledge(position, [later], "@dana")).status).toBe(400);
+    expect((await acknowledge(position, [later], "codex")).status).toBe(409);
+    expect((await acknowledge(position, [{ ...later, seq: earlier.seq }])).status).toBe(400);
+    expect((await acknowledge(position, [])).status).toBe(400);
 
     const pending = win.fetch(`${swarmPath}/view?wait=5`, {
       headers: { ...headers, "If-None-Match": initial.etag },
     });
-    expect((await acknowledge(first.position)).status).toBe(204);
-    expect((await (await pending).json()).attention.conversations).toEqual([]);
-    expect((await acknowledge(first.position)).status).toBe(204);
+    expect((await acknowledge(position, [later])).status).toBe(204);
+    expect((await (await pending).json()).attention.conversations).toEqual([
+      { position, count: 1, oldest_seq: 4, unseen: [earlier] },
+    ]);
+    expect((await acknowledge(position, [earlier, later])).status).toBe(204);
+    expect((await view()).attention.conversations).toEqual([]);
 
     win.ChorusDemoAdapter.resetDemo();
-    expect((await acknowledge(first.position)).status).toBe(204);
+    expect((await acknowledge(position, [earlier, later])).status).toBe(204);
     expect((await view()).attention.conversations).toEqual([
       expect.objectContaining({ count: 2, oldest_seq: 4 }),
     ]);
@@ -112,6 +145,17 @@ describe("Chorus interactive browser demo adapter", () => {
     const afterReply = await view();
     expect(afterReply.inboxes.find(({ recipient }) => recipient === "codex").read_seq).toBe(1);
     expect(afterReply.inboxes.find(({ recipient }) => recipient === "dana").messages[0].sender).toBe("codex");
+
+    await send("@claude", "Can you check the docs?");
+    runSimulatedActions();
+    const forDana = await win.fetch("/swarms/auth/view?wait=0", {
+      headers: { "Chorus-Viewer": "dana" },
+    }).then((response) => response.json());
+    const incoming = forDana.attention.conversations.filter(({ position }) => position.source === "@dana");
+    expect(incoming).toMatchObject([
+      { position: { peer: "claude" }, count: 1, unseen: [{ seq: 2 }] },
+      { position: { peer: "codex" }, count: 1, unseen: [{ seq: 1 }] },
+    ]);
 
     await send("@codex", "Follow-up before reset.");
     win.ChorusDemoAdapter.resetDemo();
@@ -221,9 +265,10 @@ describe("Chorus interactive browser demo adapter", () => {
     const simReply = afterReplyView.channels[0].messages.find((m) => m.reply_to === 11);
     expect(simReply?.sender).toBe("codex");
 
-    // Resetting clears location.hash, selectedTarget, collapsed Timeline state, custom Plan width,
-    // and cancels pending replies without stealing focus.
+    // Reset restores the demo entry and clears demo drafts without stealing focus.
     win.location.hash = "#swarm=auth&target=dm%3Acodex%E2%86%94dana";
+    win.sessionStorage.setItem("chorus_draft:auth:channel:#auth", '{"text":"Synthetic draft"}');
+    win.sessionStorage.setItem("site-preference", "keep");
     win.localStorage.setItem("chorus_map_collapsed", "1");
     win.localStorage.setItem("chorus_plan_width", "760");
     const planPane = win.document.getElementById("plan-pane");
@@ -248,7 +293,9 @@ describe("Chorus interactive browser demo adapter", () => {
     const resetBtn = win.document.getElementById("demo-reset");
     resetBtn.focus();
     win.ChorusDemoAdapter.resetDemo();
-    expect(win.location.hash).toBe("");
+    expect(win.location.hash).toBe("#swarm=auth&target=%23auth");
+    expect(win.sessionStorage.getItem("chorus_draft:auth:channel:#auth")).toBeNull();
+    expect(win.sessionStorage.getItem("site-preference")).toBe("keep");
     expect(win.ChorusUI.state.selectedTarget).toBeNull();
     expect(win.ChorusUI.state.planOpen).toBe(false);
     expect(win.ChorusUI.state.mapCollapsed).toBe(false);

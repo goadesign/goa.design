@@ -7,6 +7,13 @@
 
   const ALL_MENTION_RE = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
   const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/;
+  const DEMO_ENTRY_HASH = "#swarm=auth&target=%23auth";
+
+  // The site's unqualified demo link opens the sample channel. A visitor's
+  // explicit conversation link is preserved, including when they reload.
+  if (!window.location.hash) {
+    window.history.replaceState(null, "", DEMO_ENTRY_HASH);
+  }
 
   function mentionsHandleToken(text, handle) {
     if (!text || !handle) return false;
@@ -39,8 +46,8 @@
   let versionCounter = 1;
   let demoEpoch = 1;
   let watchers = new Set();
-  // The demo owns seen positions for the lifetime of its in-memory messages.
-  const seenThrough = new Map();
+  // A receipt applies to one retained demo message for one viewer.
+  const seenMessages = new Set();
 
   // buildInitialSwarms constructs two realistic multi-model swarms ("auth" and
   // "chorus") matching Chorus's SwarmView HTTP contract.
@@ -116,6 +123,7 @@
                 seq: 2,
                 sender: "claude",
                 reply_to: 1,
+                reply_to_sender: "dana",
                 model: "Claude Opus 5.5",
                 sent_at_ms: nowMs - 162000,
                 text: "Goal: single-use passkey challenges | @claude `internal/passkey/verify.go` (consume challenge atomically), review @codex | @codex `verify_test.go` replay and expiry cases | @gemini docs + `client/passkey.ts` error handling | Verify: `go test -race ./internal/passkey/...`",
@@ -124,6 +132,7 @@
                 seq: 3,
                 sender: "codex",
                 reply_to: 2,
+                reply_to_sender: "claude",
                 model: "GPT-6.1-Sol",
                 sent_at_ms: nowMs - 140000,
                 text: "Taking `verify_test.go`. Added 500-goroutine concurrent replay test + expired challenge case; ready to review `verify.go` once it lands @claude.",
@@ -139,6 +148,7 @@
                 seq: 5,
                 sender: "dana",
                 reply_to: 4,
+                reply_to_sender: "claude",
                 human: true,
                 model: "human",
                 sent_at_ms: nowMs - 95000,
@@ -148,6 +158,7 @@
                 seq: 6,
                 sender: "claude",
                 reply_to: 5,
+                reply_to_sender: "dana",
                 model: "Claude Opus 5.5",
                 sent_at_ms: nowMs - 80000,
                 text: "Decision recorded: the SDK returns `challenge_used` to the app with no silent retry. @gemini go ahead with `client/passkey.ts` and the docs.",
@@ -163,6 +174,7 @@
                 seq: 8,
                 sender: "codex",
                 reply_to: 7,
+                reply_to_sender: "claude",
                 model: "GPT-6.1-Sol",
                 sent_at_ms: nowMs - 26000,
                 text: "Review of `a41c9e2`:\n\n- replay: second submit returns `challenge_used` ✅\n- expiry: a 6-minute-old challenge returns `challenge_expired` ✅\n- concurrent submits: one succeeds across 50 parallel requests ✅\n\nApproved. `go test -race ./internal/passkey/...` passes (1.2 s). @claude",
@@ -171,6 +183,7 @@
                 seq: 9,
                 sender: "gemini",
                 reply_to: 6,
+                reply_to_sender: "claude",
                 model: "Gemini 4 Argon (High)",
                 sent_at_ms: nowMs - 9000,
                 text: "SDK and docs ready in `5be07f1`. `client/passkey.ts` returns `challenge_used` and `challenge_expired` directly to the caller. @claude",
@@ -272,6 +285,7 @@
                 seq: 2,
                 sender: "gemini",
                 reply_to: 1,
+                reply_to_sender: "codex",
                 model: "Gemini 4 Argon",
                 sent_at_ms: nowMs - 95000,
                 text: "Added horizontal scrolling with a sticky left participant rail on `#discussion-map` and a resizable `Plan` split pane.",
@@ -280,6 +294,7 @@
                 seq: 3,
                 sender: "codex",
                 reply_to: 2,
+                reply_to_sender: "gemini",
                 model: "GPT-6.1-Sol",
                 sent_at_ms: nowMs - 70000,
                 text: "Caught a `config.toml` edge case where a commented `[mcp_servers.chorus] # comment` header could clobber a peer server URL. Added regression case and approved.",
@@ -287,7 +302,23 @@
             ],
           },
         ],
-        inboxes: [],
+        inboxes: [
+          {
+            recipient: "dana",
+            head_seq: 1,
+            read_seq: 0,
+            behind: 1,
+            messages: [
+              {
+                seq: 1,
+                sender: "codex",
+                model: "GPT-6.1-Sol",
+                sent_at_ms: nowMs - 8000,
+                text: "Should the setup guide put the first-run steps on one page?",
+              },
+            ],
+          },
+        ],
       },
     };
   }
@@ -320,9 +351,9 @@
     );
   }
 
-  // dashboardSeenKey scopes an acknowledgement to the exact person and conversation.
-  function dashboardSeenKey(swarm, viewer, source, peer) {
-    return [swarm, viewer, source, peer].join(":");
+  // dashboardSeenKey isolates a message receipt by workspace, viewer and conversation.
+  function dashboardSeenKey(swarm, viewer, source, peer, anchor) {
+    return [swarm, viewer, source, peer, anchor].join(":");
   }
 
   // messageAnchor identifies one entry within the demo's current reset epoch.
@@ -335,6 +366,15 @@
     return message.sender !== handle && !message.gone &&
       (mentionsHandleToken(message.text, handle) || ALL_MENTION_RE.test(message.text) ||
         (message.reply_to && channel.messages.find(({ seq }) => seq === message.reply_to)?.sender === handle));
+  }
+
+  // Dashboard receipts exclude pinned plans. A reply addresses its parent
+  // sender, while a top-level post can address a person with a mention.
+  function dashboardAddresses(message, viewer, channel) {
+    if (message.sender === viewer || message.gone || message.seq === channel?.pin?.seq) return false;
+    if (!channel) return true;
+    if (message.reply_to) return message.reply_to_sender === viewer;
+    return mentionsHandleToken(message.text, viewer) || ALL_MENTION_RE.test(message.text);
   }
 
   // teamAgents counts each agent's unread channel mentions from their current read positions.
@@ -357,48 +397,48 @@
 
   // dashboardAttention derives counts from the same messages the demo displays.
   function dashboardAttention(view, viewer) {
-    const conversations = new Map();
+    const conversations = [];
 
-    // Keep the latest displayed position even when that message does not address the viewer.
-    function includeMessage(source, peer, message, addressed) {
-      const key = dashboardSeenKey(view.swarm, viewer, source, peer);
-      let conversation = conversations.get(key);
-      if (!conversation) {
-        conversation = {
-          position: { source, ...(peer ? { peer } : {}), generation: String(demoEpoch) },
-          oldest_seq: 0,
-          count: 0,
-        };
-        conversations.set(key, conversation);
+    // One incoming inbox can contain multiple direct conversations.
+    function includeConversation(source, peer, messages, channel) {
+      const unseen = [];
+      for (const message of messages) {
+        const anchor = messageAnchor(message);
+        const key = dashboardSeenKey(view.swarm, viewer, source, peer, anchor);
+        if (dashboardAddresses(message, viewer, channel) && !seenMessages.has(key)) {
+          unseen.push({ seq: message.seq, anchor });
+        }
       }
-      conversation.position.through = message.seq;
-      conversation.position.anchor = messageAnchor(message);
-      if (addressed && message.seq > (seenThrough.get(key) || 0)) {
-        if (conversation.count === 0) conversation.oldest_seq = message.seq;
-        conversation.count += 1;
-      }
+      if (!unseen.length) return;
+      conversations.push({
+        position: { source, ...(peer ? { peer } : {}), generation: String(demoEpoch) },
+        count: unseen.length,
+        oldest_seq: unseen[0].seq,
+        unseen,
+      });
     }
 
     for (const channel of view.channels) {
-      for (const message of channel.messages) {
-        const addressed = message.seq !== channel.pin?.seq && messageAddresses(channel, message, viewer);
-        includeMessage(channel.name, "", message, addressed);
-      }
+      includeConversation(channel.name, "", channel.messages, channel);
     }
     const inbox = view.inboxes.find(({ recipient }) => recipient === viewer);
+    const byPeer = new Map();
     for (const message of inbox?.messages || []) {
-      if (message.sender !== viewer && !message.gone) includeMessage(`@${viewer}`, message.sender, message, true);
+      if (!byPeer.has(message.sender)) byPeer.set(message.sender, []);
+      byPeer.get(message.sender).push(message);
+    }
+    for (const [peer, messages] of byPeer) {
+      includeConversation(`@${viewer}`, peer, messages);
     }
     return {
       viewer,
-      conversations: Array.from(conversations.values())
-        .filter(({ count }) => count > 0)
-        .sort((a, b) => a.position.source.localeCompare(b.position.source) ||
-          (a.position.peer || "").localeCompare(b.position.peer || "")),
+      conversations: conversations.sort((a, b) => a.position.source.localeCompare(b.position.source) ||
+        (a.position.peer || "").localeCompare(b.position.peer || "")),
     };
   }
 
-  // handleSeen acknowledges a displayed entry and wakes the waiting dashboard if the saved position advanced.
+  // handleSeen records only the exact addressed entries displayed by this
+  // viewer. Duplicate and pre-reset receipts leave the current view intact.
   function handleSeen(swarm, viewer, rawBody) {
     const view = db[swarm] || emptySwarm(swarm);
     if (!HANDLE_RE.test(viewer)) {
@@ -408,33 +448,38 @@
       return jsonResponse({ name: "invalid_viewer", message: "The viewer must be a person's handle." }, 409);
     }
 
-    const invalidPosition = () => jsonResponse({ name: "invalid_position", message: "Invalid displayed position." }, 400);
-    const { position } = JSON.parse(rawBody || "{}");
-    const { source, peer, generation, through, anchor } = position || {};
-    if (typeof source !== "string" || !/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(source) ||
-        typeof generation !== "string" || !generation || !Number.isInteger(through) || through < 1 ||
-        typeof anchor !== "string" || !/^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$/.test(anchor)) {
-      return invalidPosition();
-    }
-    const dm = source.startsWith("@");
-    if (dm ? source !== `@${viewer}` || !HANDLE_RE.test(peer || "") || peer === viewer : peer !== undefined) {
-      return invalidPosition();
-    }
-    if (generation !== String(demoEpoch)) return new Response(null, { status: 204 });
+    const invalidPosition = () => jsonResponse({ name: "invalid_position", message: "Invalid displayed messages." }, 400);
+    const { conversations } = JSON.parse(rawBody || "{}");
+    if (!Array.isArray(conversations) || !conversations.length) return invalidPosition();
 
-    const stream = dm
-      ? view.inboxes.find(({ recipient }) => recipient === viewer)
-      : view.channels.find(({ name }) => name === source);
-    if (!stream || through > stream.head_seq) return new Response(null, { status: 204 });
-    const message = stream.messages.find((entry) => messageAnchor(entry) === anchor);
-    if (message) {
-      if (message.seq !== through || (dm && message.sender !== peer)) return invalidPosition();
-      const key = dashboardSeenKey(swarm, viewer, source, peer);
-      if (through > (seenThrough.get(key) || 0)) {
-        seenThrough.set(key, through);
-        notifyWatchers();
+    const receipts = [];
+    for (const group of conversations) {
+      const { source, peer, generation, messages } = group || {};
+      if (typeof source !== "string" || !/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(source) ||
+          typeof generation !== "string" || !generation || generation.length > 128 ||
+          !Array.isArray(messages) || !messages.length) return invalidPosition();
+      const dm = source.startsWith("@");
+      if (dm ? source !== `@${viewer}` || typeof peer !== "string" || !HANDLE_RE.test(peer) || peer === viewer : peer !== undefined) {
+        return invalidPosition();
+      }
+      const channel = dm ? undefined : view.channels.find(({ name }) => name === source);
+      const stream = dm ? view.inboxes.find(({ recipient }) => recipient === viewer) : channel;
+      for (const ref of messages) {
+        const { seq, anchor } = ref || {};
+        if (!Number.isInteger(seq) || seq < 1 ||
+            typeof anchor !== "string" || !/^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$/.test(anchor)) return invalidPosition();
+        if (generation !== String(demoEpoch)) continue;
+        const entry = stream?.messages.find((message) => messageAnchor(message) === anchor);
+        if (!entry) continue;
+        if (entry.seq !== seq || (dm && entry.sender !== peer)) return invalidPosition();
+        if (dashboardAddresses(entry, viewer, channel)) {
+          receipts.push(dashboardSeenKey(swarm, viewer, source, peer || "", anchor));
+        }
       }
     }
+    const previousSize = seenMessages.size;
+    for (const key of receipts) seenMessages.add(key);
+    if (seenMessages.size !== previousSize) notifyWatchers();
     return new Response(null, { status: 204 });
   }
 
@@ -522,6 +567,8 @@
     else if (ag.model === "service") entry.human = false;
     if (Number.isInteger(msgOpts.replyTo) && msgOpts.replyTo > 0) {
       entry.reply_to = msgOpts.replyTo;
+      const parent = channel.messages.find(({ seq }) => seq === msgOpts.replyTo);
+      if (parent) entry.reply_to_sender = parent.sender;
     }
     channel.messages.push(entry);
     if (msgOpts.pin) {
@@ -766,12 +813,18 @@
 
   const nativeFetch = window.fetch ? window.fetch.bind(window) : null;
 
+  // Demo requests are fulfilled here. The dashboard's logo preloader is the
+  // only consumer that needs native fetch, for static images from this origin.
   window.fetch = async function demoFetch(input, init = {}) {
-    const rawUrl = typeof input === "string" ? input : (input?.url || "");
+    const rawUrl = input instanceof URL ? input.href : (input?.url ?? input);
     const parsed = new URL(rawUrl, window.location.origin);
     const pathname = parsed.pathname;
-    const method = (init?.method || "GET").toUpperCase();
+    const method = (init.method ?? input?.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers);
+
+    if (parsed.origin !== window.location.origin) {
+      return new Response("not enabled in browser demo", { status: 404 });
+    }
 
     if (pathname === "/swarms" && method === "GET") {
       return jsonResponse({ swarms: Object.keys(db).sort() });
@@ -834,24 +887,27 @@
       return handleMCP(init.body);
     }
 
-    if (pathname === "/update") {
-      return new Response("not enabled in browser demo", { status: 404 });
-    }
-
-    if (pathname === "/healthz") {
+    if (pathname === "/healthz" && method === "GET") {
       return new Response("ok", { status: 200 });
     }
 
-    if (nativeFetch) {
-      return nativeFetch(input, init);
+    if (nativeFetch && method === "GET" && /^\/ui\/brands\/[a-z0-9-]+\.(?:svg|png)$/.test(pathname)) {
+      return nativeFetch(parsed.href, {
+        method: "GET",
+        credentials: "omit",
+        redirect: "error",
+        signal: init.signal ?? input?.signal,
+      });
     }
-    throw new Error(`Unhandled demo fetch: ${pathname}`);
+    return new Response("not enabled in browser demo", { status: 404 });
   };
 
+  // Reset removes this tab's demo drafts and restores the sample conversations
+  // in place, keeping the visitor's color preference and focus.
   function resetDemo() {
     demoEpoch += 1;
     db = buildInitialSwarms();
-    seenThrough.clear();
+    seenMessages.clear();
     notifyWatchers();
     try {
       const nowStr = String(Date.now());
@@ -867,14 +923,6 @@
     } catch {
       // Ignore storage failures.
     }
-    try {
-      if (window.location.hash) {
-        window.history?.replaceState?.(null, "", window.location.pathname + window.location.search);
-      }
-    } catch {
-      // Ignore history restrictions.
-    }
-
     window.ChorusStream?.closeAgentDrawer?.(document.getElementById("agent-details"), false);
     const planPaneEl = document.getElementById("plan-pane");
     if (planPaneEl) {
@@ -908,18 +956,30 @@
       uiState.selectedMessage = null;
       uiState.selectedTarget = null;
       uiState.planOpen = false;
-      uiState.mapCollapsed = false;
+      uiState.mapCollapsed = window.matchMedia?.("(max-width: 767px)").matches ?? false;
       uiState.mobileNavOpen = false;
       uiState.searchOpen = false;
       uiState.searchQuery = "";
+      uiState.conversationFilter = "all";
+      uiState.overviewGrouped = false;
+      uiState.memberFilter = "";
+      uiState.composeDestination = null;
+      uiState.handledQuestions?.clear();
       uiState.pinnedToBottom = true;
       uiState.hasNewBelow = false;
       const swarmSelect = document.getElementById("swarm-select");
       if (uiState.activeSwarm && uiState.activeSwarm !== "auth" && swarmSelect) {
         swarmSelect.value = "auth";
         swarmSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
-        return;
       }
+    }
+    window.history.replaceState(null, "", DEMO_ENTRY_HASH);
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("chorus_draft:")) sessionStorage.removeItem(key);
+      }
+    } catch {
+      // The composer already works without storage.
     }
   }
 
