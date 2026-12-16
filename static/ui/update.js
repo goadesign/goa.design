@@ -1,31 +1,52 @@
 // Offer release installation only after a click, and keep the loaded page
 // intact until its reader chooses Reload after the target server is healthy.
+// Name the release that served the page beside the logo, under its name, and
+// say once when it is newer than the one this browser last saw.
 (() => {
   "use strict";
 
   const loadedBuild = document.querySelector('meta[name="chorus-ui-build"]')?.content || "";
+  // loadedVersion is the Chorus release that served this page, or "" when the
+  // page comes from a server that does not name it.
+  const loadedVersion = document.querySelector('meta[name="chorus-version"]')?.content || "";
+  // seenVersionKey stores the release this browser last loaded the dashboard from.
+  const seenVersionKey = "chorus_seen_version";
   let uiChanged = false;
   let available = null;
   let progress = null;
+  // arrived is a release newer than the one this browser last saw. The banner
+  // names it, with a link to what changed, until it is dismissed.
+  let arrived = "";
 
-  // Render the existing banner for changed assets, an available release, or
-  // the accepted update. Readiness takes precedence over an asset-change hint.
+  // Render the existing banner for changed assets, an available release, the
+  // accepted update, or a newly arrived release. Readiness takes precedence
+  // over an asset-change hint, and every other notice over the arrival.
   function render() {
     const banner = document.getElementById("update-banner");
     const message = document.getElementById("update-message");
     const release = document.getElementById("update-release");
     const install = document.getElementById("btn-update-chorus");
     const reload = document.getElementById("btn-reload-ui");
+    const dismiss = document.getElementById("btn-dismiss-update");
     const busy = progress?.status === "installing" || progress?.status === "restarting";
     const ready = progress?.status === "ready";
     const showReload = ready || progress?.status === "conflict" || (!progress && uiChanged);
-    banner.hidden = !progress && !uiChanged && !available;
+    const welcome = Boolean(arrived) && !progress && !uiChanged && !available;
+    banner.hidden = !progress && !uiChanged && !available && !welcome;
     banner.setAttribute("aria-busy", String(busy));
     reload.hidden = !showReload;
     install.hidden = showReload || (!progress && !available);
     install.disabled = busy;
-    release.hidden = !available || showReload;
-    if (available) release.href = available.release_url;
+    dismiss.hidden = !welcome;
+    release.hidden = !(available || welcome) || showReload;
+    if (available) {
+      release.href = available.release_url;
+      release.textContent = "Release notes";
+    } else if (welcome) {
+      release.href = releasePage(arrived);
+      release.textContent = "What's new";
+    }
+    document.getElementById("brand").classList.toggle("is-new", welcome);
     install.textContent = progress?.status === "restart_failed" ? "Check again"
       : progress?.status === "error" ? "Try again"
       : busy ? "Updating…" : "Update & Restart";
@@ -35,6 +56,55 @@
     else if (progress) message.textContent = progress.error;
     else if (uiChanged) message.textContent = "Dashboard updated";
     else if (available) message.textContent = `Chorus v${available.latest_version} is available`;
+    else if (welcome) message.textContent = `Now on Chorus v${arrived}`;
+  }
+
+  // showVersion names the release that served this page under the Chorus
+  // name, linked to its release notes, and records it for this browser. It returns
+  // that release when it is newer than the one recorded before, so the caller
+  // can announce it once, and "" otherwise: on a first visit, the same
+  // release, a downgrade, a damaged saved value, or when the browser refuses
+  // storage (a release that cannot be recorded would be announced every time).
+  function showVersion() {
+    if (!loadedVersion) return "";
+    const link = document.getElementById("brand-version");
+    link.textContent = `v${loadedVersion}`;
+    link.href = releasePage(loadedVersion);
+    link.setAttribute("aria-label", `Chorus v${loadedVersion} release notes`);
+    try {
+      const seen = localStorage.getItem(seenVersionKey) || "";
+      localStorage.setItem(seenVersionKey, loadedVersion);
+      return versionAfter(loadedVersion, seen) ? loadedVersion : "";
+    } catch {
+      return "";
+    }
+  }
+
+  // settle puts away the arrival notice. When Dismiss had focus, focus moves
+  // to the conversation title, which follows the banner, is always shown, and
+  // does not raise a phone's keyboard.
+  function settle() {
+    const hadFocus = document.activeElement === document.getElementById("btn-dismiss-update");
+    arrived = "";
+    render();
+    if (hadFocus) document.getElementById("active-title")?.focus({ preventScroll: true });
+  }
+
+  // releasePage is the GitHub release page for version (MAJOR.MINOR.PATCH).
+  function releasePage(version) {
+    return `https://github.com/goadesign/chorus/releases/tag/v${version}`;
+  }
+
+  // versionAfter reports whether release a comes after release b. A value that
+  // is not MAJOR.MINOR.PATCH, such as a damaged stored one, is never after.
+  function versionAfter(a, b) {
+    const parse = (version) => (/^\d+\.\d+\.\d+$/.test(version) ? version.split(".").map(Number) : null);
+    const [x, y] = [parse(a), parse(b)];
+    if (!x || !y) return false;
+    for (let i = 0; i < 3; i++) {
+      if (x[i] !== y[i]) return x[i] > y[i];
+    }
+    return false;
   }
 
   // A dashboard hosted by an embedding application may have no updater.
@@ -133,13 +203,20 @@
   }
 
   // Called once by the dashboard after its composer and event handlers exist.
+  // A newly arrived release is announced only after the availability check
+  // settles, so an available update never replaces the notice moments later.
   function start() {
+    const arrival = showVersion();
+    document.getElementById("btn-dismiss-update").addEventListener("click", settle);
     document.getElementById("btn-reload-ui").addEventListener("click", () => window.location.reload());
     document.getElementById("btn-update-chorus").addEventListener("click", () => {
       if (progress?.status === "installing" || progress?.status === "restarting") return;
       return progress?.status === "restart_failed" ? waitForServer(progress.version) : install();
     });
-    return check();
+    return check().then(() => {
+      arrived = arrival;
+      render();
+    });
   }
 
   window.ChorusUpdate = { start, checkUIBuild };

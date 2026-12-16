@@ -3,16 +3,29 @@
 (() => {
   "use strict";
 
+  // Use the page's two local time formats across the stream and timeline.
+  // Constructing a formatter per label stalls large conversation switches.
+  const timeFormat = { hour: "2-digit", minute: "2-digit" };
+  const clock = new Intl.DateTimeFormat(undefined, timeFormat).format;
+  const shortDateClock = new Intl.DateTimeFormat(undefined, {
+    ...timeFormat, month: "short", day: "numeric",
+  }).format;
+
   // ChorusStream exports stream, Plan pane, participant card, and Markdown
   // rendering entrypoints used by app.js and unit tests.
   window.ChorusStream = Object.freeze({
     render,
+    computeAttention,
+    mentionsHandle,
     syncPlanToggle,
     syncMapToggle,
     syncAgentPopover,
     inspectAgent,
+    bindMemberPreview,
+    matchesMember,
     closeAgentDrawer,
     unreadMentionsSummary,
+    wakeProblemSummary,
     goneSummary,
     renderMessageText,
     formattedPreview,
@@ -20,6 +33,10 @@
     captureScrollSnapshot,
     restoreScrollSnapshot,
     syncPlanResizer,
+    mentionSpans,
+    syncMapToStream,
+    deriveScope,
+    clock,
   });
 
   // GFM alert callout labels keyed by lowercase alert kind.
@@ -34,6 +51,27 @@
   // ALL_MENTION matches @all as a standalone mention token.
   const ALL_MENTION = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
 
+  // MENTION_PATTERN matches an @handle that is not part of a longer word:
+  // group 1 is the character before the @ (or nothing at the start), group 2
+  // the handle, spelled as the server accepts it.
+  const MENTION_PATTERN = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
+
+  // MESSAGE_REFERENCE_PATTERN matches "#channel#12" or a bare "#12" that is
+  // not part of a longer word, path or HTML entity: group 1 is the character
+  // before the #, group 2 the channel name when one is written, group 3 the
+  // message number.
+  const MESSAGE_REFERENCE_PATTERN = /(^|[^A-Za-z0-9_#/&-])#(?:([A-Za-z0-9][A-Za-z0-9_-]{0,31})#)?(\d{1,9})(?![A-Za-z0-9_-])/g;
+
+  // OUTSIDE_REFERENCE_WORDS matches text ending in a word that makes a bare
+  // "#12" name something outside Chorus, as in "PR #71", "issue #3" or, in
+  // Markdown source, "**PR** #71" and "PR **#71**".
+  const OUTSIDE_REFERENCE_WORDS = /\b(?:PRs?|pull\s+requests?|pulls?|issues?|tickets?|bugs?)[\s*_~]*$/i;
+
+  // INLINE_TAGS names the elements message text is formatted with inside a
+  // paragraph, list item, heading or table cell (bold, a link, a list item's
+  // text, and so on); blockTextOf looks past them to that block.
+  const INLINE_TAGS = new Set(["A", "CODE", "DEL", "EM", "KBD", "MARK", "SPAN", "STRONG", "SUB", "SUP"]);
+
   // Threshold above which a single message clamps behind "Show full message"
   // so multi-thousand-character logs never bury surrounding discussion.
   const LONG_MESSAGE_LINES = 28;
@@ -41,6 +79,17 @@
 
   // Track user-expanded long messages across live poll refreshes.
   const expandedLongMessages = new Set();
+
+  // How long a new message row takes to rise into place, how far apart rows
+  // of one batch start, and after how many rows they all start together.
+  // styles.css uses the same timing for the message-arrive animation.
+  const ARRIVAL_SETTLE_MS = 420;
+  const ARRIVAL_STAGGER_MS = 70;
+  const ARRIVAL_STAGGER_LIMIT = 4;
+
+  // How long a row brought into view keeps its glow (styles.css
+  // message-revealed animation).
+  const REVEAL_GLOW_MS = 1400;
 
   // Resizable Channel Plan split-pane bounds and localStorage key.
   const PLAN_MIN_WIDTH_PX = 352;
@@ -50,14 +99,26 @@
   const PLAN_LARGE_STEP_PX = 64;
   const PLAN_WIDTH_STORAGE_KEY = "chorus_plan_width";
 
-  // planShells caches the persistent { resizer, surface, closeToken, clearAfterClose, cancelDrag, pinSig, actions }
+  // planShells caches the persistent { resizer, surface, cancelDrag, pinSig, actions }
   // wrapper per #plan-pane node so live ETag polls never recreate the drag separator mid-gesture
   // and repeated Plan toggles reuse the rendered spec DOM without re-parsing Markdown.
   const planShells = new WeakMap();
 
+  // STREAM_OVERVIEW_WINDOW_STEP bounds how many message rows mount at once in
+  // large All-conversations feeds, expanding in place on demand or reveal/anchor;
+  // single channels and DMs match Chorus's 500-message stream retention.
+  const STREAM_OVERVIEW_WINDOW_STEP = 150;
+  const STREAM_CONVERSATION_WINDOW_STEP = 500;
+  const STREAM_EARLIER_KEY = "stream-earlier";
+
+  // streamWindowLimits remembers the active tail-window cap per stream element
+  // and conversation signature without persisting browser storage.
+  const streamWindowLimits = new WeakMap();
+
   // streamRowCaches memoizes rendered <article class="message-row"> nodes per
   // stream container so live ETag polls and read_seq heartbeats only lex newly
-  // added or modified messages.
+  // added or modified messages. It also records the displayed scope and its
+  // newest message, so the next render can tell which rows arrived.
   const streamRowCaches = new WeakMap();
 
   // participantRosterSig summarizes known handles and models in view so cached
@@ -335,7 +396,7 @@
     });
 
     const surface = element("div", "plan-surface");
-    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag, pinSig: "", actions: null };
+    shell = { resizer, surface, cancelDrag, pinSig: "", actions: null, terminal: null };
     planShells.set(root, shell);
     return shell;
   }
@@ -720,6 +781,84 @@
     return m ? `var(--c${m[1]})` : "var(--accent)";
   }
 
+  // laneLabelLayout sizes the timeline's participant column. The column
+  // grows from its former fixed width to fit the longest "@handle", up to
+  // about a third of the timeline. A handle that still does not fit loses
+  // characters from its middle, keeping the ones that tell it apart from the
+  // others, so "@reviewer-1a2b3c4d5e6f" and "@reviewer-9f8e7d6c5b4a" never look
+  // alike. It returns the column width and the text shown for each handle.
+  function laneLabelLayout(handles, padX, width, compact) {
+    const textStart = padX + 19;
+    const endPad = 10;
+    const charW = laneLabelCharWidth();
+    const longest = Math.max(0, ...handles.map((handle) => handle.length + 1));
+    const minW = compact ? 96 : 132;
+    const maxW = Math.max(minW, Math.round(compact ? Math.min(150, width * 0.36) : Math.min(260, width * 0.3)));
+    const labelW = Math.ceil(Math.min(maxW, Math.max(minW, textStart + longest * charW + endPad)));
+    // The handle gets every character that fits after the "@"; the small
+    // tolerance keeps a column sized exactly for the longest name from
+    // shortening it.
+    const room = Math.max(4, Math.floor((labelW - textStart - endPad) / charW + 0.01) - 1);
+    const shownHandles = new Map(handles.map((handle) => [handle, shortenHandle(handle, handles, room)]));
+    return { labelW, shownHandles };
+  }
+
+  // shortenHandle returns handle unchanged when it has at most room
+  // characters, and otherwise a label of room characters made of parts of
+  // handle joined by "…", one that no other handle that is shortened too
+  // could be read as (handles that fit are shown whole, so a shortened label
+  // never matches them). It first tries a start and an end, the split
+  // nearest 45% start / 55% end first, since generated handles usually
+  // differ at the end. When every split fits another handle, as when two
+  // handles differ only in their middle, it keeps a short start and end and
+  // the first middle part that tells them apart, as in "wor…3d-x6…b0c".
+  function shortenHandle(handle, handles, room) {
+    if (handle.length <= room) return handle;
+    const others = handles.filter((other) => other !== handle && other.length > room);
+    // Handles hold only letters, digits, "-" and "_", so parts are literal
+    // in a pattern; "…" stands for one or more left-out characters.
+    const tellsApart = (parts) => {
+      const pattern = new RegExp(`^${parts.join(".+")}$`);
+      return !others.some((other) => pattern.test(other));
+    };
+    const kept = room - 1;
+    const preferred = Math.max(1, Math.round(kept * 0.45));
+    const heads = [preferred];
+    for (let step = 1; step < kept; step++) heads.push(preferred - step, preferred + step);
+    const split = (head) => [handle.slice(0, head), handle.slice(handle.length - (kept - head))];
+    for (const head of heads) {
+      if (head >= 1 && head <= kept - 1 && tellsApart(split(head))) return split(head).join("…");
+    }
+    const ends = Math.max(1, Math.floor((room - 2) / 3));
+    const middle = room - 2 - 2 * ends;
+    for (let from = ends + 1; middle > 0 && from + middle < handle.length - ends; from++) {
+      const parts = [handle.slice(0, ends), handle.slice(from, from + middle), handle.slice(handle.length - ends)];
+      if (tellsApart(parts)) return parts.join("…");
+    }
+    return split(preferred).join("…");
+  }
+
+  // laneLabelCharWidth measures one character of the timeline's participant
+  // labels (.map-lane-label: 600 weight, 11.5px, monospace, so every
+  // character has the same width). Without a canvas it uses the usual
+  // monospace advance of 0.6em.
+  function laneLabelCharWidth() {
+    if (laneLabelCharWidth.cached) return laneLabelCharWidth.cached;
+    let measured = 0;
+    try {
+      const family = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+      const ctx = document.createElement("canvas").getContext?.("2d");
+      if (ctx) {
+        ctx.font = `600 11.5px ${family}`;
+        measured = ctx.measureText("0123456789abcdef").width / 16;
+      }
+    } catch {
+      measured = 0;
+    }
+    laneLabelCharWidth.cached = measured > 0 ? measured : 11.5 * 0.6;
+    return laneLabelCharWidth.cached;
+  }
+
   // render updates the single-row stage header, compact SVG discussion map,
   // side-by-side Plan split pane, participant popover, and flat message stream.
   function render(els, state, actions) {
@@ -727,13 +866,11 @@
       if (els.discussionMapEl) {
         const curMap = mapResizeState.get(els.discussionMapEl);
         curMap?.cancelDrag();
-        els.discussionMapEl.removeAttribute("data-closing");
         els.discussionMapEl.hidden = true;
         els.discussionMapEl.inert = false;
         els.discussionMapEl.classList.remove("is-scrollable", "has-earlier", "has-later");
         els.discussionMapEl.replaceChildren();
         if (curMap) {
-          curMap.closeToken += 1;
           curMap.lastMapSig = "";
           curMap.lastRenderSig = "";
         }
@@ -749,7 +886,10 @@
       }
       if (els.detailsEl) closeAgentDrawer(els.detailsEl, false);
       if (!state.activeSwarm && state.connectionState === "live") {
-        if (els.titleEl) els.titleEl.textContent = "Chorus";
+        if (els.titleEl) {
+          els.titleEl.textContent = "Chorus";
+          els.titleEl.title = "Chorus";
+        }
         if (els.subtitleEl) {
           els.subtitleEl.textContent = "New workspace";
           els.subtitleEl.classList.remove("is-plan-summary");
@@ -760,7 +900,11 @@
         }
         return;
       }
-      if (els.titleEl) els.titleEl.textContent = state.activeSwarm || "Chorus";
+      const connectingTitle = state.activeSwarm || "Chorus";
+      if (els.titleEl) {
+        els.titleEl.textContent = connectingTitle;
+        els.titleEl.title = connectingTitle;
+      }
       if (els.subtitleEl) {
         els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for workspace";
         els.subtitleEl.classList.remove("is-plan-summary");
@@ -775,39 +919,45 @@
       return;
     }
 
-    const allEntries = retainedMessages(state.view);
+    const scope = els.scope || deriveScope(state);
     const me = personHandle(state);
-    const attention = window.ChorusUI?.computeAttention
-      ? window.ChorusUI.computeAttention(state.view, me)
-      : computeFallbackAttention(state.view, me);
-    const unansweredKeys = attention.unansweredKeys || new Set();
+    const unansweredKeys = els.unansweredKeys ?? computeAttention(state.view, me).unansweredKeys;
 
     renderStageHeader(els, state);
     renderPlanPane(els.planPaneEl, state, actions);
-    renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys, {
+    renderDiscussionMap(els.discussionMapEl, els.mapToggleBtn, state, actions, unansweredKeys, {
+      scope,
       revealSelection: Boolean(els.revealSelection),
       repinMapRight: Boolean(els.repinMapRight),
     });
 
-    const targetEntries = entriesInTarget(state, allEntries);
-    const visible = targetEntries.filter((entry) => matches(entry, state));
-
-    const byTarget = new Map();
-    for (const entry of allEntries) {
-      if (!byTarget.has(entry.target)) byTarget.set(entry.target, new Map());
-      byTarget.get(entry.target).set(entry.message.seq, entry);
+    if (state.selectedTarget?.kind === "conversations" && state.overviewGrouped) {
+      streamRowCaches.delete(els.streamEl);
+      els.streamEl.replaceChildren();
+      els.streamEl.dataset.targetSig = `${state.activeSwarm}:conversations:grouped`;
+      renderInspectedAgent(els.detailsEl, state, actions);
+      return;
     }
+    const { targetEntries, visible } = scope;
+    const byTarget = createTargetLookup(state.view);
 
     const scrollEl = els.scrollEl || els.streamEl;
     const prevTargetSig = els.streamEl?.dataset.targetSig || "";
-    const nextTargetSig = `${state.activeSwarm}:${targetKey(state.selectedTarget)}`;
+    const nextTargetSig = state.selectedTarget?.kind === "conversations"
+      ? `${state.activeSwarm}:conversations:${state.conversationFilter || "all"}:feed`
+      : `${state.activeSwarm}:${targetKey(state.selectedTarget)}`;
     const switchedTarget = prevTargetSig !== nextTargetSig;
-    const snapshot = els.scrollSnapshot || captureScrollSnapshot(els.streamEl, scrollEl);
+    const resetToTail = switchedTarget || Boolean(els.forceBottom);
+    const snapshot = resetToTail ? null : els.scrollSnapshot || captureScrollSnapshot(els.streamEl, scrollEl);
 
     renderStreamMessages(els.streamEl, visible, targetEntries, state, actions, {
       byTarget,
       me,
       unansweredKeys,
+      scrollEl,
+      targetSig: nextTargetSig,
+      resetToTail,
+      anchorKey: snapshot && !snapshot.atBottom ? snapshot.anchorKey : "",
     });
     if (els.streamEl) els.streamEl.dataset.targetSig = nextTargetSig;
 
@@ -818,12 +968,12 @@
         els.streamEl,
         scrollEl,
         snapshot,
-        switchedTarget || Boolean(els.forceBottom),
+        resetToTail,
         !switchedTarget && Boolean(els.smoothBottom)
       );
     }
 
-    renderInspectedAgent(els.detailsEl, state, actions, allEntries);
+    renderInspectedAgent(els.detailsEl, state, actions);
   }
 
   // syncPlanToggle updates only the stage header, #plan-pane, and any inline
@@ -836,7 +986,7 @@
     }
     renderStageHeader(els, state);
     renderPlanPane(els.planPaneEl, state, actions);
-    const label = state.planOpen ? "Hide plan" : "View plan";
+    const label = state.planOpen ? "Hide plan" : "Show plan";
     for (const child of els.streamEl?.children || []) {
       if (child.classList?.contains("is-plan-event")) {
         const btn = child.querySelector?.(".plan-event-btn");
@@ -868,7 +1018,6 @@
       if (els.discussionMapEl) {
         mapResizeState.get(els.discussionMapEl)?.cancelDrag();
         els.discussionMapEl.hidden = true;
-        els.discussionMapEl.removeAttribute("data-closing");
         els.discussionMapEl.classList.remove("is-scrollable", "has-earlier", "has-later");
       }
       if (els.mapToggleBtn) els.mapToggleBtn.hidden = true;
@@ -883,14 +1032,66 @@
     const existing = mapResizeState.get(els.discussionMapEl);
     let unansweredKeys = existing?.unansweredKeys;
     if (!unansweredKeys && !state.mapCollapsed) {
-      const me = personHandle(state);
-      const attention = window.ChorusUI?.computeAttention
-        ? window.ChorusUI.computeAttention(state.view, me)
-        : computeFallbackAttention(state.view, me);
-      unansweredKeys = attention.unansweredKeys || new Set();
+      unansweredKeys = computeAttention(state.view, personHandle(state)).unansweredKeys;
     }
-    renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys || new Set());
+    keepStreamBottom(els.streamEl, () => {
+      renderDiscussionMap(els.discussionMapEl, els.mapToggleBtn, state, actions, unansweredKeys || new Set());
+    });
     syncAgentPopover(els.detailsEl);
+  }
+
+  // keepStreamBottom runs change, which shows or hides the timeline above the
+  // message stream, and then puts the stream's bottom edge back on the same
+  // place in the conversation. The messages the reader sees do not move: the
+  // timeline covers or uncovers the top of the stream instead.
+  function keepStreamBottom(streamEl, change) {
+    const fromBottom = streamEl
+      ? streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight
+      : 0;
+    change();
+    if (!streamEl || !(fromBottom > 0)) return;
+    streamEl.scrollTop = Math.max(0, streamEl.scrollHeight - streamEl.clientHeight - fromBottom);
+  }
+
+  // syncMapToStream tells the timeline which of the open scope's messages
+  // the stream shows, so it can mark them and keep them in view. app.js
+  // calls it once per frame while the stream scrolls and after each render.
+  // While the reader is at the newest message (state.pinnedToBottom) there
+  // is nothing to point out, and the marks fade away.
+  function syncMapToStream(els, state) {
+    const mapEl = els.discussionMapEl;
+    const streamEl = els.streamEl;
+    const obsEntry = mapEl ? mapResizeState.get(mapEl) : null;
+    if (!obsEntry?.followStream || mapEl.hidden || state.mapCollapsed || streamEl?.hidden) return;
+    const kind = state.selectedTarget?.kind || "";
+    const trackable = kind === "channel" || kind === "dm" || (kind === "conversations" && !state.overviewGrouped);
+    const keys = trackable && !state.pinnedToBottom ? visibleMessageKeys(streamEl) : null;
+    obsEntry.followStream(keys && keys.length > 0 ? keys : null, null);
+  }
+
+  // visibleMessageKeys returns the (source, seq) keys of message rows at least
+  // partly inside streamEl's visible viewport, or null when none is. Rows are
+  // in monotonic display order, so it bisects.
+  function visibleMessageKeys(streamEl) {
+    const rows = [...(streamEl?.querySelectorAll?.("[data-message-key]") || [])];
+    if (rows.length === 0 || typeof streamEl.getBoundingClientRect !== "function") return null;
+    const view = streamEl.getBoundingClientRect();
+    const top = view.top + 8;
+    const bottom = view.bottom - 8;
+    const firstBelow = (edge, side) => {
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].getBoundingClientRect()[side] > edge) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    };
+    const first = firstBelow(top, "bottom");
+    const last = firstBelow(bottom, "top") - 1;
+    if (first >= rows.length || last < first) return null;
+    return rows.slice(first, last + 1).map((row) => row.dataset.messageKey);
   }
 
   // targetKey builds a stable key for the selected conversation view.
@@ -959,86 +1160,276 @@
     return a.message.seq - b.message.seq;
   }
 
-  // computeFallbackAttention mirrors ChorusUI.computeAttention when stream.js
-  // runs standalone inside unit-test harnesses.
-  function computeFallbackAttention(view, me) {
+  // mentionsHandle reports whether message.text contains a standalone @handle mention.
+  function mentionsHandle(message, handle) {
+    if (!handle) return false;
+    return mentionedHandles(message?.text).has(String(handle).toLowerCase());
+  }
+
+  // mentionedHandles returns the lowercase handles that text mentions as
+  // standalone @handle words. "@codex, @Claude" gives {"codex", "claude"};
+  // "user@example.com" gives nothing.
+  function mentionedHandles(text) {
+    const handles = new Set();
+    for (const m of String(text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)) {
+      handles.add(m[2].toLowerCase());
+    }
+    return handles;
+  }
+
+  // messageAsksForReply tells a question or a request for a decision from a
+  // status update, in channels and direct messages alike: "Should I merge?"
+  // asks, "Merged." does not. Code spans and blocks do not count.
+  function messageAsksForReply(text) {
+    const prose = String(text || "")
+      .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
+      .replace(/`[^`\n]+`/g, " ");
+    if (prose.includes("?")) return true;
+    return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
+  }
+
+  // computeAttention finds the questions addressed to the person that are still
+  // unanswered, and the newest one per conversation to choose an initial view.
+  // It also supplies the tab count, the inline reply cues and the question the
+  // message box offers to answer. Each question is answered on its own: in a
+  // channel, by a later reply of the person's to it, or by a later post of
+  // theirs that mentions whoever asked; in a direct conversation, by any later
+  // message of theirs to the asker, since every such message is addressed to
+  // the asker.
+  function computeAttention(view, me) {
+    const byChannel = new Map();
+    const byDMPair = new Map();
+    const incoming = [];
     const unansweredKeys = new Set();
-    if (!me || !view) return { unansweredKeys };
-    const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
-    const asks = (target, text) => {
-      if (String(target || "").startsWith("@")) return true;
-      const prose = String(text || "")
-        .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
-        .replace(/`[^`\n]+`/g, " ");
-      return prose.includes("?") || /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
-    };
+    if (!view || !me) {
+      return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
+    }
+    let unansweredTotal = 0;
+    // Handles that differ only by case belong to different people and agents,
+    // so the person's own messages and inbox match their exact handle.
+    const isMine = (m) => m.sender === me;
 
     for (const ch of view.channels || []) {
-      let lastMineSeq = 0;
-      const ownSeqs = new Set();
+      // The person's own posts in this channel answer the questions they reply
+      // to and every earlier question from each handle they mention.
+      const repliedSeqs = new Set();
+      const lastMentionSeq = new Map();
       for (const m of ch.messages || []) {
-        if (isMine(m)) {
-          lastMineSeq = Math.max(lastMineSeq, m.seq);
-          ownSeqs.add(m.seq);
+        if (m.sender !== me) continue;
+        // A reply names an earlier message. One that names a number no
+        // message had yet answers nothing: the message stored later under
+        // that number is not what it replied to.
+        if (m.reply_to && m.reply_to < m.seq) repliedSeqs.add(m.reply_to);
+        for (const handle of mentionedHandles(m.text)) {
+          lastMentionSeq.set(handle, Math.max(lastMentionSeq.get(handle) || 0, m.seq));
         }
       }
+      let newestUnansweredMs;
       for (const m of ch.messages || []) {
         // A departure line (m.gone) is addressed to nobody.
-        if (isMine(m) || m.gone || (ch.pin && ch.pin.seq === m.seq)) continue;
-        const mentionsMe = window.ChorusUI?.mentionsHandle
-          ? window.ChorusUI.mentionsHandle(m, me)
-          : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
-            .some((match) => match[2].toLowerCase() === me.toLowerCase());
-        if ((ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text) || mentionsMe)
-          && m.seq > lastMineSeq && asks(ch.name, m.text)) {
-          unansweredKeys.add(`${ch.name}:${m.seq}`);
+        if (m.sender === me || m.gone) continue;
+        if (ch.pin && ch.pin.seq === m.seq) continue;
+        // A reply addresses the exact author, even after the parent post is trimmed.
+        const addressed = m.reply_to
+          ? m.reply_to_sender === me
+          : ALL_MENTION.test(m.text) || mentionsHandle(m, me);
+        if (!addressed) continue;
+        const key = `${ch.name}:${m.seq}`;
+        incoming.push({ target: ch.name, message: m });
+        const answered = repliedSeqs.has(m.seq) || (lastMentionSeq.get(m.sender.toLowerCase()) || 0) > m.seq;
+        if (!answered && messageAsksForReply(m.text)) {
+          unansweredKeys.add(key);
+          unansweredTotal++;
+          newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
         }
+      }
+      if (newestUnansweredMs !== undefined) {
+        byChannel.set(ch.name, newestUnansweredMs);
       }
     }
 
+    // Handles that differ only by case are different agents, so a direct
+    // message answers only the exact handle it went to.
     const lastMineDMByPeer = new Map();
     for (const ib of view.inboxes || []) {
       for (const m of ib.messages || []) {
         if (isMine(m)) {
-          const peer = ib.recipient.toLowerCase();
-          lastMineDMByPeer.set(peer, Math.max(lastMineDMByPeer.get(peer) || 0, m.sent_at_ms));
+          lastMineDMByPeer.set(ib.recipient, Math.max(lastMineDMByPeer.get(ib.recipient) || 0, m.sent_at_ms));
         }
       }
     }
     for (const ib of view.inboxes || []) {
-      if (ib.recipient.toLowerCase() !== me.toLowerCase()) continue;
+      if (ib.recipient !== me) continue;
       for (const m of ib.messages || []) {
         if (isMine(m)) continue;
-        const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
-        if (m.sent_at_ms > repliedAt) unansweredKeys.add(`@${ib.recipient}:${m.seq}`);
+        const key = `@${ib.recipient}:${m.seq}`;
+        incoming.push({ target: `@${ib.recipient}`, message: m });
+        const repliedAt = lastMineDMByPeer.get(m.sender) || 0;
+        if (m.sent_at_ms > repliedAt && messageAsksForReply(m.text)) {
+          unansweredKeys.add(key);
+          unansweredTotal++;
+          const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
+          const pairKey = `${a}↔${b}`;
+          const entry = byDMPair.get(pairKey) || { newestMs: 0, a, b };
+          entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
+          byDMPair.set(pairKey, entry);
+        }
       }
     }
-    return { unansweredKeys };
+
+    incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
+    return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
 
-  // entriesInTarget filters retained entries to the selected channel or DM pair.
-  function entriesInTarget(state, entries) {
-    const target = state.selectedTarget;
-    if (!target) return entries;
-    if (target.kind === "workspace") return [];
+  // conversationForEntry maps a retained { target, message } entry to its
+  // canonical channel or DM conversation target descriptor.
+  function conversationForEntry(entry) {
+    if (entry.target.startsWith("#")) {
+      return { kind: "channel", name: entry.target };
+    }
+    const recipient = entry.target.slice(1);
+    const sender = entry.message.sender;
+    const [a, b] = sender <= recipient ? [sender, recipient] : [recipient, sender];
+    return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
+  }
+
+  // sourceBadgeInfo builds the clickable conversation label and navKey for a
+  // message row rendered inside All conversations.
+  function sourceBadgeInfo(entry, me) {
+    const target = conversationForEntry(entry);
     if (target.kind === "channel") {
-      return entries.filter((entry) => entry.target === target.name);
+      return { target, label: target.name, navKey: `channel:${target.name}` };
+    }
+    const peer = window.ChorusUI?.dmPeer ? window.ChorusUI.dmPeer(target, me) : (target.a === me ? target.b : target.b === me ? target.a : "");
+    return {
+      target,
+      label: peer ? `DM · @${peer}` : `DM · @${target.a} ↔ @${target.b}`,
+      navKey: `dm:${target.pairKey}`,
+    };
+  }
+
+  // createTargetLookup indexes a target's retained entries on demand within a
+  // single render pass so parent-reply quotes and #channel#seq links resolve
+  // without flattening or sorting unrelated conversations.
+  function createTargetLookup(view) {
+    const perRender = new Map();
+    return {
+      get(targetName) {
+        if (perRender.has(targetName)) return perRender.get(targetName);
+        let seqMap = null;
+        if (targetName.startsWith("#")) {
+          const ch = (view?.channels || []).find((c) => c.name === targetName);
+          if (ch?.messages?.length) {
+            seqMap = new Map();
+            for (const message of ch.messages) {
+              seqMap.set(message.seq, { target: targetName, message });
+            }
+          }
+        } else if (targetName.startsWith("@")) {
+          const recipient = targetName.slice(1);
+          const ib = (view?.inboxes || []).find((i) => i.recipient === recipient);
+          if (ib?.messages?.length) {
+            seqMap = new Map();
+            for (const message of ib.messages) {
+              seqMap.set(message.seq, { target: targetName, message });
+            }
+          }
+        }
+        perRender.set(targetName, seqMap);
+        return seqMap;
+      },
+    };
+  }
+
+  // targetEntriesForScope collects and orders only the active target's entries:
+  // a single channel or DM touches only its own messages, and All conversations
+  // sorts the matching non-departure feed once.
+  function targetEntriesForScope(state) {
+    const view = state?.view;
+    if (!view) return [];
+    const target = state.selectedTarget;
+    if (!target) return retainedMessages(view);
+    if (target.kind === "workspace") return [];
+    if (target.kind === "conversations") {
+      if (state.overviewGrouped) return [];
+      const filter = state.conversationFilter || "all";
+      const me = filter === "all" ? "" : personHandle(state);
+      const out = [];
+      if (filter === "all" || filter === "channels") {
+        for (const channel of view.channels || []) {
+          if (filter !== "all") {
+            const conv = { kind: "channel", name: channel.name };
+            const group = window.ChorusUI?.conversationGroup
+              ? window.ChorusUI.conversationGroup(conv, me)
+              : "channels";
+            if (group !== filter) continue;
+          }
+          for (const message of channel.messages || []) {
+            if (!message.gone) out.push({ target: channel.name, message });
+          }
+        }
+      }
+      if (filter !== "channels") {
+        for (const inbox of view.inboxes || []) {
+          const recipient = inbox.recipient;
+          const targetAddr = `@${recipient}`;
+          for (const message of inbox.messages || []) {
+            if (message.gone) continue;
+            if (filter !== "all") {
+              const [a, b] = message.sender <= recipient
+                ? [message.sender, recipient]
+                : [recipient, message.sender];
+              const conv = { kind: "dm", pairKey: `${a}↔${b}`, a, b };
+              const group = window.ChorusUI?.conversationGroup
+                ? window.ChorusUI.conversationGroup(conv, me)
+                : (a === me || b === me ? "mine" : "team");
+              if (group !== filter) continue;
+            }
+            out.push({ target: targetAddr, message });
+          }
+        }
+      }
+      return out.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms
+        || a.target.localeCompare(b.target) || a.message.seq - b.message.seq);
+    }
+    if (target.kind === "channel") {
+      const ch = (view.channels || []).find((c) => c.name === target.name);
+      if (!ch?.messages?.length) return [];
+      return ch.messages
+        .map((message) => ({ target: ch.name, message }))
+        .sort(compareEntries);
     }
     if (target.kind === "dm") {
-      return entries.filter((entry) => {
-        if (!entry.target.startsWith("@")) return false;
-        const recipient = entry.target.slice(1);
-        const [a, b] = entry.message.sender <= recipient
-          ? [entry.message.sender, recipient]
-          : [recipient, entry.message.sender];
-        return `${a}↔${b}` === target.pairKey;
-      });
+      const [pairA = "", pairB = ""] = (target.a && target.b)
+        ? [target.a, target.b]
+        : String(target.pairKey || "").split("↔");
+      const out = [];
+      for (const inbox of view.inboxes || []) {
+        const recipient = inbox.recipient;
+        if (recipient !== pairA && recipient !== pairB) continue;
+        const targetAddr = `@${recipient}`;
+        for (const message of inbox.messages || []) {
+          const [a, b] = message.sender <= recipient
+            ? [message.sender, recipient]
+            : [recipient, message.sender];
+          if (`${a}↔${b}` === target.pairKey) {
+            out.push({ target: targetAddr, message });
+          }
+        }
+      }
+      return out.sort(compareEntries);
     }
-    return entries;
+    return retainedMessages(view);
   }
 
-  // matches evaluates the active search query against entry.
+  // Member filtering matches an exact sender and excludes system departures.
+  function matchesMember(message, handle) {
+    return !handle || (!message?.gone && message?.sender === handle);
+  }
+
+  // The stream combines the sender filter with the reader’s text query.
   function matches(entry, state) {
+    if (!matchesMember(entry.message, state.memberFilter)) return false;
     if (!state.searchQuery) return true;
     if (window.ChorusUI?.matchesSearch) {
       return window.ChorusUI.matchesSearch(entry.target, entry.message, state.searchQuery);
@@ -1048,73 +1439,97 @@
       .includes(String(state.searchQuery).toLowerCase());
   }
 
+  // deriveScope computes the active target's ordered entries, filtered visible
+  // rows, and newest visible coordinate once per render so tail tracking, the
+  // unified All timeline, and #message-stream share one derivation.
+  function deriveScope(state) {
+    if (!state?.view) return { targetEntries: [], visible: [], tailKey: "" };
+    const targetEntries = targetEntriesForScope(state);
+    const hasFilter = Boolean(state.memberFilter || state.searchQuery);
+    const visible = hasFilter ? targetEntries.filter((entry) => matches(entry, state)) : targetEntries;
+    const tail = state.selectedTarget && visible.length > 0 ? coordinate(visible[visible.length - 1]) : "";
+    return { targetEntries, visible, tailKey: tail };
+  }
+
   // renderStageHeader updates the single conversation header row, folding the
-  // channel's goal headline into #active-subtitle when pinned.
+  // channel's goal headline into #active-subtitle when pinned and omitting
+  // redundant title text whenever a scope chip right below already names it.
   function renderStageHeader(els, state) {
     const target = state.selectedTarget;
     const channels = state.view.channels || [];
+    const chipShowsScope = Boolean(window.ChorusUI?.hasMultiConversationScope?.())
+      && (target?.kind === "channel" || target?.kind === "dm");
     let title = state.activeSwarm || "Chorus";
+    let accessibleTitle = "";
     let subtitle = "";
     let activeChannel = null;
 
-    if (target?.kind === "channel") {
-      title = target.name;
+    if (target?.kind === "conversations") {
+      const unfilteredAll = state.conversationFilter === "all"
+        && !state.memberFilter
+        && !state.searchQuery
+        && !state.overviewGrouped;
+      title = unfilteredAll ? "All conversations" : "Conversations";
+    } else if (target?.kind === "channel") {
+      title = chipShowsScope ? "Channel" : target.name;
+      accessibleTitle = chipShowsScope ? `Channel ${target.name}` : "";
       activeChannel = channels.find((c) => c.name === target.name) || null;
-      if (activeChannel?.pin) {
+      if (activeChannel?.pin && !state.planOpen) {
         subtitle = cleanPinHeadline(activeChannel.pin.text);
-      } else {
+      } else if (!activeChannel?.pin) {
         subtitle = activeChannel?.topic || "";
       }
     } else if (target?.kind === "dm") {
-      title = `@${target.a} ↔ @${target.b}`;
-      const meLower = personHandle(state).toLowerCase();
-      if (target.a.toLowerCase() !== meLower && target.b.toLowerCase() !== meLower) {
-        subtitle = "Agent-to-agent direct messages";
+      // The dashboard's dmPeer finds the other participant: in Sam ↔ sam,
+      // sam's peer is Sam.
+      const peerHandle = window.ChorusUI?.dmPeer?.(target, personHandle(state)) || "";
+      const dmName = peerHandle ? `@${peerHandle}` : `@${target.a} ↔ @${target.b}`;
+      const dmKind = peerHandle ? "Direct message" : "Team DM";
+      title = chipShowsScope ? dmKind : dmName;
+      accessibleTitle = chipShowsScope ? `${dmKind} ${dmName}` : "";
+      if (!peerHandle) {
+        subtitle = "You are not in this conversation";
       } else {
-        const peerHandle = target.a.toLowerCase() === meLower ? target.b : target.a;
         const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
-        subtitle = peer?.role || peer?.model || "Direct messages";
+        subtitle = peer?.role || peer?.model || "";
       }
     } else {
-      const meLower = personHandle(state).toLowerCase();
+      const me = personHandle(state);
       const liveAgents = (state.view.agents || []).filter(
-        (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
+        (a) => a.model !== "human" && a.handle !== me
       );
       subtitle = liveAgents.length > 0 ? "Ready to start" : "New workspace";
     }
 
-    if (els.titleEl) els.titleEl.textContent = title;
+    if (els.titleEl) {
+      els.titleEl.textContent = title;
+      els.titleEl.title = accessibleTitle || title;
+      if (accessibleTitle) els.titleEl.setAttribute("aria-label", accessibleTitle);
+      else els.titleEl.removeAttribute("aria-label");
+    }
     if (els.subtitleEl) {
       els.subtitleEl.textContent = subtitle;
       els.subtitleEl.classList.toggle("is-plan-summary", Boolean(activeChannel?.pin));
       els.subtitleEl.title = activeChannel?.pin
-        ? `${subtitle} — ${state.planOpen ? "Hide plan" : "View plan"}`
+        ? `${subtitle} — ${state.planOpen ? "Hide plan" : "Show plan"}`
         : subtitle;
       els.subtitleEl.hidden = !subtitle;
     }
 
-    if (els.mapToggleBtn) {
-      const hasMap = Boolean(activeChannel && (activeChannel.messages || []).length >= 2);
-      els.mapToggleBtn.hidden = !hasMap;
-      if (hasMap) {
-        const expanded = !state.mapCollapsed;
-        els.mapToggleBtn.setAttribute("aria-expanded", String(expanded));
-        els.mapToggleBtn.classList.toggle("is-collapsed", !expanded);
-        els.mapToggleBtn.title = expanded ? "Hide activity timeline" : "Show activity timeline";
-      }
-    }
+    syncPaneToggle(els.planToggleBtn, Boolean(activeChannel?.pin), Boolean(state.planOpen), "plan");
+  }
 
-    if (els.planToggleBtn) {
-      if (activeChannel?.pin) {
-        els.planToggleBtn.hidden = false;
-        const open = Boolean(state.planOpen);
-        els.planToggleBtn.setAttribute("aria-expanded", String(open));
-        els.planToggleBtn.classList.toggle("active", open);
-        els.planToggleBtn.textContent = "Plan";
-      } else {
-        els.planToggleBtn.hidden = true;
-      }
-    }
+  // syncPaneToggle shows button, the Timeline or Plan toggle in the stage
+  // header, only while the open conversation has that pane (available), and
+  // states whether the pane is open: aria-expanded, which also draws the
+  // icon's filled pane, and a tooltip naming what a click does, such as
+  // "Hide plan".
+  function syncPaneToggle(button, available, open, pane) {
+    if (!button) return;
+    button.hidden = !available;
+    if (!available) return;
+    button.setAttribute("aria-expanded", String(open));
+    button.title = `${open ? "Hide" : "Show"} ${pane}`;
   }
 
   // MIN_MAP_TURN_STEP_PX is the minimum horizontal distance between adjacent
@@ -1122,20 +1537,14 @@
   // distinct and horizontally scrollable across hundreds of turns.
   const MIN_MAP_TURN_STEP_PX = 28;
 
+  // MAP_FOLLOW_MARGIN_PX is the room the timeline keeps between its edge
+  // and the dots of the messages the stream shows when it follows the stream.
+  const MAP_FOLLOW_MARGIN_PX = 28;
+
   // calendarDayKey formats a millisecond timestamp into a local YYYY-M-D bucket.
   function calendarDayKey(milliseconds) {
     const d = new Date(Number(milliseconds) || 0);
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  }
-
-  // shortDateClock formats a millisecond timestamp with local month, day, and HH:MM.
-  function shortDateClock(milliseconds) {
-    return new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(Number(milliseconds) || 0);
   }
 
   // estimateTickBounds computes the horizontal [left, right] pixel interval and
@@ -1159,14 +1568,16 @@
   // selectTimelineTicks chooses non-overlapping timestamp markers across the
   // SVG discussion map's horizontal plot using rendered label-width bounds,
   // formatting calendar transitions when a channel spans multiple days.
-  function selectTimelineTicks(msgs, xOf, svgWidth, overflows = false) {
-    if (msgs.length === 0) return [];
-    const firstDay = calendarDayKey(msgs[0].sent_at_ms);
-    const lastDay = calendarDayKey(msgs.at(-1).sent_at_ms);
+  function selectTimelineTicks(turns, xOf, svgWidth, overflows, includeSource) {
+    const firstTime = turns[0].message.sent_at_ms;
+    const lastTime = turns.at(-1).message.sent_at_ms;
+    const firstDay = calendarDayKey(firstTime);
+    const lastDay = calendarDayKey(lastTime);
     const multiDay = firstDay !== lastDay;
     const minGapPx = multiDay ? 148 : 112;
+    const reference = ({ target, message }) => includeSource ? `${target} #${message.seq}` : `#${message.seq}`;
 
-    const firstLabel = multiDay ? shortDateClock(msgs[0].sent_at_ms) : clock(msgs[0].sent_at_ms);
+    const firstLabel = multiDay ? shortDateClock(firstTime) : clock(firstTime);
     const firstBounds = estimateTickBounds(xOf(0), firstLabel, "start", svgWidth);
     const ticks = [{
       idx: 0,
@@ -1177,31 +1588,32 @@
       anchor: "start",
       ...firstBounds,
     }];
-    if (msgs.length === 1) return ticks;
+    if (turns.length === 1) return ticks;
 
-    const endIdx = msgs.length - 1;
+    const endIdx = turns.length - 1;
     const endCx = xOf(endIdx);
-    const endDay = calendarDayKey(msgs[endIdx].sent_at_ms);
+    const endDay = lastDay;
 
     for (let idx = 1; idx < endIdx; idx++) {
       const cx = xOf(idx);
       const prev = ticks.at(-1);
       if (cx - prev.cx < minGapPx) continue;
-      const dKey = calendarDayKey(msgs[idx].sent_at_ms);
+      const time = turns[idx].message.sent_at_ms;
+      const dKey = calendarDayKey(time);
       const baseLabel = (multiDay && dKey !== prev.day)
-        ? shortDateClock(msgs[idx].sent_at_ms)
-        : clock(msgs[idx].sent_at_ms);
+        ? shortDateClock(time)
+        : clock(time);
       const sameMinute = baseLabel === prev.baseLabel || baseLabel === prev.label;
       if (sameMinute && (!overflows || cx - prev.cx < 260)) continue;
-      const candLabel = sameMinute ? `#${msgs[idx].seq} · ${baseLabel}` : baseLabel;
+      const candLabel = sameMinute ? `${reference(turns[idx])} · ${baseLabel}` : baseLabel;
       const candBounds = estimateTickBounds(cx, candLabel, "middle", svgWidth);
       if (candBounds.left < prev.right + 20) continue;
 
       const tentativeEndBase = (multiDay && endDay !== dKey)
-        ? shortDateClock(msgs[endIdx].sent_at_ms)
-        : clock(msgs[endIdx].sent_at_ms);
+        ? shortDateClock(lastTime)
+        : clock(lastTime);
       const tentativeEndLabel = tentativeEndBase === baseLabel
-        ? `#${msgs[endIdx].seq} · ${tentativeEndBase}`
+        ? `${reference(turns[endIdx])} · ${tentativeEndBase}`
         : tentativeEndBase;
       const tentativeEndBounds = estimateTickBounds(endCx, tentativeEndLabel, "end", svgWidth);
       if (candBounds.right > tentativeEndBounds.left - 20) continue;
@@ -1219,10 +1631,10 @@
 
     const prev = ticks.at(-1);
     const endBase = (multiDay && endDay !== prev.day)
-      ? shortDateClock(msgs[endIdx].sent_at_ms)
-      : clock(msgs[endIdx].sent_at_ms);
+      ? shortDateClock(lastTime)
+      : clock(lastTime);
     const endLabel = (endBase === prev.baseLabel || endBase === prev.label)
-      ? `#${msgs[endIdx].seq} · ${endBase}`
+      ? `${reference(turns[endIdx])} · ${endBase}`
       : endBase;
     const endBounds = estimateTickBounds(endCx, endLabel, "end", svgWidth);
     if (endBounds.left >= prev.right + 16) {
@@ -1302,8 +1714,12 @@
       suppressClick = false;
       if (event.pointerType !== "mouse" || event.button !== 0 || event.ctrlKey
         || !mapEl.classList.contains("is-scrollable")) return;
-      if (event.target === scroller
-        && event.clientY >= scroller.getBoundingClientRect().top + scroller.clientHeight) return;
+      if (obsEntry.railEl.contains(event.target)) return;
+      if (event.target === scroller) {
+        const box = scroller.getBoundingClientRect();
+        if (event.clientY >= box.top + scroller.clientHeight
+          || event.clientX >= box.left + scroller.clientWidth) return;
+      }
 
       // Listen beyond the plot from pointerdown. Capture only after the gesture
       // becomes a drag so the browser can still deliver a plain click to a dot.
@@ -1415,27 +1831,139 @@
     idleTimer = setTimeout(settle, 120);
   }
 
-  // renderDiscussionMap plots the channel's retained messages and shows rows
-  // for the senders whose dots are within the scroll window. The plot and
-  // timestamps retain their horizontal positions as visible rows change.
-  function renderDiscussionMap(mapEl, state, actions, unansweredKeys, opts = {}) {
+  // discussionTurns keeps the source address of every plotted message. Both
+  // directions of a DM go in the same conversation, but @sam:1 and @bot:1
+  // still name different messages.
+  function discussionTurns(state, channel) {
+    const turns = [];
+    const selected = state.selectedTarget;
+    const overview = selected?.kind === "conversations";
+    const filter = state.conversationFilter;
+    const me = overview ? personHandle(state) : "";
+
+    function addConversation(conversation, messages, pinSeq) {
+      if (overview && filter !== "all" && window.ChorusUI.conversationGroup(conversation, me) !== filter) return;
+      for (const message of messages || []) {
+        // A departure notice does not stand for a message someone sent.
+        if (message.gone) continue;
+        const target = conversation.kind === "channel" ? conversation.name : message.target;
+        const turn = { target, message, key: `${target}:${message.seq}`, isPin: message.seq === pinSeq };
+        if ((!overview && !state.memberFilter) || matches(turn, state)) turns.push(turn);
+      }
+    }
+
+    if (channel) {
+      addConversation(selected, channel.messages, channel.pin?.seq);
+      return turns;
+    }
+    if (overview) {
+      for (const ch of state.view.channels || []) {
+        addConversation({ kind: "channel", name: ch.name }, ch.messages, ch.pin?.seq);
+      }
+    }
+    for (const { a, b, pairKey, messages } of state.pairedDMs || []) {
+      if (overview || (selected?.kind === "dm" && selected.pairKey === pairKey)) {
+        addConversation({ kind: "dm", a, b, pairKey }, messages);
+      }
+    }
+    return turns;
+  }
+
+  // discussionConnections uses channel sequence numbers for explicit replies.
+  // A mention can link the addressed author's next turn in the same retained
+  // channel. Reading the unfiltered channel prevents filters from making two
+  // messages appear consecutive. DM reply numbers cannot identify a parent.
+  function discussionConnections(turns, idxByKey, channels) {
+    const connections = new Map();
+    turns.forEach(({ target, message }, index) => {
+      if (!target.startsWith("#") || !message.reply_to || message.reply_to >= message.seq) return;
+      const parent = idxByKey.get(`${target}:${message.reply_to}`);
+      if (parent !== undefined) connections.set(index, { parent, inferred: false });
+    });
+    for (const channel of channels) {
+      let previous;
+      let lastSequence = 0;
+      for (const message of channel.messages || []) {
+        if (message.seq !== lastSequence + 1) previous = undefined;
+        lastSequence = message.seq;
+        if (message.gone) continue;
+
+        const before = previous;
+        previous = message;
+        if (!before || message.reply_to || message.seq === channel.pin?.seq || before.sender === message.sender) continue;
+        const parent = idxByKey.get(`${channel.name}:${before.seq}`);
+        const child = idxByKey.get(`${channel.name}:${message.seq}`);
+        if (parent !== undefined && child !== undefined && mentionsHandle(before, message.sender)) {
+          connections.set(child, { parent, inferred: true });
+        }
+      }
+    }
+    return connections;
+  }
+
+  // resizeMapKeepingStream leaves the live stream glide to its resize
+  // observer. A reader scrolled back keeps the message they were looking at.
+  function resizeMapKeepingStream(entry, resize) {
+    if (entry.state.pinnedToBottom) resize();
+    else keepStreamBottom(document.getElementById("message-stream"), resize);
+  }
+
+  // measureMapScrollbar accounts for the space under the axis on browsers
+  // with classic scrollbars. Overlay scrollbars consume no layout space.
+  function measureMapScrollbar(entry) {
+    const scroller = entry.scrollerEl;
+    const height = `${(scroller.offsetHeight ?? scroller.clientHeight) - scroller.clientHeight}px`;
+    const previousHeight = scroller.style.getPropertyValue?.("--map-scrollbar-height") || "0px";
+    if (previousHeight !== height) {
+      resizeMapKeepingStream(entry, () => scroller.style.setProperty("--map-scrollbar-height", height));
+    }
+  }
+
+  // mapTopLane reads the row at the top of the scrolled timeline before it
+  // is redrawn. A timeline at its start continues to show the first row.
+  function mapTopLane(entry, scrollTop = entry.scrollerEl.scrollTop) {
+    if (scrollTop <= 0) return undefined;
+    const pitch = Number(entry.scrollerEl.dataset.laneHeight);
+    return entry.railEl.querySelector(".map-row-targets")?.children[Math.round(scrollTop / pitch)]?.dataset.handle;
+  }
+
+  // renderDiscussionMap plots the retained messages for the open conversation
+  // or overview. Senders enter and leave the visible rows as the reader pans,
+  // while the plot and timestamps keep their horizontal positions.
+  function renderDiscussionMap(mapEl, toggle, state, actions, unansweredKeys, opts = {}) {
     if (!mapEl) return;
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : null;
-    // A departure line (message.gone) is Chorus reporting that a member is
-    // gone, not a turn in the discussion, so it gets no dot, lane or arc.
-    const msgs = channel ? (channel.messages || []).filter((m) => !m.gone) : [];
+    const reuseScopeTurns = Boolean(
+      opts.scope && state.selectedTarget?.kind === "conversations" && !state.overviewGrouped
+    );
+    let turns;
+    if (reuseScopeTurns) {
+      const activePins = new Map();
+      for (const ch of state.view?.channels || []) {
+        if (ch.pin?.seq) activePins.set(ch.name, ch.pin.seq);
+      }
+      turns = opts.scope.visible.map(({ target, message }) => ({
+        target,
+        message,
+        key: `${target}:${message.seq}`,
+        isPin: target.startsWith("#") && activePins.get(target) === message.seq,
+      }));
+    } else {
+      turns = discussionTurns(state, channel);
+    }
+    const available = turns.length >= 2 || (turns.length === 1 &&
+      (Boolean(state.memberFilter) || state.selectedTarget?.kind === "conversations"));
+    syncPaneToggle(toggle, available, !state.mapCollapsed, "timeline");
     const existing = mapResizeState.get(mapEl);
-    if (!channel || msgs.length < 2) {
+    if (!available) {
       if (existing) {
         existing.cancelDrag();
-        existing.closeToken += 1;
         existing.lastMapSig = "";
         existing.lastRenderSig = "";
         existing.syncWindow = null;
       }
-      mapEl.removeAttribute("data-closing");
       mapEl.hidden = true;
       mapEl.inert = false;
       mapEl.classList.remove("is-scrollable", "has-earlier", "has-later");
@@ -1447,28 +1975,39 @@
     if (!obsEntry) {
       const frameEl = element("div", "map-frame");
       frameEl.setAttribute("dir", "ltr");
+      // One scroller moves the lanes in both directions under a capped
+      // height. The participant labels (rail) keep to its start edge and the
+      // time axis to its bottom edge with sticky positioning, so they move
+      // with the plot in the same frame instead of following scroll events.
       const railEl = element("div", "map-rail");
-      const scrollerEl = element("div", "map-scroller scroller");
-      frameEl.append(railEl, element("div", "map-viewport", scrollerEl));
+      const plotEl = element("div", "map-plot");
+      const axisEl = element("div", "map-axis");
+      const scrollerEl = element("div", "map-scroller scroller", railEl, plotEl, element("div", "map-corner"), axisEl);
+      const connectionHintEl = element("div", "map-connection-hint");
+      connectionHintEl.hidden = true;
+      connectionHintEl.setAttribute("aria-hidden", "true");
+      frameEl.append(element("div", "map-viewport", scrollerEl), connectionHintEl);
       obsEntry = {
         state,
         actions,
         unansweredKeys,
         frameEl,
         railEl,
+        plotEl,
+        axisEl,
+        connectionHintEl,
         scrollerEl,
         syncWindow: null,
         lastWidth: 0,
         rafId: 0,
-        waitingPlanAnim: false,
-        closeToken: 0,
         wasCollapsed: false,
         savedScrollLeft: 0,
+        savedScrollTop: 0,
         pinnedRight: true,
-        rovingSeq: 0,
+        rovingKey: "",
         lastMapSig: "",
         lastRenderSig: "",
-        lastTailSeq: 0,
+        lastTailKey: "",
         smoothLeftActive: false,
         smoothLeftToken: 0,
         lastScrollLeft: 0,
@@ -1482,10 +2021,13 @@
         // Let the browser handle horizontal gestures over the plot. Route a
         // mouse wheel or a gesture over the fixed labels to the same plot.
         const mode = ev.deltaMode;
-        if (scrollerEl.contains(ev.target) && ev.deltaX) {
+        if (plotEl.contains(ev.target) && ev.deltaX) {
           if (ev.deltaX < 0) cancelSmoothMapScroll(obsEntry);
           return;
         }
+        // While the lanes overflow the capped height, a vertical wheel scrolls
+        // them natively instead of panning the time axis.
+        if (!ev.deltaX && scrollerEl.scrollHeight > scrollerEl.clientHeight + 1) return;
         if (!ev.cancelable) return;
         const step = mode === 1 ? MIN_MAP_TURN_STEP_PX : mode === 2 ? scrollerEl.clientWidth : 1;
         const maxLeft = mapScrollLimit(scrollerEl);
@@ -1530,9 +2072,14 @@
         const flushMeasuredResize = () => {
           const cur = mapResizeState.get(mapEl);
           if (!cur || mapEl.hidden || cur.state?.mapCollapsed) return;
+          measureMapScrollbar(cur);
           const w = Math.round(mapEl.clientWidth || 0);
           if (w > 0 && w !== cur.lastWidth) {
-            renderDiscussionMap(mapEl, cur.state, cur.actions, cur.unansweredKeys);
+            // A redraw at a new width can show a different number of lanes,
+            // so the stream below keeps its messages where they were.
+            keepStreamBottom(document.getElementById("message-stream"), () => {
+              renderDiscussionMap(mapEl, toggle, cur.state, cur.actions, cur.unansweredKeys);
+            });
             if (cur.state?.pinnedToBottom) {
               const scroller = document.getElementById("message-stream");
               if (scroller) {
@@ -1545,38 +2092,18 @@
             }
           }
         };
+        // The Plan pane takes or frees its width at once, so one resize
+        // follows each toggle and the timeline redraws on the next frame.
         const ro = new ResizeObserver(() => {
           const cur = mapResizeState.get(mapEl);
           if (!cur || mapEl.hidden || cur.state?.mapCollapsed || cur.rafId) return;
-          const planPane = document.getElementById("plan-pane");
-          const planAnims = (planPane && !planPane.classList.contains("is-resizing") && planPane.getAnimations?.({ subtree: true })) || [];
-          const planAnimating = Boolean(
-            planPane
-            && !planPane.classList.contains("is-resizing")
-            && (planPane.getAttribute("data-closing") !== null || planAnims.length > 0)
-          );
-          if (planAnimating) {
-            if (cur.waitingPlanAnim) return;
-            cur.waitingPlanAnim = true;
-            let timer = 0;
-            void Promise.race([
-              Promise.allSettled(planAnims.map((a) => a.finished)),
-              new Promise((resolve) => {
-                timer = setTimeout(resolve, 200);
-              }),
-            ]).finally(() => {
-              if (timer) clearTimeout(timer);
-              cur.waitingPlanAnim = false;
-              flushMeasuredResize();
-            });
-            return;
-          }
           cur.rafId = schedule(() => {
             cur.rafId = 0;
             flushMeasuredResize();
           });
         });
         ro.observe(mapEl);
+        ro.observe(scrollerEl);
       }
     } else {
       obsEntry.state = state;
@@ -1588,44 +2115,27 @@
       obsEntry.cancelDrag();
       if (!obsEntry.wasCollapsed) {
         obsEntry.savedScrollLeft = obsEntry.scrollerEl.scrollLeft || 0;
+        obsEntry.savedScrollTop = obsEntry.scrollerEl.scrollTop || 0;
         obsEntry.wasCollapsed = true;
       }
+      // Closing frees the space at once; only opening animates.
       mapEl.inert = true;
-      if (mapEl.hidden || mapEl.getAttribute("data-closing") !== null) {
-        return;
-      }
-      mapEl.setAttribute("data-closing", "");
-      const animations = typeof mapEl.getAnimations === "function" ? mapEl.getAnimations({ subtree: true }) : [];
-      if (animations.length === 0) {
-        mapEl.removeAttribute("data-closing");
-        mapEl.hidden = true;
-        return;
-      }
-      const token = ++obsEntry.closeToken;
-      let fallbackTimer = 0;
-      void Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((resolve) => {
-          fallbackTimer = setTimeout(resolve, 260);
-        }),
-      ]).finally(() => {
-        if (fallbackTimer) clearTimeout(fallbackTimer);
-      }).then(() => {
-        if (obsEntry.closeToken === token && mapEl.getAttribute("data-closing") !== null) {
-          mapEl.removeAttribute("data-closing");
-          mapEl.hidden = true;
-        }
-      });
+      mapEl.hidden = true;
       return;
     }
 
     const restoredFromCollapse = obsEntry.wasCollapsed;
     obsEntry.wasCollapsed = false;
-    obsEntry.closeToken += 1;
-    mapEl.removeAttribute("data-closing");
     mapEl.hidden = false;
     mapEl.inert = false;
 
+    // A channel keeps its stream order, and All conversations feed turns arrive
+    // pre-ordered from deriveScope. When un-ordered messages come from different
+    // numbered streams, order by time and break ties by exact source.
+    if (!channel && !reuseScopeTurns) {
+      turns.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms
+        || a.target.localeCompare(b.target) || a.message.seq - b.message.seq);
+    }
     const laneMap = new Map();
     const regByHandle = new Map((state.view?.agents || []).map((a) => [a.handle, a]));
     const ensureLane = (handle, humanHint = false, modelHint = "") => {
@@ -1641,12 +2151,15 @@
       laneMap.set(handle, { handle, isHuman, model });
     };
 
-    for (const m of msgs) {
-      if (isFromHumanMessage(m)) ensureLane(m.sender, true, m.model);
+    for (const { message } of turns) {
+      if (isFromHumanMessage(message)) ensureLane(message.sender, true, message.model);
     }
-    for (const m of msgs) {
-      ensureLane(m.sender, isFromHumanMessage(m), m.model);
+    for (const { message } of turns) {
+      ensureLane(message.sender, isFromHumanMessage(message), message.model);
     }
+    // Inbox targets name the recipient even when that person has not posted.
+    const directRecipients = turns.map(({ target }) => target.startsWith("@") ? target.slice(1) : "");
+    for (const recipient of directRecipients) ensureLane(recipient);
     const lanes = [...laneMap.values()];
 
     if (obsEntry.frameEl.parentElement !== mapEl) {
@@ -1658,64 +2171,68 @@
     obsEntry.lastWidth = measuredW || width;
     const compact = width < 520;
     const padX = compact ? 10 : 20;
-    const labelW = compact ? 96 : 132;
+    const { labelW, shownHandles } = laneLabelLayout(lanes.map((lane) => lane.handle), padX, width, compact);
     // Compute availPlotW deterministically from mapEl width minus .map-frame's
-    // 2px inline border and .map-rail's fixed SVG width + 1px inline-end border
-    // so initial pre-mount renders never overestimate .map-scroller width.
-    const availPlotW = Math.max(160, width - labelW - 3);
+    // 2px inline border, .map-rail's fixed SVG width + 1px inline-end border,
+    // and the space a classic vertical scrollbar keeps (none for overlay
+    // scrollbars), so initial pre-mount renders never overestimate the plot.
+    const scrollbarW = Math.max(0, (obsEntry.scrollerEl.offsetWidth || 0) - (obsEntry.scrollerEl.clientWidth || 0));
+    const availPlotW = Math.max(160, width - labelW - 3 - scrollbarW);
     const innerPadX = 18;
     const naturalSpan = Math.max(60, availPlotW - innerPadX * 2);
-    const neededSpan = msgs.length > 1 ? (msgs.length - 1) * MIN_MAP_TURN_STEP_PX : 0;
+    const neededSpan = (turns.length - 1) * MIN_MAP_TURN_STEP_PX;
     const plotSpan = Math.max(naturalSpan, neededSpan);
     const svgWidth = plotSpan + innerPadX * 2;
     const overflows = svgWidth > availPlotW + 1;
 
-    const turnStep = plotSpan / (msgs.length - 1);
+    const turnStep = plotSpan / Math.max(1, turns.length - 1);
     const xOf = (idx) => innerPadX + idx * turnStep;
 
-    const idxBySeq = new Map();
-    msgs.forEach((m, idx) => idxBySeq.set(m.seq, idx));
+    const idxByKey = new Map(turns.map((turn, idx) => [turn.key, idx]));
 
-    const nextMapSig = `${state.activeSwarm}:${channel.name}`;
+    const selected = state.selectedTarget;
+    const overview = selected.kind === "conversations";
+    const filter = overview ? state.conversationFilter : "";
+    const nextMapSig = `${state.activeSwarm}:${targetKey(selected)}:${filter}`;
     const switchedMap = obsEntry.lastMapSig !== nextMapSig;
     if (switchedMap) {
       obsEntry.cancelDrag();
-      obsEntry.rovingSeq = 0;
+      obsEntry.rovingKey = "";
+      obsEntry.viewSeqs = undefined;
     }
 
-    let activeDotIdx = msgs.length - 1;
-    if (state.selectedMessage?.target === channel.name && idxBySeq.has(state.selectedMessage.seq)) {
-      activeDotIdx = idxBySeq.get(state.selectedMessage.seq);
-      obsEntry.rovingSeq = state.selectedMessage.seq;
-    } else if (obsEntry.rovingSeq && idxBySeq.has(obsEntry.rovingSeq)) {
-      activeDotIdx = idxBySeq.get(obsEntry.rovingSeq);
-    }
+    const key = state.selectedMessage ? `${state.selectedMessage.target}:${state.selectedMessage.seq}` : "";
+    const selectedKey = idxByKey.has(key) ? key : "";
+    if (selectedKey) obsEntry.rovingKey = selectedKey;
+    const activeDotIdx = idxByKey.get(obsEntry.rovingKey) ?? turns.length - 1;
 
-    const selectedSeq = state.selectedMessage?.target === channel.name ? state.selectedMessage.seq : 0;
     const lanesSig = lanes.map((l) => {
       const id = window.ChorusUI?.resolveIdentity?.(l.handle, l.model, l.isHuman);
       return `${l.handle}:${l.isHuman ? 1 : 0}:${id?.provider || ""}:${id?.iconUrl || ""}`;
     }).join(",");
-    const msgsSig = msgs.map((m) =>
-      `${m.seq}:${m.sender}:${m.reply_to || 0}:${m.sent_at_ms}:${unansweredKeys.has(`${channel.name}:${m.seq}`) ? 1 : 0}:${(m.text || "").length}`
+    const msgsSig = turns.map(({ key, message, isPin }) =>
+      `${key}:${message.sender}:${message.reply_to || 0}:${message.sent_at_ms}:${unansweredKeys.has(key) ? 1 : 0}:${isPin ? 1 : 0}:${(message.text || "").length}`
     ).join(";");
     const nextRenderSig = [
       nextMapSig,
       svgWidth,
       compact ? 1 : 0,
       overflows ? 1 : 0,
-      channel.pin?.seq || 0,
-      channel.pin?.text || "",
       state.searchQuery || "",
-      selectedSeq,
+      selectedKey,
       lanesSig,
       msgsSig,
+      state.memberFilter || "",
     ].join("\u0001");
 
-    if (obsEntry.lastRenderSig !== nextRenderSig || (obsEntry.scrollerEl.children?.length || 0) === 0) {
+    if (obsEntry.lastRenderSig !== nextRenderSig || (obsEntry.plotEl.children?.length || 0) === 0) {
       const laneH = compact ? 25 : 26;
-      const padTop = 8;
-      const timelineH = 20;
+      const axisHeight = 19;
+      const redrawAnchor = switchedMap ? undefined : mapTopLane(obsEntry,
+        restoredFromCollapse ? obsEntry.savedScrollTop : obsEntry.scrollerEl.scrollTop);
+      obsEntry.scrollerEl.dataset.laneHeight = String(laneH);
+      obsEntry.scrollerEl.style?.setProperty?.("--map-lane-height", `${laneH}px`);
+      obsEntry.scrollerEl.style?.setProperty?.("--map-axis-height", `${axisHeight}px`);
 
       const railSvg = svgNode("svg", {
         class: "map-rail-svg",
@@ -1730,6 +2247,8 @@
       railSvg.appendChild(defs);
       const railActors = svgNode("g", { "clip-path": `url(#${clipId})` });
       railSvg.appendChild(railActors);
+      const rowTargets = element("div", "map-row-targets");
+      rowTargets.setAttribute("aria-hidden", "true");
 
       const plotSvg = svgNode("svg", {
         class: "map-svg",
@@ -1737,9 +2256,22 @@
       });
       const lines = svgNode("g");
       const arcs = svgNode("g");
-      const turns = svgNode("g");
-      const axis = svgNode("g");
-      plotSvg.append(lines, arcs, turns, axis);
+      const turnDots = svgNode("g");
+      const axisSvg = svgNode("svg", {
+        class: "map-axis-svg",
+        width: String(svgWidth),
+        height: String(axisHeight),
+        viewBox: `0 0 ${svgWidth} ${axisHeight}`,
+      });
+      const axis = svgNode("g", { transform: "translate(0 1)" });
+      axisSvg.appendChild(axis);
+      // The band sits behind the lane lines and the ring above the dots;
+      // neither takes clicks. placeViewMarks positions both.
+      const viewBand = svgNode("rect", { class: "map-view-band", rx: "7" });
+      const viewRing = svgNode("circle", { class: "map-view-ring", r: "8.5", cx: "0", cy: "0" });
+      viewBand.setAttribute("aria-hidden", "true");
+      viewRing.setAttribute("aria-hidden", "true");
+      plotSvg.append(viewBand, lines, arcs, turnDots, viewRing);
 
       // The label and guide share a row position. Dots keep their chronological
       // DOM order and move to that same position when they enter the window.
@@ -1757,7 +2289,8 @@
           class: "map-lane-actor",
           role: "button",
           tabindex: "0",
-          "aria-label": `Participant @${lane.handle}`,
+          "aria-label": `Messages from @${lane.handle}`,
+          "aria-pressed": String(state.memberFilter === lane.handle),
         });
         actorG.dataset.focusKey = `map-lane:${lane.handle}`;
         actorG.appendChild(svgNode("rect", {
@@ -1799,68 +2332,97 @@
           y: "4",
           fill: lane.isHuman ? color : "var(--text-secondary)",
         });
-        labelText.textContent = `@${lane.handle}`;
+        labelText.textContent = `@${shownHandles.get(lane.handle)}`;
         actorG.appendChild(labelText);
+        const fullHandle = svgNode("title");
+        fullHandle.textContent = `@${lane.handle}`;
+        actorG.appendChild(fullHandle);
 
-        const onInspect = (ev) => {
+        const selectMember = (ev) => {
           ev.stopPropagation();
-          obsEntry.actions?.inspectAgent?.(lane.handle, actorG);
+          obsEntry.actions?.selectMember?.(lane.handle, actorG);
         };
-        actorG.addEventListener("click", onInspect);
+        actorG.addEventListener("click", selectMember);
         actorG.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
-            onInspect(ev);
+            selectMember(ev);
           }
         });
+        obsEntry.actions?.bindMemberPreview?.(lane.handle, actorG);
         rows.set(lane.handle, { line, actor: actorG });
         railActors.appendChild(actorG);
         lines.appendChild(line);
       }
 
-      // Smooth S-curves connecting each reply (or direct @mention handoff) to its parent turn.
-      const replyPaths = [];
-      msgs.forEach((m, idx) => {
-        let parentIdx = m.reply_to ? idxBySeq.get(m.reply_to) : undefined;
-        if (parentIdx === undefined && idx > 0 && !(channel.pin && channel.pin.seq === m.seq)) {
-          const prev = msgs[idx - 1];
-          if (prev.sender !== m.sender && window.ChorusUI?.mentionsHandle?.(prev, m.sender)) {
-            parentIdx = idx - 1;
-          }
-        }
-        if (parentIdx === undefined || parentIdx === idx) return;
-        const parent = msgs[parentIdx];
-        const xa = xOf(parentIdx);
-        const xb = xOf(idx);
-        const dimmed = Boolean(state.searchQuery)
-          && (!matches({ target: channel.name, message: parent }, state)
-            || !matches({ target: channel.name, message: m }, state));
-        const path = svgNode("path", {
+      const connectionChannels = channel ? [channel]
+        : overview && (filter === "all" || filter === "channels") ? state.view.channels || [] : [];
+      const connections = discussionConnections(turns, idxByKey, connectionChannels);
+      for (const [idx, connection] of connections) {
+        const turn = turns[idx];
+        const m = turn.message;
+        const parent = turns[connection.parent];
+        const dimmed = !overview && (!matches(parent, state) || !matches(turn, state));
+        connection.path = svgNode("path", {
           class: `map-arc${dimmed ? " is-dim" : ""}`,
           stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
         });
-        replyPaths.push({ path, from: parent.sender, to: m.sender, xa, xb });
-        arcs.appendChild(path);
-      });
+        if (connection.inferred) connection.path.setAttribute("stroke-dasharray", "4 3");
+        arcs.appendChild(connection.path);
+      }
+
+      // Keyboard focus shows one hint without shifting the timeline. Native
+      // SVG titles give pointer users the same description on hover.
+      let focusedLink;
+      const showConnectionHint = () => {
+        const hint = obsEntry.connectionHintEl;
+        hint.hidden = !focusedLink || focusedLink.dot.getAttribute("hidden") === "";
+        hint.textContent = hint.hidden ? "" : focusedLink.text;
+      };
+      showConnectionHint();
 
       // Message dots (roving tabindex keeps the map a single Tab stop while
       // Left/Right/Home/End move across hundreds of turns; Enter/click reveals).
       const dotEls = [];
+      const deliveryPaths = new Map();
       let rovingIdx = activeDotIdx;
-      msgs.forEach((m, idx) => {
+      turns.forEach((turn, idx) => {
+        const { target, message: m, key: coord, isPin } = turn;
         const cx = xOf(idx);
-        const coord = `${channel.name}:${m.seq}`;
-        const isSel = state.selectedMessage?.target === channel.name && state.selectedMessage.seq === m.seq;
+        const isSel = coord === selectedKey;
         const isPendingQ = unansweredKeys.has(coord);
-        const isPin = channel.pin?.seq === m.seq;
-        const dimmed = Boolean(state.searchQuery) && !matches({ target: channel.name, message: m }, state);
+        const dimmed = !overview && !matches(turn, state);
         const color = mapColorVar(m.sender, isFromHumanMessage(m));
+        const source = channel ? "" : target.startsWith("#") ? ` in ${target}` : ` to ${target}`;
+        const time = clock(m.sent_at_ms);
+        const preview = isPin ? cleanPinHeadline(m.text) : stripInlineMarkdown(m.text).slice(0, 120);
+        const connection = connections.get(idx);
+        const origin = connection ? turns[connection.parent].message.sender : "";
+        const recipient = directRecipients[idx];
+        let description = "";
+        if (recipient && recipient !== m.sender) {
+          // Use the envelope, including on messages with reply_to. That field
+          // is unrelated to the delivery shown at this message's time.
+          const path = svgNode("path", {
+            class: `map-dm-delivery${dimmed ? " is-dim" : ""}`,
+            "aria-hidden": "true",
+            hidden: "",
+          });
+          deliveryPaths.set(idx, path);
+          arcs.appendChild(path);
+          description = `Arrow: @${m.sender} sent a direct message to @${recipient}.`;
+        } else if (connection) {
+          description = connection.inferred
+            ? `Dashed line: @${origin} mentioned @${m.sender} in the previous channel message.`
+            : `Solid line: reply to @${origin}.`;
+        }
 
+        const label = `#${m.seq} @${m.sender}${source} (${time}): ${preview.slice(0, 80)}`;
         const dot = svgNode("g", {
           class: `map-dot${dimmed ? " is-dim" : ""}`,
           role: "button",
           tabindex: idx === activeDotIdx ? "0" : "-1",
-          "aria-label": `#${m.seq} @${m.sender} (${clock(m.sent_at_ms)}): ${stripInlineMarkdown(m.text).slice(0, 80)}`,
+          "aria-label": description ? `${label} ${description}` : label,
         });
         dot.dataset.focusKey = `map-dot:${coord}`;
         if (isPendingQ || isSel) {
@@ -1885,22 +2447,47 @@
           "stroke-width": isPin ? "2.2" : "1.5",
         }));
         const tooltip = svgNode("title");
-        tooltip.textContent = isPin
-          ? `#${m.seq} · Pinned plan by @${m.sender} (${clock(m.sent_at_ms)}) — ${cleanPinHeadline(m.text)}`
-          : `#${m.seq} · @${m.sender} (${clock(m.sent_at_ms)}) — ${stripInlineMarkdown(m.text).slice(0, 120)}`;
+        const title = isPin
+          ? `#${m.seq} · Pinned plan by @${m.sender}${source} (${time}) — ${preview}`
+          : `#${m.seq} · @${m.sender}${source} (${time}) — ${preview}`;
+        tooltip.textContent = description ? `${title}\n${description}` : title;
         dot.appendChild(tooltip);
+
+        if (description) {
+          const link = { dot, text: description };
+          if (connection) {
+            connection.describe = (parentOffscreen) => {
+              const text = parentOffscreen ? `${description} The original message is outside the time window.` : description;
+              if (link.text === text) return;
+              link.text = text;
+              dot.setAttribute("aria-label", `${label} ${text}`);
+              tooltip.textContent = `${title}\n${text}`;
+            };
+          }
+          dot.addEventListener("focus", () => { focusedLink = link; showConnectionHint(); });
+          dot.addEventListener("blur", () => { focusedLink = undefined; showConnectionHint(); });
+        }
 
         const activate = (ev) => {
           ev.stopPropagation();
-          obsEntry.rovingSeq = m.seq;
-          if (isPin) {
+          obsEntry.rovingKey = coord;
+          if (isPin && channel) {
             obsEntry.actions?.togglePlan?.(true, { viaKeyboard: ev?.type === "keydown" || ev?.detail === 0 });
+          } else if (obsEntry.actions?.jumpToMessage) {
+            obsEntry.actions.jumpToMessage(target, m.seq);
           } else {
-            obsEntry.actions?.revealMessage?.(channel.name, m.seq);
+            obsEntry.actions?.revealMessage?.(target, m.seq);
           }
         };
         dot.addEventListener("click", activate);
         dot.addEventListener("keydown", (ev) => {
+          if (ev.key === "Escape" && focusedLink) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            focusedLink = undefined;
+            showConnectionHint();
+            return;
+          }
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
             activate(ev);
@@ -1911,9 +2498,9 @@
             ev.stopPropagation();
             let nextIdx = idx;
             if (ev.key === "ArrowLeft") nextIdx = Math.max(0, idx - 1);
-            else if (ev.key === "ArrowRight") nextIdx = Math.min(msgs.length - 1, idx + 1);
+            else if (ev.key === "ArrowRight") nextIdx = Math.min(turns.length - 1, idx + 1);
             else if (ev.key === "Home") nextIdx = 0;
-            else if (ev.key === "End") nextIdx = msgs.length - 1;
+            else if (ev.key === "End") nextIdx = turns.length - 1;
             setRovingDot(nextIdx);
             const liveSvgW = Number(obsEntry.scrollerEl.dataset.svgWidth) || svgWidth;
             const livePlotW = Number(obsEntry.scrollerEl.dataset.plotWidth) || availPlotW;
@@ -1928,10 +2515,12 @@
               }
             }
             dotEls[nextIdx].focus?.({ preventScroll: true });
+            obsEntry.syncWindow?.();
+            revealLaneRow(yByHandle.get(turns[nextIdx].message.sender));
           }
         });
         dotEls.push(dot);
-        turns.appendChild(dot);
+        turnDots.appendChild(dot);
       });
 
       // Bottom timeline axis with non-overlapping local timestamps.
@@ -1940,7 +2529,7 @@
         x1: String(innerPadX),
         x2: String(svgWidth - innerPadX),
       }));
-      const ticks = selectTimelineTicks(msgs, xOf, svgWidth, overflows);
+      const ticks = selectTimelineTicks(turns, xOf, svgWidth, overflows, !channel);
       for (const tick of ticks) {
         axis.appendChild(svgNode("line", {
           class: "map-time-tick",
@@ -1958,11 +2547,25 @@
         axis.appendChild(tickText);
       }
 
+      // revealLaneRow scrolls the lanes vertically, without animation, so the
+      // lane at y (in the plot's coordinates) shows above the time axis. The
+      // dot that keyboard navigation focuses is then never hidden.
+      function revealLaneRow(y) {
+        const scroller = obsEntry.scrollerEl;
+        const bandH = (scroller.clientHeight || 0) - (obsEntry.axisEl.offsetHeight || 0);
+        if (y === undefined || bandH <= 0) return;
+        const wholeBandH = Math.floor((bandH + 0.5) / laneH) * laneH;
+        const top = y - laneH / 2;
+        const bottom = y + laneH / 2;
+        if (top < scroller.scrollTop) scroller.scrollTop = top;
+        else if (bottom > scroller.scrollTop + wholeBandH) scroller.scrollTop = bottom - wholeBandH;
+      }
+
       function setRovingDot(idx) {
         if (idx === rovingIdx) return;
         dotEls[rovingIdx].setAttribute("tabindex", "-1");
         dotEls[idx].setAttribute("tabindex", "0");
-        obsEntry.rovingSeq = msgs[idx].seq;
+        obsEntry.rovingKey = turns[idx].key;
         rovingIdx = idx;
       }
 
@@ -1970,22 +2573,120 @@
       let windowLast = -1;
       let rowSignature = "";
       let yByHandle = new Map();
+      let lanesBottom = 0;
+
+      // viewRange turns obsEntry.viewSeqs (visible (source, seq) keys from the
+      // stream, or legacy channel seq numbers) into the indexes of the dots
+      // that stand for them, skipping departure lines; null when none does.
+      const viewRange = () => {
+        const seqs = obsEntry.viewSeqs;
+        if (!seqs) return null;
+        if (Array.isArray(seqs.keys)) {
+          let first = Infinity;
+          let last = -1;
+          for (const k of seqs.keys) {
+            const idx = idxByKey.get(k);
+            if (idx !== undefined) {
+              if (idx < first) first = idx;
+              if (idx > last) last = idx;
+            }
+          }
+          return last >= first ? { first, last } : null;
+        }
+        if (!channel) return null;
+        const first = turns.findIndex(({ message }) => message.seq >= seqs.first);
+        const last = turns.findLastIndex(({ message }) => message.seq <= seqs.last);
+        return first >= 0 && last >= first ? { first, last } : null;
+      };
+
+      // placeViewMarks draws the band over the dots of the messages the
+      // stream shows and the ring on the newest of them. Both fade out when
+      // there is no range (the reader is at the newest message) or when the
+      // newest shown message's row is outside the timeline's window.
+      const placeViewMarks = () => {
+        const range = viewRange();
+        const ringY = range ? yByHandle.get(turns[range.last].message.sender) : undefined;
+        const shown = ringY !== undefined;
+        viewBand.classList.toggle("is-shown", shown);
+        viewRing.classList.toggle("is-shown", shown);
+        if (!shown) return;
+        const x0 = Math.max(2, xOf(range.first) - turnStep / 2);
+        const x1 = Math.min(svgWidth - 2, xOf(range.last) + turnStep / 2);
+        const band = { x: x0, y: 1, width: Math.max(12, x1 - x0), height: lanesBottom - 2 };
+        for (const [name, value] of Object.entries(band)) {
+          viewBand.setAttribute(name, value.toFixed(1));
+          viewBand.style?.setProperty?.(name, `${value.toFixed(1)}px`);
+        }
+        viewRing.style?.setProperty?.("transform", `translate(${xOf(range.last).toFixed(1)}px, ${ringY.toFixed(1)}px)`);
+      };
+
+      // followStream receives the numbers of the first and last messages the
+      // stream shows (null while the reader is at the newest message) and
+      // moves the band and ring to their dots. Only when those messages
+      // change, because the reader scrolled the stream or jumped to a
+      // message, does it also scroll the timeline: as far as needed to keep
+      // them in view, the newest one first when the band is wider than the
+      // timeline, or back to its newest end when the reader returns to the
+      // newest message. A live update or a redraw that keeps the same
+      // messages on screen leaves the timeline where the reader put it, and a
+      // drag in the timeline always wins.
+      obsEntry.followStream = (firstSeq, lastSeq) => {
+        const before = obsEntry.viewSeqs;
+        const seqs = Array.isArray(firstSeq)
+          ? (firstSeq.length > 0 ? { keys: firstSeq, sig: `${firstSeq[0]}\0${firstSeq.at(-1)}` } : null)
+          : (firstSeq === null || lastSeq === null ? null : { first: firstSeq, last: lastSeq, sig: `${firstSeq}:${lastSeq}` });
+        const moved = before === undefined || before?.sig !== seqs?.sig;
+        obsEntry.viewSeqs = seqs;
+        const range = viewRange();
+        const scroller = obsEntry.scrollerEl;
+        if (moved && (range || !seqs) && mapEl.classList.contains("is-scrollable") && !scroller.classList.contains("is-dragging")) {
+          const plotW = Number(scroller.dataset.plotWidth) || availPlotW;
+          const left = scroller.scrollLeft || 0;
+          const maxLeft = mapScrollLimit(scroller);
+          let desired = maxLeft;
+          if (range) {
+            const lo = xOf(range.first) - MAP_FOLLOW_MARGIN_PX;
+            const hi = xOf(range.last) + MAP_FOLLOW_MARGIN_PX;
+            desired = left;
+            if (hi - lo > plotW || hi > left + plotW) desired = hi - plotW;
+            else if (lo < left) desired = lo;
+          }
+          desired = Math.max(0, Math.min(maxLeft, desired));
+          if (Math.abs(desired - left) > 1) {
+            obsEntry.pinnedRight = maxLeft - desired <= 24;
+            const far = Math.abs(desired - left) > plotW / 2;
+            const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+            if (far && !reducedMotion && typeof scroller.scrollTo === "function") {
+              scroller.scrollTo({ left: desired, behavior: "smooth" });
+            } else {
+              scroller.scrollLeft = desired;
+            }
+          }
+        }
+        obsEntry.syncWindow();
+        placeViewMarks();
+      };
+
       obsEntry.syncWindow = () => {
         const scroller = obsEntry.scrollerEl;
-        const visibleWidth = scroller.clientWidth || Number(scroller.dataset.plotWidth);
+        const visibleWidth = Number(scroller.dataset.plotWidth) || scroller.clientWidth;
         const left = scroller.scrollLeft;
         const first = Math.max(0, Math.ceil((left - innerPadX) / turnStep));
-        const last = Math.min(msgs.length - 1, Math.floor((left + visibleWidth - innerPadX) / turnStep));
+        const last = Math.min(turns.length - 1, Math.floor((left + visibleWidth - innerPadX) / turnStep));
         const maxLeft = mapScrollLimit(scroller);
         mapEl.classList.toggle("has-earlier", left > 1);
         mapEl.classList.toggle("has-later", left < maxLeft - 1);
         if (first === windowFirst && last === windowLast) return;
+        const initialWindow = windowLast === -1;
         const focused = document.activeElement;
         const details = document.getElementById("agent-details");
         const focusedInDetails = details?.contains(focused);
-        const lastRendered = windowLast < 0 ? msgs.length - 1 : windowLast;
+        const lastRendered = windowLast < 0 ? turns.length - 1 : windowLast;
         for (let idx = Math.max(0, windowFirst); idx <= lastRendered; idx++) {
-          if (idx < first || idx > last) dotEls[idx].setAttribute("hidden", "");
+          if (idx < first || idx > last) {
+            dotEls[idx].setAttribute("hidden", "");
+            deliveryPaths.get(idx)?.setAttribute("hidden", "");
+          }
         }
         windowFirst = first;
         windowLast = last;
@@ -1993,14 +2694,19 @@
         if (rovingIdx < first || rovingIdx > last) {
           setRovingDot(Math.max(first, Math.min(last, rovingIdx)));
         }
-        const senders = new Set();
-        for (let idx = first; idx <= last; idx++) senders.add(msgs[idx].sender);
-        const visibleLanes = lanes.filter((lane) => senders.has(lane.handle));
+        const participants = new Set();
+        for (let idx = first; idx <= last; idx++) {
+          participants.add(turns[idx].message.sender);
+          if (directRecipients[idx]) participants.add(directRecipients[idx]);
+        }
+        const visibleLanes = lanes.filter((lane) => participants.has(lane.handle));
         const nextRows = visibleLanes.map((lane) => lane.handle).join(",");
-        if (nextRows !== rowSignature) {
+        const rowsChanged = nextRows !== rowSignature;
+        if (rowsChanged) {
+          const anchor = initialWindow ? redrawAnchor : mapTopLane(obsEntry);
           rowSignature = nextRows;
           yByHandle = new Map(visibleLanes.map((lane, idx) =>
-            [lane.handle, padTop + (idx + 0.5) * laneH]));
+            [lane.handle, (idx + 0.5) * laneH]));
           for (const [handle, row] of rows) {
             const y = yByHandle.get(handle);
             for (const node of [row.actor, row.line]) {
@@ -2012,53 +2718,94 @@
               }
             }
           }
-          for (const { path, from, to, xa, xb } of replyPaths) {
-            const ya = yByHandle.get(from);
-            const yb = yByHandle.get(to);
-            if (ya === undefined || yb === undefined) {
-              path.setAttribute("hidden", "");
-              continue;
+          lanesBottom = visibleLanes.length * laneH;
+          // The sticky axis has its own grid row. The scrollable SVGs and
+          // their snap points share the same start and end at row edges.
+          resizeMapKeepingStream(obsEntry, () => {
+            rowTargets.replaceChildren(...visibleLanes.map(({ handle }) => {
+              const target = element("span");
+              target.dataset.handle = handle;
+              return target;
+            }));
+            clipRect.setAttribute("height", String(lanesBottom));
+            for (const [svg, width] of [[railSvg, labelW], [plotSvg, svgWidth]]) {
+              svg.setAttribute("height", String(lanesBottom));
+              svg.setAttribute("viewBox", `0 0 ${width} ${lanesBottom}`);
             }
-            path.removeAttribute("hidden");
-            const mid = (xa + xb) / 2;
-            const controls = ya === yb ? `${xa} ${ya - 10} ${xb} ${yb - 10}` : `${mid} ${ya} ${mid} ${yb}`;
-            path.setAttribute("d", `M${xa} ${ya} C${controls} ${xb} ${yb}`);
-          }
-          const lanesBottom = padTop + visibleLanes.length * laneH;
-          const height = lanesBottom + timelineH;
-          axis.setAttribute("transform", `translate(0 ${lanesBottom + 2})`);
-          clipRect.setAttribute("height", String(height));
-          for (const [svg, width] of [[railSvg, labelW], [plotSvg, svgWidth]]) {
-            svg.setAttribute("height", String(height));
-            svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-          }
+            const y = yByHandle.get(anchor);
+            if (y !== undefined && Math.round(scroller.scrollTop / laneH) !== Math.floor(y / laneH)) {
+              scroller.scrollTop = y - laneH / 2;
+            }
+          });
           if (details?.dataset.returnFocusKey?.startsWith("map-lane:")) {
             syncAgentPopover(details);
           }
         }
+        for (const [idx, { parent, path, describe }] of connections) {
+          const replyVisible = idx >= first && idx <= last;
+          if (replyVisible) describe(parent < first || parent > last);
+          const ya = yByHandle.get(turns[parent].message.sender);
+          const yb = yByHandle.get(turns[idx].message.sender);
+          if (ya !== undefined && yb !== undefined) {
+            if (!rowsChanged) continue;
+            const xa = xOf(parent);
+            const xb = xOf(idx);
+            const mid = (xa + xb) / 2;
+            const controls = ya === yb ? `${xa} ${ya - 10} ${xb} ${yb - 10}` : `${mid} ${ya} ${mid} ${yb}`;
+            path.setAttribute("d", `M${xa} ${ya} C${controls} ${xb} ${yb}`);
+            path.removeAttribute("hidden");
+          } else if (replyVisible) {
+            // Keep the visible end of the line without adding a row for the
+            // offscreen sender. At the edge, curve inward so it stays in view.
+            const x = xOf(idx);
+            const direction = idx === first ? 1 : idx === last ? -1 : Math.sign(parent - idx);
+            path.setAttribute("d", `M${x + 18 * direction} ${yb - 10} Q${x} ${yb - 10} ${x} ${yb}`);
+            path.removeAttribute("hidden");
+          } else if (path.getAttribute("hidden") === null) {
+            path.setAttribute("hidden", "");
+          }
+        }
         for (let idx = first; idx <= last; idx++) {
           const dot = dotEls[idx];
+          const senderY = yByHandle.get(turns[idx].message.sender);
           dot.removeAttribute("hidden");
-          dot.setAttribute("transform", `translate(0 ${yByHandle.get(msgs[idx].sender)})`);
+          dot.setAttribute("transform", `translate(0 ${senderY})`);
+          const delivery = deliveryPaths.get(idx);
+          if (delivery) {
+            const recipientY = yByHandle.get(directRecipients[idx]);
+            const x = Number(xOf(idx).toFixed(1));
+            const shoulder = recipientY - Math.sign(recipientY - senderY) * 5;
+            delivery.setAttribute("d", `M${x} ${senderY} V${recipientY} M${x - 3} ${shoulder} L${x} ${recipientY} ${x + 3} ${shoulder}`);
+            delivery.removeAttribute("hidden");
+          }
         }
+        showConnectionHint();
+        if (initialWindow && switchedMap) revealLaneRow(yByHandle.get(turns[rovingIdx].message.sender));
+        placeViewMarks();
         if ((focused?.getAttribute("hidden") === "" && (railSvg.contains(focused) || scroller.contains(focused)))
           || (focusedInDetails && details.hidden)) {
           dotEls[rovingIdx].focus?.({ preventScroll: true });
         }
       };
-      replaceKeepingFocus(obsEntry.railEl, [railSvg]);
-      replaceKeepingFocus(obsEntry.scrollerEl, [plotSvg]);
+      replaceKeepingFocus(obsEntry.railEl, [railSvg, rowTargets]);
+      replaceKeepingFocus(obsEntry.plotEl, [plotSvg]);
+      obsEntry.axisEl.replaceChildren(axisSvg);
+      obsEntry.frameEl.style?.setProperty?.("--map-rail-w", `${labelW + 1}px`);
       obsEntry.lastRenderSig = nextRenderSig;
     }
 
     obsEntry.scrollerEl.dataset.svgWidth = String(svgWidth);
     obsEntry.scrollerEl.dataset.plotWidth = String(availPlotW);
     mapEl.classList.toggle("is-scrollable", overflows);
+    measureMapScrollbar(obsEntry);
 
-    const nextTailSeq = msgs.at(-1)?.seq || 0;
-    const tailAdvanced = !switchedMap && obsEntry.lastTailSeq > 0 && nextTailSeq > obsEntry.lastTailSeq;
+    const previousTailIdx = idxByKey.get(obsEntry.lastTailKey);
+    const tailAdvanced = !switchedMap && previousTailIdx !== undefined && previousTailIdx < turns.length - 1;
     obsEntry.lastMapSig = nextMapSig;
-    obsEntry.lastTailSeq = nextTailSeq;
+    obsEntry.lastTailKey = turns.at(-1).key;
+    // Hiding the timeline (display: none) resets its scroller, so reopening
+    // returns the lanes to where the reader left them.
+    if (restoredFromCollapse) obsEntry.scrollerEl.scrollTop = obsEntry.savedScrollTop;
 
     if (!overflows) {
       obsEntry.cancelDrag();
@@ -2073,17 +2820,14 @@
       scrollMapHorizontally(obsEntry, maxLeft, true);
       return;
     }
-    if (opts.revealSelection && state.selectedMessage?.target === channel.name) {
-      const selIdx = idxBySeq.get(state.selectedMessage.seq);
-      if (selIdx !== undefined) {
-        const cx = xOf(selIdx);
-        const curLeft = obsEntry.scrollerEl.scrollLeft || 0;
-        if (cx < curLeft + 24 || cx > curLeft + availPlotW - 24) {
-          const desiredLeft = Math.max(0, Math.min(maxLeft, cx - availPlotW / 2));
-          obsEntry.pinnedRight = maxLeft - desiredLeft <= 24;
-          scrollMapHorizontally(obsEntry, desiredLeft);
-          return;
-        }
+    if (opts.revealSelection && selectedKey) {
+      const cx = xOf(idxByKey.get(selectedKey));
+      const curLeft = obsEntry.scrollerEl.scrollLeft || 0;
+      if (cx < curLeft + 24 || cx > curLeft + availPlotW - 24) {
+        const desiredLeft = Math.max(0, Math.min(maxLeft, cx - availPlotW / 2));
+        obsEntry.pinnedRight = maxLeft - desiredLeft <= 24;
+        scrollMapHorizontally(obsEntry, desiredLeft);
+        return;
       }
     }
     if (switchedMap) {
@@ -2109,64 +2853,58 @@
     if (!root) return;
     root.classList.toggle("is-sheet", (Number(window.innerWidth) || 1280) < 960);
     const shell = ensurePlanShell(root);
+    const terminalKey = state.terminalHandle ? `${state.activeSwarm}:${state.terminalHandle}` : "";
+    if (shell.terminal && shell.terminal.key !== terminalKey) {
+      shell.terminal.close();
+      shell.terminal = null;
+      shell.surface.replaceChildren();
+      shell.viewRef = null;
+    }
+    shell.resizer.setAttribute("aria-label", terminalKey ? "Resize terminal pane" : "Resize Channel Plan pane");
+    if (terminalKey) {
+      root.hidden = false;
+      root.inert = false;
+      if (shell.surface.parentElement !== root) root.replaceChildren(shell.resizer, shell.surface);
+      syncPlanResizer(root);
+      if (!shell.terminal) {
+        delete root.dataset.pinKey;
+        delete root.dataset.pinSeq;
+        const close = iconButton("close", "Close terminal", "close-terminal", actions.closeTerminal);
+        const title = element("h2", "", `@${state.terminalHandle} terminal`);
+        title.id = "plan-pane-title";
+        const heading = element("div", "terminal-heading", title, close);
+        const body = element("div", "terminal-pane-body");
+        shell.surface.replaceChildren(heading, body);
+        shell.terminal = {
+          key: terminalKey,
+          close: window.ChorusTerminal.mount(body, state.activeSwarm, state.terminalHandle),
+        };
+      }
+      return;
+    }
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name) || null
       : null;
 
+    // Closing frees the pane's width at once; only opening animates. A
+    // channel without a plan drops the rendered plan with it.
     if (!state.planOpen || !channel?.pin) {
       shell.cancelDrag();
-      shell.clearAfterClose = !channel?.pin;
       root.inert = true;
-      const clearUnpinnedSurface = () => {
-        if (shell.clearAfterClose) {
-          shell.surface.replaceChildren();
-          shell.pinSig = "";
-          shell.viewRef = null;
-          shell.pinKey = "";
-          shell.pinSeq = 0;
-          shell.pinText = "";
-          delete root.dataset.pinKey;
-          delete root.dataset.pinSeq;
-          shell.clearAfterClose = false;
-        }
-      };
-      if (root.hidden) {
-        clearUnpinnedSurface();
-        return;
+      root.hidden = true;
+      if (!channel?.pin) {
+        shell.surface.replaceChildren();
+        shell.pinSig = "";
+        shell.viewRef = null;
+        shell.pinKey = "";
+        shell.pinSeq = 0;
+        shell.pinText = "";
+        delete root.dataset.pinKey;
+        delete root.dataset.pinSeq;
       }
-      if (root.getAttribute("data-closing") !== null) {
-        return;
-      }
-      root.setAttribute("data-closing", "");
-      const animations = typeof root.getAnimations === "function" ? root.getAnimations({ subtree: true }) : [];
-      if (animations.length === 0) {
-        root.removeAttribute("data-closing");
-        root.hidden = true;
-        clearUnpinnedSurface();
-        return;
-      }
-      const token = ++shell.closeToken;
-      let fallbackTimer = 0;
-      void Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((resolve) => {
-          fallbackTimer = setTimeout(resolve, 280);
-        }),
-      ]).finally(() => {
-        if (fallbackTimer) clearTimeout(fallbackTimer);
-      }).then(() => {
-        if (shell.closeToken === token && root.getAttribute("data-closing") !== null) {
-          root.removeAttribute("data-closing");
-          root.hidden = true;
-          clearUnpinnedSurface();
-        }
-      });
       return;
     }
 
-    shell.closeToken += 1;
-    shell.clearAfterClose = false;
-    root.removeAttribute("data-closing");
     root.hidden = false;
     root.inert = false;
     if (shell.resizer.parentElement !== root || shell.surface.parentElement !== root) {
@@ -2399,7 +3137,10 @@
 
     if (entries.length === 0) {
       streamRowCaches.delete(root);
-      if (targetEntries.length === 0) {
+      if (state.memberFilter) {
+        nodes.push(empty(`No matching messages from @${state.memberFilter}`,
+          "Clear the member filter to see the rest of the conversation."));
+      } else if (targetEntries.length === 0) {
         if (undecoded > 0) nodes.push(renderUndecodedNote(undecoded));
         nodes.push(renderColdStart(state, actions));
       } else {
@@ -2436,14 +3177,66 @@
       nodes.push(note);
     }
 
-    entries.forEach((entry, idx) => {
-      const prevEntry = idx > 0 ? entries[idx - 1] : null;
+    const showSource = state.selectedTarget?.kind === "conversations";
+    const windowStep = showSource ? STREAM_OVERVIEW_WINDOW_STEP : STREAM_CONVERSATION_WINDOW_STEP;
+    const windowSig = ctx.targetSig || `${state.activeSwarm || ""}:${targetKey(state.selectedTarget)}`;
+    let windowState = streamWindowLimits.get(root);
+    if (!windowState || windowState.sig !== windowSig || ctx.resetToTail) {
+      windowState = { sig: windowSig, limit: windowStep, startKey: "" };
+      streamWindowLimits.set(root, windowState);
+    }
+    const selectedCoord = state.selectedMessage
+      ? `${state.selectedMessage.target}:${state.selectedMessage.seq}`
+      : "";
+    let startIdx = Math.max(0, entries.length - windowState.limit);
+    let endIdx = entries.length;
+    const focusCoord = selectedCoord || ctx.anchorKey || windowState.startKey || "";
+    if (entries.length > windowState.limit && focusCoord) {
+      const anchorIdx = entries.findIndex((entry) => coordinate(entry) === focusCoord);
+      if (anchorIdx >= 0 && anchorIdx < startIdx) {
+        startIdx = selectedCoord
+          ? Math.max(0, anchorIdx - Math.floor(windowStep / 3))
+          : anchorIdx;
+        endIdx = Math.min(entries.length, startIdx + windowState.limit);
+        windowState.startKey = coordinate(entries[startIdx]);
+      }
+    }
+    if (endIdx === entries.length) {
+      windowState.startKey = "";
+    }
+    if (startIdx > 0) {
+      const earlierBtn = element("button", "stream-action stream-earlier-btn",
+        `Show earlier messages (${startIdx.toLocaleString()} more)`);
+      earlierBtn.type = "button";
+      earlierBtn.dataset.focusKey = STREAM_EARLIER_KEY;
+      earlierBtn.addEventListener("click", () => {
+        const scroller = ctx.scrollEl || root;
+        const snap = captureScrollSnapshot(root, scroller);
+        snap.atBottom = false;
+        const nextStart = Math.max(0, startIdx - windowStep);
+        windowState.limit += startIdx - nextStart;
+        windowState.startKey = endIdx < entries.length && entries[nextStart] ? coordinate(entries[nextStart]) : "";
+        renderStreamMessages(root, entries, targetEntries, state, actions, {
+          ...ctx,
+          resetToTail: false,
+          anchorKey: snap.anchorKey || (entries[startIdx] ? coordinate(entries[startIdx]) : ""),
+        });
+        restoreScrollSnapshot(root, scroller, snap, false, false);
+      });
+      nodes.push(element("div", "stream-earlier-row", earlierBtn));
+    }
+
+    const visibleSlice = (startIdx > 0 || endIdx < entries.length) ? entries.slice(startIdx, endIdx) : entries;
+    visibleSlice.forEach((entry, sliceIdx) => {
+      const prevEntry = sliceIdx > 0 ? visibleSlice[sliceIdx - 1] : null;
       const message = entry.message;
       const key = coordinate(entry);
       const fromHuman = isFromHumanMessage(message);
-      const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
+      const isMine = Boolean(ctx.me) && message.sender === ctx.me;
       const needsReply = !isMine && ctx.unansweredKeys.has(key);
       const isSelected = selected(entry, state);
+      const replySource = state.replyTo?.source || state.replyTo?.target || "";
+      const isReplyTarget = Boolean(state.replyTo && replySource === entry.target && state.replyTo.seq === message.seq);
       const activePinSeq = entry.target.startsWith("#") ? (activePins.get(entry.target) || 0) : 0;
       const isPinned = activePinSeq === message.seq;
       const isReplyToImmediatePrev = Boolean(
@@ -2453,26 +3246,41 @@
       const parentEntry = (!isReplyToImmediatePrev && !isReplyToPin && message.reply_to)
         ? ctx.byTarget.get(entry.target)?.get(message.reply_to) || null
         : null;
-      const clampKey = `${state.activeSwarm || ""}:${key}`;
+      const convForRow = conversationForEntry(entry);
+      const isPeerOnlyTeamDM = convForRow.kind === "dm" && !(
+        window.ChorusUI?.dmPeer
+          ? window.ChorusUI.dmPeer(convForRow, ctx.me)
+          : (Boolean(ctx.me) && (convForRow.a === ctx.me || convForRow.b === ctx.me))
+      );
+      const sourceInfo = showSource ? sourceBadgeInfo(entry, ctx.me) : null;
       const rawText = String(message.text || "");
       const rowSig = [
         state.activeSwarm || "",
         key,
+        sourceInfo ? sourceInfo.label : "",
+        isPeerOnlyTeamDM ? "peerDM" : "own",
         message.sender,
+        state.memberFilter === message.sender ? "1" : "0",
         message.model || "",
         fromHuman ? "1" : "0",
         isMine ? "1" : "0",
         needsReply ? "1" : "0",
         isSelected ? "1" : "0",
+        isReplyTarget ? "replyTarget:1" : "replyTarget:0",
         isPinned ? (state.planOpen ? "pinState:1" : "pinState:0") : "pinState:none",
         isReplyToImmediatePrev
           ? "adj"
           : isReplyToPin
             ? "rpin"
             : `r:${message.reply_to || 0}:${parentEntry?.message.sender || ""}:${parentEntry?.message.text || ""}`,
-        expandedLongMessages.has(clampKey) ? "E1" : "E0",
         String(message.sent_at_ms || 0),
         rawText,
+        // A message number becomes a button only while its message is
+        // retained, so the row is rebuilt when that changes.
+        rawText.includes("#")
+          ? messageReferenceSpans(rawText, { refTarget: entry.target, byTarget: ctx.byTarget })
+            .map((span) => `${span.channel}#${span.seq}`).join(",")
+          : "",
         // An expiry row shows how long ago the member was last seen, so it
         // is rebuilt when that age moves to another minute.
         message.gone === "expired" ? `gone:${message.last_seen_unix}:${Math.floor(Date.now() / 60000)}` : (message.gone || ""),
@@ -2484,13 +3292,49 @@
         rowNode = hit.node;
       } else {
         if (!openMdDetails) openMdDetails = captureOpenMdDetails(root);
-        rowNode = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails);
+        rowNode = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo);
       }
       nextRows.set(key, { sig: rowSig, node: rowNode });
       nodes.push(rowNode);
     });
 
-    streamRowCaches.set(root, { actions, targetKind, rosterSig, rows: nextRows });
+    // Compare live arrivals only within the same displayed scope. Widening
+    // an audience or clearing a filter reveals history without a fade-in,
+    // including the rows of a burst still rising in the previous scope.
+    // Keep this separate from the window key so filtering preserves scroll.
+    const arrivalScope = JSON.stringify([windowSig, ctx.me, state.memberFilter || "", state.searchQuery || ""]);
+    if (prevCache?.arrivalScope === arrivalScope) {
+      const seen = entries.findLastIndex((entry) => compareEntries(entry, prevCache.newest) <= 0);
+      markArrivals(entries.slice(seen + 1)
+        .map((entry) => nextRows.get(coordinate(entry))?.node)
+        .filter(Boolean));
+    } else {
+      for (const { node } of nextRows.values()) settleArrival(node);
+    }
+    streamRowCaches.set(root, {
+      actions, targetKind, rosterSig, arrivalScope, newest: entries.at(-1), rows: nextRows,
+    });
+
+    if (endIdx < entries.length) {
+      const newerCount = entries.length - endIdx;
+      const newerBtn = element("button", "stream-action stream-newer-btn",
+        `Show newer messages (${newerCount.toLocaleString()} more)`);
+      newerBtn.type = "button";
+      newerBtn.dataset.focusKey = "stream-newer";
+      newerBtn.addEventListener("click", () => {
+        const scroller = ctx.scrollEl || root;
+        const snap = captureScrollSnapshot(root, scroller);
+        snap.atBottom = false;
+        windowState.limit += Math.min(windowStep, newerCount);
+        renderStreamMessages(root, entries, targetEntries, state, actions, {
+          ...ctx,
+          resetToTail: false,
+          anchorKey: snap.anchorKey || (entries[endIdx - 1] ? coordinate(entries[endIdx - 1]) : ""),
+        });
+        restoreScrollSnapshot(root, scroller, snap, false, false);
+      });
+      nodes.push(element("div", "stream-earlier-row", newerBtn));
+    }
 
     const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
     if (waiting) nodes.push(waiting);
@@ -2565,9 +3409,9 @@
   // renderColdStart renders a single actionable kickoff card showing live
   // connected agents (or a workspace-aware /chorus connection hint when none are joined).
   function renderColdStart(state, actions) {
-    const me = personHandle(state).toLowerCase();
+    const me = personHandle(state);
     const liveAgents = (state.view?.agents || []).filter(
-      (a) => a.model !== "human" && a.handle.toLowerCase() !== me
+      (a) => a.model !== "human" && a.handle !== me
     );
     const card = element("div", "cold-start-card");
 
@@ -2611,11 +3455,11 @@
 
   // renderMessageRow builds a flat, borderless message row with @sender, time,
   // non-adjacent 1-line reply link, and calm typography without badge clutter.
-  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails) {
+  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo = null) {
     const message = entry.message;
     const key = coordinate(entry);
     const fromHuman = isFromHumanMessage(message);
-    const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
+    const isMine = Boolean(ctx.me) && message.sender === ctx.me;
     const needsReply = !isMine && ctx.unansweredKeys.has(key);
     const isSelected = selected(entry, state);
     const activePinSeq = entry.target.startsWith("#")
@@ -2623,19 +3467,42 @@
       : 0;
     const isPinned = activePinSeq === message.seq;
     const rawText = String(message.text || "");
+    const makeSourceBadge = () => {
+      if (!sourceInfo) return null;
+      const btn = element("button", "message-source-btn", sourceInfo.label);
+      btn.type = "button";
+      btn.title = `Open ${sourceInfo.label}`;
+      btn.dataset.focusKey = `source:${key}`;
+      btn.dataset.navKey = sourceInfo.navKey;
+      btn.addEventListener("click", () => actions.openConversation?.(sourceInfo.target));
+      return btn;
+    };
+
+    const makeSenderBtn = (handle, className, focusKey, human = false) => {
+      const btn = element("button", `${className} ${senderColorClass(handle, state, human)}`.trim(), `@${handle}`);
+      btn.type = "button";
+      btn.dataset.focusKey = focusKey;
+      btn.dataset.senderHandle = handle;
+      btn.addEventListener("click", (ev) => {
+        actions.addressDM?.(handle, { anchor: ev.currentTarget, event: ev });
+      });
+      actions.bindMemberPreview?.(handle, btn);
+      return btn;
+    };
 
     // Collapse structured channel plan manifests into a quiet 1-line caption
     // (the goal headline and Plan button already live in the stage header).
     if (isPinned && state.selectedTarget?.kind === "channel" && pinClauses(rawText).length > 0) {
       const planArticle = element("article", `message-row is-plan-event${isSelected ? " is-selected" : ""}`);
       planArticle.dataset.messageKey = key;
-      const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "View plan");
+      planArticle.dataset.messageSender = message.sender;
+      const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "Show plan");
       openBtn.type = "button";
       openBtn.dataset.focusKey = `open-plan-event:${key}`;
       openBtn.addEventListener("click", (ev) => actions.togglePlan?.(undefined, { viaKeyboard: ev?.detail === 0 }));
       planArticle.append(
         element("div", "plan-event-line",
-          element("span", `plan-event-author ${senderColorClass(message.sender, state, fromHuman)}`.trim(), `@${message.sender}`),
+          makeSenderBtn(message.sender, "plan-event-author", `plan-sender:${key}`, fromHuman),
           element("span", "plan-event-summary", "pinned the channel plan"),
           openBtn)
       );
@@ -2647,50 +3514,77 @@
     if (message.gone) {
       const departure = element("article", `message-row is-departure-event${isSelected ? " is-selected" : ""}`);
       departure.dataset.messageKey = key;
+      departure.dataset.messageSender = message.sender;
       const happenedAt = element("time", "message-time", clock(message.sent_at_ms));
       happenedAt.dateTime = new Date(message.sent_at_ms).toISOString();
       happenedAt.title = new Date(message.sent_at_ms).toLocaleString();
       departure.append(
         element("div", "plan-event-line",
-          element("span", `plan-event-author ${senderColorClass(message.sender, state, false)}`.trim(), `@${message.sender}`),
+          makeSenderBtn(message.sender, "plan-event-author", `departed-sender:${key}`, false),
           element("span", "plan-event-summary", departureSummary(entry)),
           happenedAt)
       );
       return departure;
     }
 
+    const replySource = state.replyTo?.source || state.replyTo?.target || "";
+    const isReplyTarget = Boolean(state.replyTo && replySource === entry.target && state.replyTo.seq === message.seq);
     const classes = ["message-row"];
     if (fromHuman) classes.push("is-human-message");
     if (needsReply) classes.push("is-unanswered");
     if (isSelected) classes.push("is-selected");
+    if (isReplyTarget) classes.push("is-reply-target");
 
     const article = element("article", classes.join(" "));
     article.dataset.messageKey = key;
+    article.dataset.messageSender = message.sender;
 
     const avatar = avatarNode(message.sender, state, message.model || "", fromHuman);
     const main = element("div", "message-main");
 
-    const senderColor = senderColorClass(message.sender, state, fromHuman);
-    const senderBtn = element("button", `message-sender-btn ${senderColor}`.trim(), `@${message.sender}`);
-    senderBtn.type = "button";
-    senderBtn.dataset.focusKey = `sender:${key}`;
-    senderBtn.addEventListener("click", (ev) => actions.inspectAgent?.(message.sender, ev.currentTarget));
+    const senderBtn = makeSenderBtn(message.sender, "message-sender-btn", `sender:${key}`, fromHuman);
 
     const timeEl = element("time", "message-time", clock(message.sent_at_ms));
     timeEl.dateTime = new Date(message.sent_at_ms).toISOString();
     timeEl.title = new Date(message.sent_at_ms).toLocaleString();
 
-    const metaLeft = element("div", "message-meta", senderBtn, timeEl);
+    const metaNodes = [senderBtn];
+    const sourceBadge = makeSourceBadge();
+    if (sourceBadge) metaNodes.push(sourceBadge);
+    metaNodes.push(timeEl);
+    const metaLeft = element("div", "message-meta", ...metaNodes);
+    const convTarget = conversationForEntry(entry);
+    const isPeerOnlyTeamDM = convTarget.kind === "dm" && !(
+      window.ChorusUI?.dmPeer
+        ? window.ChorusUI.dmPeer(convTarget, ctx.me)
+        : (Boolean(ctx.me) && (convTarget.a === ctx.me || convTarget.b === ctx.me))
+    );
     const replyPeer = isMine ? entry.target.slice(1) : message.sender;
 
-    const rowActions = element("div", "message-actions",
-      actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
-        if (entry.target.startsWith("#")) {
+    let primaryRowBtn;
+    if (isPeerOnlyTeamDM) {
+      const dmGoal = `Open your direct message with @${message.sender}`;
+      primaryRowBtn = actionButton([svgIcon("direct", "icon icon-xs"), `DM @${message.sender}`], `reply:${key}`, () => {
+        actions.composeDM?.(message.sender);
+      });
+      primaryRowBtn.title = dmGoal;
+      primaryRowBtn.setAttribute("aria-label", dmGoal);
+    } else {
+      primaryRowBtn = actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, (ev) => {
+        if (state.selectedTarget?.kind === "conversations" && actions.replyFromOverview) {
+          actions.replyFromOverview(entry, { fromHuman, needsReply, event: ev });
+          return;
+        }
+        // A question to the person docks in the message box; another direct
+        // message opens the conversation with its sender.
+        if (entry.target.startsWith("#") || needsReply) {
           actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
         } else {
           actions.composeDM?.(replyPeer);
         }
-      }));
+      });
+    }
+    const rowActions = element("div", "message-actions", primaryRowBtn);
 
     main.append(element("header", "message-header", metaLeft, rowActions));
 
@@ -2700,7 +3594,7 @@
     );
     const isReplyToPin = Boolean(activePinSeq && message.reply_to === activePinSeq);
     if (!isReplyToImmediatePrev && !isReplyToPin) {
-      const parentQuote = renderParentContext(entry, actions, ctx.byTarget, key);
+      const parentQuote = renderParentContext(entry, actions, ctx.byTarget, key, state, ctx.me || "");
       if (parentQuote) main.append(parentQuote);
     }
 
@@ -2714,7 +3608,7 @@
       : "Show full message";
 
     const bodyEl = element("div", `message-body${isLong && !isExpanded ? " is-clamped" : ""}`,
-      formattedText(rawText, `msg:${key}`, actions, openMdDetails));
+      formattedText(rawText, `msg:${key}`, actions, openMdDetails, { target: entry.target, byTarget: ctx.byTarget, viewer: ctx.me || "" }));
     main.append(bodyEl);
 
     if (isLong) {
@@ -2722,19 +3616,49 @@
         isExpanded ? "Show less" : collapsedLabel);
       expandBtn.type = "button";
       expandBtn.dataset.focusKey = `clamp:${key}`;
+      // The click changes this row in place: renderMessageRow reads the same
+      // set, so a later render keeps the row instead of rebuilding it. The
+      // reader's place moves now, in the same frame, and the stream follows
+      // new messages afterwards only if that place is the newest message.
       expandBtn.addEventListener("click", () => {
-        if (expandedLongMessages.has(clampKey)) expandedLongMessages.delete(clampKey);
-        else expandedLongMessages.add(clampKey);
-        bodyEl.classList.toggle("is-clamped", !expandedLongMessages.has(clampKey));
-        expandBtn.textContent = expandedLongMessages.has(clampKey)
-          ? "Show less"
-          : collapsedLabel;
+        const expanding = !expandedLongMessages.has(clampKey);
+        const scroller = article.parentElement;
+        const measurable = typeof expandBtn.getBoundingClientRect === "function"
+          && typeof scroller?.getBoundingClientRect === "function";
+        const triggerTop = measurable ? expandBtn.getBoundingClientRect().top : 0;
+        if (expanding) expandedLongMessages.add(clampKey);
+        else expandedLongMessages.delete(clampKey);
+        bodyEl.classList.toggle("is-clamped", !expanding);
+        expandBtn.textContent = expanding ? "Show less" : collapsedLabel;
+        if (!measurable) return;
+        if (expanding) revealExpandedMessage(scroller, article);
+        else scroller.scrollTop += expandBtn.getBoundingClientRect().top - triggerTop;
+        actions.holdReadingPlace?.();
+        actions.messageLayoutChanged?.();
       });
       main.append(expandBtn);
     }
 
     article.append(avatar, main);
     return article;
+  }
+
+  // revealExpandedMessage scrolls scroller, without animation, so the long
+  // message row the reader just expanded is readable: all of it when it fits
+  // between the stream's padding, otherwise from its start when its start is
+  // out of view. A message already readable from where the reader is stays put.
+  function revealExpandedMessage(scroller, row) {
+    const style = getComputedStyle(scroller);
+    const view = scroller.getBoundingClientRect();
+    const top = view.top + (parseFloat(style.paddingBlockStart) || 0);
+    const bottom = view.bottom - (parseFloat(style.paddingBlockEnd) || 0);
+    const box = row.getBoundingClientRect();
+    if (box.height <= bottom - top) {
+      if (box.top < top) scroller.scrollTop -= top - box.top;
+      else if (box.bottom > bottom) scroller.scrollTop += box.bottom - bottom;
+    } else if (box.top < top || box.top >= bottom) {
+      scroller.scrollTop += box.top - top;
+    }
   }
 
   // renderWaitingRow renders or updates an inline progress indicator at the
@@ -2748,10 +3672,12 @@
     // about a member expiring or leaving after it is not an answer.
     const newest = visibleEntries.findLast((entry) => !entry.message.gone);
     if (!newest || coordinate(newest) !== awaiting.sentKey) return null;
-    if (newest.message.sender.toLowerCase() !== me.toLowerCase()) return null;
+    // Handles that differ only by case are different people: when sam
+    // replies to Sam, the wait is for Sam.
+    if (newest.message.sender !== me) return null;
 
     const view = state.view;
-    const notMe = (h) => h.toLowerCase() !== me.toLowerCase();
+    const notMe = (h) => h !== me;
     let expected = [];
     let read = false;
 
@@ -2794,22 +3720,52 @@
   }
 
   // renderParentContext builds a borderless, plain-text 1-line reference to an
-  // earlier non-adjacent parent message.
-  function renderParentContext(entry, actions, byTarget, keyPrefix) {
+  // earlier non-adjacent parent message, with non-nested buttons so @sender
+  // addresses a DM (or opens self details when @sender is the viewer) while the
+  // reply arrow/excerpt jumps to the parent turn.
+  function renderParentContext(entry, actions, byTarget, keyPrefix, state = null, me = "") {
     const message = entry.message;
     if (!message.reply_to) return null;
     if (entry.target.startsWith("#")) {
       const parent = byTarget?.get(entry.target)?.get(message.reply_to);
       if (parent) {
-        const btn = element("button", "message-parent-quote",
-          element("span", "parent-quote-arrow", "↳"),
-          element("span", "parent-quote-sender", `@${parent.message.sender}`),
+        const parentSender = parent.message.sender;
+        const parentFromHuman = isFromHumanMessage(parent.message);
+        const viewer = me || (state ? personHandle(state) : "");
+        const isSelfParent = Boolean(viewer) && parentSender === viewer;
+        const senderBtn = element("button",
+          `parent-quote-sender ${senderColorClass(parentSender, state, parentFromHuman)}`.trim(),
+          `@${parentSender}`);
+        senderBtn.type = "button";
+        senderBtn.dataset.focusKey = `parent-sender:${keyPrefix}`;
+        senderBtn.dataset.senderHandle = parentSender;
+        senderBtn.setAttribute("aria-label", isSelfParent ? `Participant @${parentSender}` : `Direct message @${parentSender}`);
+        senderBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          actions?.addressDM?.(parentSender, { anchor: ev.currentTarget, event: ev });
+        });
+        actions?.bindMemberPreview?.(parentSender, senderBtn);
+
+        const jumpBtn = element("button", "parent-quote-jump",
           element("span", "message-parent-excerpt",
             parent.message.gone ? departureSummary(parent) : formattedPreview(parent.message.text, 0)));
-        btn.type = "button";
-        btn.dataset.focusKey = `parent:${keyPrefix}`;
-        btn.addEventListener("click", () => actions.revealMessage?.(entry.target, parent.message.seq));
-        return btn;
+        jumpBtn.type = "button";
+        jumpBtn.dataset.focusKey = `parent:${keyPrefix}`;
+        jumpBtn.setAttribute("aria-label", `Jump to message #${parent.message.seq} by @${parentSender}`);
+        jumpBtn.addEventListener("click", () => {
+          if (actions.jumpToMessage) actions.jumpToMessage(entry.target, parent.message.seq);
+          else actions.revealMessage?.(entry.target, parent.message.seq);
+        });
+
+        const row = element("div", "message-parent-quote",
+          element("span", "parent-quote-arrow", "↳"),
+          senderBtn,
+          jumpBtn);
+        row.addEventListener("click", (ev) => {
+          if (ev.target?.closest?.("button")) return;
+          jumpBtn.click();
+        });
+        return row;
       }
     }
     return null;
@@ -2911,7 +3867,9 @@
 
     let top = inSidebar && vw >= 768 ? a.top : a.bottom + 6;
     if (top + h > vh - margin) {
-      top = Math.max(margin, vh - h - margin);
+      top = !(inSidebar && vw >= 768) && a.top - h - 6 >= margin
+        ? a.top - h - 6
+        : Math.max(margin, vh - h - margin);
     }
     detailsEl.style.left = `${Math.round(left)}px`;
     detailsEl.style.top = `${Math.round(top)}px`;
@@ -2921,17 +3879,21 @@
   function closeAgentDrawer(detailsEl, restoreFocus = true) {
     if (!detailsEl || detailsEl.hidden) return;
     const direct = agentAnchorByDetails.get(detailsEl);
+    const preview = detailsEl.getAttribute("role") === "tooltip";
+    if (preview) direct?.removeAttribute("aria-describedby");
     agentAnchorByDetails.delete(detailsEl);
     const returnKey = detailsEl.dataset.returnFocusKey || "";
     delete detailsEl.dataset.agent;
     delete detailsEl.dataset.returnFocusKey;
     detailsEl.removeAttribute("role");
     detailsEl.removeAttribute("aria-label");
+    detailsEl.onpointerleave = null;
+    detailsEl.onkeydown = null;
     detailsEl.hidden = true;
     detailsEl.style.left = "";
     detailsEl.style.top = "";
     detailsEl.replaceChildren();
-    if (!restoreFocus) return;
+    if (preview || !restoreFocus) return;
     if (direct && isAnchorVisible(direct)) {
       direct.focus?.({ preventScroll: true });
       return;
@@ -2944,11 +3906,56 @@
     }
   }
 
+  // bindMemberPreview lets readers inspect a sender without changing filters or focus.
+  function bindMemberPreview(detailsEl, handle, anchor, state) {
+    if (!detailsEl) return;
+    if (detailsEl.getAttribute("role") === "tooltip" &&
+        detailsEl.dataset.returnFocusKey === anchor.dataset.focusKey) {
+      anchor.setAttribute("aria-describedby", detailsEl.id);
+    }
+    const ownsPreview = () => detailsEl.getAttribute("role") === "tooltip" &&
+      agentAnchorByDetails.get(detailsEl) === anchor;
+    const dismissAfterLeaving = () => {
+      // Give the pointer time to cross the gap between the trigger and its preview.
+      setTimeout(() => {
+        const trigger = agentAnchorByDetails.get(detailsEl);
+        if (detailsEl.getAttribute("role") === "tooltip" && detailsEl.dataset.agent === handle &&
+            !trigger?.matches(":hover, :focus-visible") && !detailsEl.matches(":hover")) {
+          closeAgentDrawer(detailsEl, false);
+        }
+      }, 180);
+    };
+    const open = () => {
+      if (!state.view || detailsEl.getAttribute("role") === "dialog" || ownsPreview()) return;
+      const found = findParticipant(handle, state, retainedMessages(state.view));
+      if (!found) return;
+      closeAgentDrawer(detailsEl, false);
+      agentAnchorByDetails.set(detailsEl, anchor);
+      detailsEl.dataset.agent = handle;
+      detailsEl.dataset.returnFocusKey = anchor.dataset.focusKey || "";
+      detailsEl.setAttribute("role", "tooltip");
+      detailsEl.onpointerleave = dismissAfterLeaving;
+      anchor.setAttribute("aria-describedby", detailsEl.id);
+      detailsEl.hidden = false;
+      showAgentPreview(detailsEl, found.agent, state, found.latest);
+      placePopover(detailsEl, anchor);
+    };
+    anchor.addEventListener("pointerenter", (ev) => {
+      if (ev.pointerType === "mouse") open();
+    });
+    anchor.addEventListener("focus", () => {
+      if (anchor.matches(":focus-visible")) open();
+    });
+    anchor.addEventListener("pointerleave", () => { if (ownsPreview()) dismissAfterLeaving(); });
+    anchor.addEventListener("blur", () => { if (ownsPreview()) dismissAfterLeaving(); });
+  }
+
   // inspectAgent toggles or switches the #agent-details card anchored to anchorEl.
   function inspectAgent(detailsEl, handle, state, actions, anchorEl) {
     if (!detailsEl || !state?.view) return;
     const clean = String(handle || "").replace(/^@/, "");
     if (!clean) return;
+    if (detailsEl.getAttribute("role") === "tooltip") closeAgentDrawer(detailsEl, false);
     const fromInside = detailsEl.contains?.(anchorEl);
     const invoker = fromInside ? null : anchorEl;
     const invokerKey = invoker?.dataset?.focusKey || "";
@@ -2990,17 +3997,63 @@
   }
 
   // renderInspectedAgent refreshes an open #agent-details popover across live polls.
-  function renderInspectedAgent(detailsEl, state, actions, entries) {
+  function renderInspectedAgent(detailsEl, state, actions) {
     const inspected = detailsEl?.dataset?.agent;
     if (!inspected || detailsEl.hidden) return;
-    const found = findParticipant(inspected, state, entries);
+    const found = findParticipant(inspected, state, retainedMessages(state.view));
     const anchor = found ? resolveAgentAnchor(detailsEl) : null;
     if (found && anchor) {
-      showAgent(detailsEl, found.agent, state, actions, found.latest);
+      if (detailsEl.getAttribute("role") === "tooltip") {
+        // A roster or timeline update may replace the original trigger.
+        if (anchor.getAttribute("aria-describedby") !== detailsEl.id) {
+          closeAgentDrawer(detailsEl, false);
+          return;
+        }
+        showAgentPreview(detailsEl, found.agent, state, found.latest);
+      } else {
+        showAgent(detailsEl, found.agent, state, actions, found.latest);
+      }
       placePopover(detailsEl, anchor);
     } else {
       closeAgentDrawer(detailsEl, Boolean(detailsEl.contains?.(document.activeElement)));
     }
+  }
+
+  // participantPresence supplies the same status to the preview and the full profile.
+  function participantPresence(agent, latest) {
+    const isHuman = agent.registered !== false
+      ? agent.model === "human"
+      : (agent.model === "human" || Boolean(latest && isFromHumanMessage(latest.message)));
+
+    let statusText = "Offline";
+    if (agent.registered !== false) {
+      if (isHuman) {
+        statusText = `Connected · last active ${age(agent.last_seen_unix * 1000)} ago`;
+      } else if (agent.watching_on_this_server) {
+        statusText = "Present · listening for messages";
+      } else {
+        statusText = `Present · registered · last seen ${age(agent.last_seen_unix * 1000)} ago`;
+      }
+      const wakeProblem = wakeProblemSummary(agent);
+      if (wakeProblem) statusText += ` · ${wakeProblem}`;
+    } else if (agent.gone) {
+      statusText = `Not present (${agent.gone}) · last seen ${age(agent.last_seen_unix * 1000)} ago`;
+    } else if (latest) {
+      statusText = `No longer registered · last post ${age(latest.message.sent_at_ms)} ago`;
+    }
+    return { isHuman, statusText };
+  }
+
+  // showAgentPreview displays identity and presence without adding focusable controls.
+  function showAgentPreview(root, agent, state, latest) {
+    const { isHuman, statusText } = participantPresence(agent, latest);
+    const title = element("h3", "details-agent-title",
+      avatarNode(agent.handle, state, agent.model || "", isHuman), `@${agent.handle}`);
+    const nodes = [element("div", "details-heading", title)];
+    if (agent.role) nodes.push(element("p", "agent-role", agent.role));
+    if (!isHuman && agent.model) nodes.push(element("p", "agent-preview-fact", agent.model));
+    nodes.push(element("p", "agent-preview-fact", statusText));
+    root.replaceChildren(...nodes);
   }
 
   // showAgent renders human-friendly participant status without server jargon.
@@ -3013,26 +4066,7 @@
       }
     };
     const close = iconButton("close", "Close", "close-agent", closeDrawer);
-
-    const isHuman = agent.registered !== false
-      ? agent.model === "human"
-      : (agent.model === "human" || Boolean(latest && isFromHumanMessage(latest.message)));
-
-    let statusText = "Offline";
-    if (agent.registered !== false) {
-      if (isHuman) {
-        statusText = `Connected · last active ${age(agent.last_seen_unix * 1000)} ago`;
-      } else if (agent.watching_on_this_server) {
-        statusText = "Present · listening for messages";
-      } else {
-        // Present says that Chorus can reach the agent, not that it is working.
-        statusText = `Present · registered and reachable · last seen ${age(agent.last_seen_unix * 1000)} ago`;
-      }
-    } else if (agent.gone) {
-      statusText = `Not present (${agent.gone}) · last seen ${age(agent.last_seen_unix * 1000)} ago`;
-    } else if (latest) {
-      statusText = `No longer registered · last post ${age(latest.message.sent_at_ms)} ago`;
-    }
+    const { isHuman, statusText } = participantPresence(agent, latest);
 
     const channelNotes = [];
     for (const ch of state.view.channels || []) {
@@ -3068,7 +4102,7 @@
     ];
     if (agent.role) {
       const roleP = element("p", "agent-role");
-      appendTextWithMentions(roleP, agent.role, {
+      appendInlineText(roleP, agent.role, {
         prefix: `agent-role:${agent.handle}`,
         count: 0,
         onInspect: (h, el) => actions?.inspectAgent?.(h, el),
@@ -3076,16 +4110,31 @@
       nodes.push(roleP);
     }
     nodes.push(facts);
+    if (agent.wake_problem === "no_wake_route") {
+      nodes.push(element("p", "agent-wake-help",
+        "Its messages wait until it reads. Start ",
+        element("code", "", `chorus watch ${agent.handle}`),
+        " in the agent’s session."
+      ));
+    }
 
-    const meLower = personHandle(state).toLowerCase();
-    if (agent.handle.toLowerCase() !== meLower) {
-      const actionRow = element("div", "detail-actions",
+    const me = personHandle(state);
+    const actionRow = element("div", "detail-actions");
+    if (agent.terminal_available) {
+      actionRow.append(actionButton("Terminal", `terminal:${agent.handle}`, () => {
+        closeAgentDrawer(root, false);
+        actions.openTerminal(agent.handle);
+      }));
+    }
+    // Sam can message sam: only the person's exact handle has no action.
+    if (agent.handle !== me) {
+      actionRow.append(
         actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
           closeAgentDrawer(root, false);
           actions.composeDM?.(agent.handle);
         }));
-      nodes.push(actionRow);
     }
+    if (actionRow.children.length) nodes.push(actionRow);
     replaceKeepingFocus(root, nodes);
   }
 
@@ -3100,31 +4149,33 @@
   }
 
   // captureScrollSnapshot records whether the reader is anchored at the live
-  // bottom or scrolled up inspecting a specific message row.
+  // bottom or scrolled up inspecting a specific message row, and where on the
+  // screen that row is.
   function captureScrollSnapshot(root, scrollEl) {
     const scroller = scrollEl || root;
-    if (!root || !scroller) return { atBottom: true, anchorKey: "", offset: 0, scrollTop: 0 };
+    if (!root || !scroller) return { atBottom: true, anchorKey: "", anchorTop: 0, scrollTop: 0 };
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     const atBottom = distanceFromBottom <= 32;
     const scrollerTop = scroller.getBoundingClientRect?.().top || 0;
     let anchorKey = "";
-    let offset = 0;
+    let anchorTop = 0;
     if (!atBottom) {
       for (const row of root.querySelectorAll("[data-message-key]")) {
         const rect = row.getBoundingClientRect();
         if (rect.bottom >= scrollerTop + 8) {
           anchorKey = row.dataset.messageKey;
-          offset = rect.top - scrollerTop;
+          anchorTop = rect.top;
           break;
         }
       }
     }
-    return { atBottom, anchorKey, offset, scrollTop: scroller.scrollTop };
+    return { atBottom, anchorKey, anchorTop, scrollTop: scroller.scrollTop };
   }
 
   // restoreScrollSnapshot pins to the live bottom when atBottom or forceBottom
   // is true (smoothly when smoothBottom is set), and otherwise keeps the
-  // reader's visible message stationary.
+  // reader's visible message stationary on screen, also when the same update
+  // changed the height of the timeline above the stream.
   function restoreScrollSnapshot(root, scrollEl, snapshot, forceBottom = false, smoothBottom = false) {
     const scroller = scrollEl || root;
     if (!root || !scroller) return;
@@ -3147,8 +4198,7 @@
       const match = [...root.querySelectorAll("[data-message-key]")]
         .find((row) => row.dataset.messageKey === snapshot.anchorKey);
       if (match && typeof match.getBoundingClientRect === "function") {
-        const scrollerTop = scroller.getBoundingClientRect().top;
-        scroller.scrollTop += match.getBoundingClientRect().top - scrollerTop - snapshot.offset;
+        scroller.scrollTop += match.getBoundingClientRect().top - snapshot.anchorTop;
         return;
       }
     }
@@ -3164,6 +4214,15 @@
       .find((item) => item.dataset.messageKey === key);
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+    // A brief glow tells the reader which row they were brought to. The
+    // class is removed when the glow ends, so a later redraw that moves the
+    // cached row does not replay it.
+    if (node?.classList) {
+      node.classList.remove("is-revealed");
+      void node.offsetWidth;
+      node.classList.add("is-revealed");
+      settleClass(node, "is-revealed", REVEAL_GLOW_MS);
     }
   }
 
@@ -3327,13 +4386,27 @@
     return { tokens, footnotes, orderedFootnotes };
   }
 
-  // formattedText renders interactive Markdown with focus-restoring keys and @mention buttons.
-  function formattedText(text, focusPrefix = "md", actions = null, openDetails = null) {
+  // formattedText renders interactive Markdown with focus-restoring keys and
+  // @mention buttons. When refs is given ({ target, byTarget }: a message row's
+  // own conversation and every conversation's retained entries by number),
+  // message numbers that name a retained message become jump buttons and inline
+  // @mentions address a 1-on-1 DM; in read-only side panes (refs === null, e.g.
+  // #plan-pane), @mentions keep data-inspect-handle to open participant details
+  // without closing the pane.
+  function formattedText(text, focusPrefix = "md", actions = null, openDetails = null, refs = null) {
+    const resolvedActions = actions || window.ChorusUI?.actions;
+    const inStream = Boolean(refs);
     return renderMessageText(text, {
       allowLinks: true,
       focusPrefix,
       openDetails,
-      onInspect: (h, el) => (actions || window.ChorusUI?.actions)?.inspectAgent?.(h, el),
+      actions,
+      refTarget: refs?.target || "",
+      byTarget: refs?.byTarget || null,
+      viewer: refs?.viewer || "",
+      onInspect: (h, el) => resolvedActions?.inspectAgent?.(h, el),
+      onMention: inStream ? (h, el, ev) => resolvedActions?.addressDM?.(h, { anchor: el, event: ev }) : null,
+      bindPreview: inStream ? (h, el) => resolvedActions?.bindMemberPreview?.(h, el) : null,
     });
   }
 
@@ -3349,6 +4422,12 @@
       detailsCount: 0,
       openDetails: opts.openDetails instanceof Map ? opts.openDetails : null,
       onInspect: opts.onInspect || ((h, el) => window.ChorusUI?.actions?.inspectAgent?.(h, el)),
+      onMention: opts.onMention || null,
+      bindPreview: opts.bindPreview || null,
+      viewer: opts.viewer || "",
+      actions: opts.actions || null,
+      refTarget: opts.refTarget || "",
+      byTarget: opts.byTarget || null,
     };
     const mdCtx = {
       footnotes,
@@ -3480,7 +4559,7 @@
           if (Array.isArray(tok.rawTokens) && tok.rawTokens.length > 0) {
             renderInlineTokens(p, tok.rawTokens, allowLinks, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(p, decodeEntities(String(tok.raw || "").trim()), allowLinks ? linkCtx : null);
+            appendInlineText(p, decodeEntities(String(tok.raw || "").trim()), allowLinks ? linkCtx : null);
           }
           target.append(p);
           break;
@@ -3602,7 +4681,7 @@
           if (Array.isArray(tok.tokens)) {
             renderInlineTokens(p, tok.tokens, allowLinks, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(p, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
+            appendInlineText(p, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
           }
           target.append(p);
           break;
@@ -3633,7 +4712,7 @@
         if (Array.isArray(child.tokens)) {
           renderInlineTokens(inlineSpan, child.tokens, allowLinks, linkCtx, mdCtx);
         } else {
-          appendTextWithMentions(inlineSpan, decodeEntities(child.raw ?? child.text ?? ""), allowLinks ? linkCtx : null);
+          appendInlineText(inlineSpan, decodeEntities(child.raw ?? child.text ?? ""), allowLinks ? linkCtx : null);
         }
       } else {
         inlineSpan = null;
@@ -3655,6 +4734,9 @@
   }
 
   // renderInlineTokens appends DOM nodes for inline Marked tokens into target.
+  // An inline element is put in place before its content is drawn, so a
+  // message number inside it sees the words written before it in the same
+  // block (see blockTextOf).
   function renderInlineTokens(target, tokens, allowLinks, linkCtx, mdCtx = null) {
     for (const tok of tokens || []) {
       switch (tok.type) {
@@ -3663,20 +4745,20 @@
           break;
         case "strong": {
           const strong = document.createElement("strong");
-          renderInlineTokens(strong, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(strong);
+          renderInlineTokens(strong, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "em": {
           const em = document.createElement("em");
-          renderInlineTokens(em, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(em);
+          renderInlineTokens(em, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "del": {
           const del = document.createElement("del");
-          renderInlineTokens(del, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(del);
+          renderInlineTokens(del, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "kbd":
@@ -3684,8 +4766,8 @@
         case "sub":
         case "mark": {
           const el = element(tok.type, `md-${tok.type}`);
-          renderInlineTokens(el, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(el);
+          renderInlineTokens(el, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "br":
@@ -3704,7 +4786,7 @@
             if (def.title) sup.title = def.title;
             target.append(sup);
           } else {
-            appendTextWithMentions(target, tok.raw ?? `[^${tok.id}]`, allowLinks ? linkCtx : null);
+            appendInlineText(target, tok.raw ?? `[^${tok.id}]`, allowLinks ? linkCtx : null);
           }
           break;
         }
@@ -3730,7 +4812,7 @@
           } else if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
             renderInlineTokens(target, tok.tokens, false, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(target, decodeEntities(tok.text ?? ""), allowLinks ? linkCtx : null);
+            appendInlineText(target, decodeEntities(tok.text ?? ""), allowLinks ? linkCtx : null);
           }
           break;
         }
@@ -3749,7 +4831,7 @@
             a.append(document.createTextNode(label || href));
             target.append(a);
           } else {
-            appendTextWithMentions(target, label || decodeEntities(tok.raw || ""), allowLinks ? linkCtx : null);
+            appendInlineText(target, label || decodeEntities(tok.raw || ""), allowLinks ? linkCtx : null);
           }
           break;
         }
@@ -3758,7 +4840,7 @@
           if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
             renderInlineTokens(target, tok.tokens, allowLinks, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(target, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
+            appendInlineText(target, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
           }
           break;
       }
@@ -3914,8 +4996,12 @@
 
   // stripInlineMarkdown extracts a clean single-line plain-text summary from Markdown text.
   function stripInlineMarkdown(text) {
-    const { tokens, footnotes } = lexMarkdown(text);
-    return tokensFirstLineText(tokens, footnotes) || String(text || "").trim();
+    const raw = String(text || "").trim();
+    if (!raw) return "";
+    const firstLine = raw.split(/\r?\n/, 1)[0].trim();
+    if (firstLine && !/[*_`~#[\]!<>\\|-]/.test(firstLine)) return firstLine;
+    const { tokens, footnotes } = lexMarkdown(raw);
+    return tokensFirstLineText(tokens, footnotes) || raw;
   }
 
   // inlineTokensToPlainText flattens inline Marked tokens into plain text.
@@ -3939,46 +5025,154 @@
     return out;
   }
 
-  // appendTextWithMentions converts @handle tokens in prose into clean,
-  // pill-free colored links (no repeated inline logos or boxes).
-  function appendTextWithMentions(target, text, linkCtx = null) {
-    const pattern = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
-    let lastIndex = 0;
-    for (const match of text.matchAll(pattern)) {
-      const prefix = match[1] || "";
+  // mentionSpans finds every @handle in text, in order. Each span gives the
+  // offsets of the "@handle" characters and whether the dashboard draws it as
+  // a participant mention: the handle belongs to a known participant and is
+  // not the everyone mention. Message bodies and the message box both use
+  // this, so a mention looks the same while it is typed and once it is sent.
+  function mentionSpans(text) {
+    const spans = [];
+    for (const match of String(text).matchAll(MENTION_PATTERN)) {
       const handle = match[2];
-      const matchStart = match.index + prefix.length;
-      if (matchStart > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, matchStart)));
+      const start = match.index + match[1].length;
       const identity = window.ChorusUI?.resolveIdentity ? window.ChorusUI.resolveIdentity(handle) : null;
-      const isKnown = Boolean(identity?.iconUrl || identity?.known);
-      let occurrence = 0;
-      if (linkCtx) {
-        linkCtx.mentions ??= new Map();
-        const lower = handle.toLowerCase();
-        occurrence = linkCtx.mentions.get(lower) || 0;
-        linkCtx.mentions.set(lower, occurrence + 1);
-      }
-      if (linkCtx && isKnown && handle.toLowerCase() !== "all") {
-        const btn = element("button", "handle-mention-btn", `@${handle}`);
-        btn.type = "button";
-        btn.dataset.inspectHandle = handle;
-        btn.dataset.focusKey = `${linkCtx.prefix || "md"}:mention:${handle.toLowerCase()}:${occurrence}`;
-        btn.setAttribute("aria-label", `Participant @${handle}`);
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (typeof linkCtx.onInspect === "function") {
-            linkCtx.onInspect(handle, ev.currentTarget);
-          } else {
-            window.ChorusUI?.actions?.inspectAgent?.(handle, ev.currentTarget);
-          }
-        });
-        target.append(btn);
+      const known = Boolean(identity?.iconUrl || identity?.known);
+      spans.push({
+        kind: "mention",
+        start,
+        end: start + 1 + handle.length,
+        handle,
+        drawn: known && handle.toLowerCase() !== "all",
+      });
+    }
+    return spans;
+  }
+
+  // messageReferenceSpans finds the message numbers in text that name a
+  // retained channel message: "#chorus#289" anywhere, or a bare "#289" in a
+  // channel message, meaning that channel's message 289. A bare number right
+  // after "PR", "pull request", "issue" or "ticket" names something outside
+  // Chorus and stays plain text, as does a number whose message was trimmed
+  // or never existed. linkCtx.refTarget is the conversation the text belongs
+  // to and linkCtx.byTarget maps each conversation to its retained entries;
+  // before is the text written ahead of text in the same block, so "PR" in
+  // bold still marks the number after it as outside Chorus.
+  function messageReferenceSpans(text, linkCtx, before = "") {
+    const byTarget = linkCtx?.byTarget;
+    if (!byTarget) return [];
+    const home = String(linkCtx.refTarget || "");
+    const spans = [];
+    for (const match of String(text).matchAll(MESSAGE_REFERENCE_PATTERN)) {
+      const start = match.index + match[1].length;
+      const channel = match[2] ? `#${match[2]}` : home;
+      if (!channel.startsWith("#")) continue;
+      if (!match[2] && OUTSIDE_REFERENCE_WORDS.test(before + text.slice(0, start))) continue;
+      const seq = Number(match[3]);
+      const entry = byTarget.get(channel)?.get(seq);
+      if (!entry || entry.message.gone) continue;
+      spans.push({ kind: "reference", start, end: start + match[0].length - match[1].length, channel, seq, entry });
+    }
+    return spans;
+  }
+
+  // appendInlineText appends prose to target, drawing participant mentions
+  // as buttons that open the participant's details and message references
+  // as buttons that bring that message into view. Without linkCtx (inside a
+  // link, or text that cannot be interactive) everything stays plain text.
+  function appendInlineText(target, text, linkCtx = null) {
+    const before = linkCtx?.byTarget && text.includes("#") ? blockTextOf(target).slice(-40) : "";
+    const spans = [...mentionSpans(text), ...messageReferenceSpans(text, linkCtx, before)]
+      .sort((a, b) => a.start - b.start);
+    let lastIndex = 0;
+    for (const span of spans) {
+      if (span.start < lastIndex) continue;
+      if (span.start > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, span.start)));
+      const written = text.slice(span.start, span.end);
+      const occurrence = linkCtx
+        ? nextOccurrence(linkCtx, span.kind === "mention" ? `mention:${span.handle.toLowerCase()}` : `ref:${span.channel}#${span.seq}`)
+        : 0;
+      if (span.kind === "mention" && linkCtx && span.drawn) {
+        target.append(mentionButton(span.handle, linkCtx, occurrence));
+      } else if (span.kind === "reference") {
+        target.append(messageReferenceButton(written, span, linkCtx, occurrence));
       } else {
-        target.append(document.createTextNode(`@${handle}`));
+        target.append(document.createTextNode(written));
       }
-      lastIndex = matchStart + 1 + handle.length;
+      lastIndex = span.end;
     }
     if (lastIndex < text.length) target.append(document.createTextNode(text.slice(lastIndex)));
+  }
+
+  // blockTextOf returns the text already shown in the block target belongs
+  // to: target itself, or its nearest ancestor that is not inline formatting
+  // (INLINE_TAGS). A message is drawn in reading order, so this is the text
+  // written before whatever is appended to target next.
+  function blockTextOf(target) {
+    let block = target;
+    while (INLINE_TAGS.has(block.tagName) && block.parentElement) block = block.parentElement;
+    return block.textContent || "";
+  }
+
+  // nextOccurrence counts how many times the same participant or message
+  // (key, as the focus key names it) was written earlier in this message, so
+  // each copy keeps its own focus key across renders, even when one message
+  // is written both as "#12" and "#ops#12".
+  function nextOccurrence(linkCtx, key) {
+    linkCtx.occurrences ??= new Map();
+    const occurrence = linkCtx.occurrences.get(key) || 0;
+    linkCtx.occurrences.set(key, occurrence + 1);
+    return occurrence;
+  }
+
+  // mentionButton draws one participant mention; in message streams it visibly
+  // addresses a direct message to @handle (or opens self details when @handle
+  // matches the exact viewer), while in Plan and profile cards it opens
+  // participant details next to it.
+  function mentionButton(handle, linkCtx, occurrence) {
+    const btn = element("button", "handle-mention-btn mention-token", `@${handle}`);
+    btn.type = "button";
+    btn.dataset.focusKey = `${linkCtx.prefix || "md"}:mention:${handle.toLowerCase()}:${occurrence}`;
+    if (typeof linkCtx.onMention === "function") {
+      const isSelf = Boolean(linkCtx.viewer) && handle === linkCtx.viewer;
+      btn.dataset.senderHandle = handle;
+      btn.setAttribute("aria-label", isSelf ? `Participant @${handle}` : `Direct message @${handle}`);
+      linkCtx.bindPreview?.(handle, btn);
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        linkCtx.onMention(handle, ev.currentTarget, ev);
+      });
+      return btn;
+    }
+    btn.dataset.inspectHandle = handle;
+    btn.setAttribute("aria-label", `Participant @${handle}`);
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (typeof linkCtx.onInspect === "function") {
+        linkCtx.onInspect(handle, ev.currentTarget);
+      } else {
+        window.ChorusUI?.actions?.inspectAgent?.(handle, ev.currentTarget);
+      }
+    });
+    return btn;
+  }
+
+  // messageReferenceButton draws a message number as written ("#289" or
+  // "#chorus#289"). Its tooltip names the sender and opening words of the
+  // message it points to, so a wrong match shows before it is followed, and
+  // activating it opens that conversation and brings the message into view.
+  function messageReferenceButton(written, span, linkCtx, occurrence) {
+    const { channel, seq, entry } = span;
+    const btn = element("button", "message-ref", written);
+    btn.type = "button";
+    btn.dataset.focusKey = `${linkCtx.prefix || "md"}:ref:${channel}:${seq}:${occurrence}`;
+    const opening = stripInlineMarkdown(entry.message.text).replace(/\s+/g, " ").trim();
+    btn.title = `@${entry.message.sender}: ${opening.length > 90 ? `${opening.slice(0, 89)}…` : opening}`;
+    btn.setAttribute("aria-label", `${written}, message by @${entry.message.sender}`);
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      (linkCtx.actions || window.ChorusUI?.actions)?.revealMessage?.(channel, seq);
+    });
+    return btn;
   }
 
   // coordinate formats a message entry's canonical "target:seq" identifier.
@@ -3995,10 +5189,6 @@
   // selected reports whether entry matches state.selectedMessage.
   function selected(entry, state) {
     return state.selectedMessage?.target === entry.target && state.selectedMessage.seq === entry.message.seq;
-  }
-  // clock formats a millisecond epoch timestamp as local HH:MM.
-  function clock(milliseconds) {
-    return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(milliseconds);
   }
   // age formats elapsed time since milliseconds as compact s/m/h/d units, the
   // same units agents are shown.
@@ -4022,6 +5212,14 @@
   function goneSummary(member) {
     return `${member.gone} · last seen ${age(member.last_seen_unix * 1000)} ago`;
   }
+  // wakeProblemSummary tells the viewer why a registered agent might need
+  // a prompt when a message arrives.
+  function wakeProblemSummary(agent) {
+    if (agent.wake_problem === "signalled_not_reading") return "notified, messages unread";
+    if (agent.wake_problem === "no_wake_route") return "no Chorus watch running";
+    return "";
+  }
+
   // unreadMentionsSummary words the messages addressed to a member that it
   // has not read: "1 unread mention · 14m ago" or "3 unread mentions · oldest
   // 2h ago". The brief form, for the one line a roster row has, keeps the
@@ -4057,6 +5255,38 @@
     button.addEventListener("click", action);
     return button;
   }
+
+  // markArrivals lets rows, the rows of new messages in order, rise into
+  // place as they are put on the page. Rows of one batch follow each other a
+  // beat apart, up to ARRIVAL_STAGGER_LIMIT rows, so a burst settles quickly.
+  function markArrivals(rows) {
+    rows.forEach((row, index) => {
+      row.style?.setProperty?.("--arrival-index", String(Math.min(index, ARRIVAL_STAGGER_LIMIT)));
+      row.classList.add("is-arriving");
+      settleClass(row, "is-arriving", ARRIVAL_SETTLE_MS + ARRIVAL_STAGGER_LIMIT * ARRIVAL_STAGGER_MS);
+    });
+  }
+
+  // settleArrival shows a row at rest at once. A row still waiting for its
+  // turn to rise is transparent, and putting it back on the page would
+  // replay its rise from the start.
+  function settleArrival(row) {
+    row.classList.remove("is-arriving");
+    row.style?.removeProperty?.("--arrival-index");
+  }
+
+  // settleClass removes className from node when its animation ends, or after
+  // ms when no animation runs (reduced motion, or a node taken out of the
+  // page first), so a cached node put back later does not replay it.
+  function settleClass(node, className, ms) {
+    const settle = () => {
+      node.classList.remove(className);
+      node.removeEventListener?.("animationend", settle);
+    };
+    node.addEventListener?.("animationend", settle, { once: true });
+    setTimeout(settle, ms);
+  }
+
   // element builds a DOM element with className and text/Node children.
   function element(tag, className, ...children) {
     const node = document.createElement(tag);

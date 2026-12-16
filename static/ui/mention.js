@@ -2,7 +2,9 @@
 // start of a handle in the message box, a list of the swarm's participants
 // whose handle contains what they typed opens above the box. Up and Down
 // move through the list, Enter or Tab (or a click) writes the chosen handle
-// into the message, and Escape closes the list.
+// into the message, and Escape closes the list. A mention of a participant
+// is drawn in the box exactly as a sent message draws it, by a layer behind
+// the box that paints its text.
 (() => {
   "use strict";
 
@@ -20,6 +22,12 @@
   const messageBox = document.getElementById("send-text");
   const list = document.getElementById("mention-suggestions");
   const status = document.getElementById("mention-status");
+  // mirror is the layer behind the message box that paints its text, letter
+  // for letter, with participant mentions drawn as they are in messages. The
+  // box's own text turns transparent only once this script marks the field,
+  // so the text stays visible if the script never runs.
+  const mirror = document.getElementById("send-text-mirror");
+  mirror?.parentElement?.classList.add("has-mirror");
 
   // shown is null while the list is closed. Open, it holds where the @ sits
   // in the message, the handles listed, and the index of the highlighted one.
@@ -36,6 +44,9 @@
   // polls (such as 15-second presence heartbeats) do not detach option nodes
   // mid-click or reset the list's scroll position when nothing visible changed.
   let renderedSignature = "";
+  // paintedSignature records the text and mention positions the mirror
+  // shows, so caret moves and roster polls repaint it only when they change.
+  let paintedSignature = null;
 
   // activeTarget reads the composer's resolved target ("#channel" or "@agent").
   function activeTarget() {
@@ -45,21 +56,22 @@
     return String(document.getElementById("send-target")?.value || "").trim();
   }
 
-  // activeHandle reads the person's handle without a leading "@".
+  // activeHandle reads the person's handle without a leading "@", keeping its
+  // case: Sam is someone else to sam.
   function activeHandle() {
     const raw = typeof window.ChorusUI?.currentUserHandle === "function"
       ? window.ChorusUI.currentUserHandle()
       : "";
     return String(raw || "")
       .trim()
-      .replace(/^@/, "")
-      .toLowerCase();
+      .replace(/^@/, "");
   }
 
   // refresh opens, updates, or closes the list to match the text before the
   // caret and the currently loaded swarm. When force is true (swarm poll or
   // target change), it re-evaluates even when the message text did not change.
   function refresh(force = false) {
+    paintMirror();
     if (document.activeElement !== messageBox) {
       lastInputState = "";
       close();
@@ -109,8 +121,7 @@
     const position = (handle) => handle.toLowerCase().indexOf(wanted);
     const handles = (view.agents || [])
       .filter((agent) => {
-        const lower = agent.handle.toLowerCase();
-        return lower !== me && lower !== "all" && position(agent.handle) >= 0;
+        return agent.handle !== me && agent.handle.toLowerCase() !== "all" && position(agent.handle) >= 0;
       })
       .sort((a, b) => (position(a.handle) > 0) - (position(b.handle) > 0)
         || (!reachesTarget(a, target) - !reachesTarget(b, target))
@@ -227,6 +238,34 @@
     }
     lastInputState = currentInputState();
     close();
+    paintMirror();
+  }
+
+  // paintMirror copies the message box's text into the mirror behind it,
+  // drawing the same mentions a sent message draws (ChorusStream.mentionSpans)
+  // with the same look, and keeps the mirror scrolled with the box. A zero
+  // width space ends the copy so a trailing line break still gets its line.
+  function paintMirror() {
+    if (!mirror) return;
+    const text = messageBox.value;
+    const spans = (window.ChorusStream?.mentionSpans?.(text) || []).filter((span) => span.drawn);
+    const signature = `${text}\0${spans.map((span) => `${span.start}-${span.end}`).join(",")}`;
+    if (signature !== paintedSignature) {
+      paintedSignature = signature;
+      const nodes = [];
+      let last = 0;
+      for (const span of spans) {
+        if (span.start > last) nodes.push(document.createTextNode(text.slice(last, span.start)));
+        const token = document.createElement("span");
+        token.className = "mention-token";
+        token.textContent = text.slice(span.start, span.end);
+        nodes.push(token);
+        last = span.end;
+      }
+      nodes.push(document.createTextNode(`${text.slice(last)}\u200b`));
+      mirror.replaceChildren(...nodes);
+    }
+    mirror.scrollTop = messageBox.scrollTop;
   }
 
   // currentInputState encodes the message box's text and caret range.
@@ -235,6 +274,9 @@
   }
 
   messageBox.addEventListener("input", () => refresh());
+  messageBox.addEventListener("scroll", () => {
+    if (mirror) mirror.scrollTop = messageBox.scrollTop;
+  }, { passive: true });
   messageBox.addEventListener("focus", () => refresh(true));
   messageBox.addEventListener("click", () => refresh());
   messageBox.addEventListener("keyup", () => refresh());

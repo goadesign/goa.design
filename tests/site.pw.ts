@@ -387,93 +387,126 @@ for (const lang of ['', 'es/', 'fr/', 'it/', 'ja/']) {
   });
 }
 
-test('interactive Chorus browser demo works across mobile/desktop, light/dark, Plan pane, swarm switch, and reset', async ({ page }) => {
-  // Mobile dark-mode check: discussion map renders, Plan sheet stays closed, and composer fits inside 100dvh.
+test('interactive Chorus demo opens the shared channel and keeps drafts and sends in the browser', async ({ page }) => {
+  const demo = '/chorus/demo/#swarm=auth&target=%23auth';
+  const title = page.locator('#active-title');
+  const stream = page.locator('#message-stream');
+  const composer = page.locator('#send-text');
+  const timeline = page.locator('#btn-toggle-map');
+  const plan = page.locator('#plan-pane');
+  const authNav = page.locator('#primary-nav [data-nav-key="channel:#auth"]');
+
+  // The phone opens the requested channel with Timeline and Plan closed.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
     localStorage.setItem('goa-theme', 'dark');
-    localStorage.setItem('chorus_seen:auth:dana', String(Date.now() - 60000));
   });
-  await page.goto('/chorus/demo/');
-  await expect(page.locator('#discussion-map .map-svg')).toBeVisible();
-  await expect(page.locator('#plan-pane')).toBeHidden();
+  await page.goto(demo);
+  await expect(title).toHaveAccessibleName('Channel #auth');
+  await expect(page.locator('#conversation-chip')).toHaveText('#auth');
+  await expect(timeline).toHaveAttribute('aria-expanded', 'false');
+  await expect(plan).toBeHidden();
   await expect(page.locator('.demo-badge')).toBeHidden();
   await expect(page.getByRole('link', { name: 'Back to Chorus' })).toContainText('Chorus');
   await expect(page.locator('#composer-context-bar')).toBeHidden();
   const mobileDock = await page.locator('#composer-dock').boundingBox();
   expect(mobileDock!.y + mobileDock!.height).toBeLessThanOrEqual(844);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await timeline.click();
+  await expect(page.locator('#discussion-map .map-svg')).toBeVisible();
+  await page.locator('#btn-toggle-plan').click();
+  await expect(plan).toBeInViewport({ ratio: 0.5 });
 
-  // Desktop interaction: open side-by-side Plan pane, switch workspaces, send GFM table + animated waiting dots + simulated reply, and reset.
+  // Desktop opens the same channel and can read the side-by-side Plan.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/chorus/demo/');
   await expect(page.locator('.demo-banner')).toContainText('Interactive Demo');
-  await expect(page.locator('#active-title')).toHaveText('#auth');
-  const authCount = page.locator('[data-nav-key="channel:#auth"] .attention-pill');
+  await expect(title).toHaveAccessibleName('Channel #auth');
+  const authCount = authNav.locator('.attention-pill');
   await expect(authCount).toHaveText('2');
   await page.getByRole('button', { name: '#auth, 2 unseen messages addressed to you' }).click();
   const oldestUnseen = page.locator('[data-message-key="#auth:4"]');
   await expect(oldestUnseen).toHaveClass(/is-selected/);
   await expect(authCount).toHaveCount(0);
   await expect(oldestUnseen).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('#team-list .is-departed')).toContainText('@qa');
   await expect(page.locator('[data-focus-key="team:claude"] .is-unread')).toContainText('1 unread mention');
   const desktopDock = await page.locator('#composer-dock').boundingBox();
   expect(desktopDock!.y + desktopDock!.height).toBeLessThanOrEqual(1000);
 
-  await page.locator('#btn-toggle-map').click();
-  await expect(page.locator('#btn-toggle-map')).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('#discussion-map')).toBeHidden();
-  await page.locator('#btn-toggle-map').click();
-  await expect(page.locator('#btn-toggle-map')).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#discussion-map .map-svg')).toBeVisible();
-
   await page.locator('#btn-toggle-plan').click();
-  await expect(page.locator('#plan-pane')).toBeVisible();
-  await expect(page.locator('#plan-pane')).toContainText('single-use passkey challenges');
-  const verification = page.locator('#plan-pane .pin-verify-row');
+  await expect(plan).toContainText('single-use passkey challenges');
+  const verification = plan.locator('.pin-verify-row');
   await expect(verification.locator('code')).toHaveText('go test -race ./internal/passkey/...');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await verification.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('go test -race ./internal/passkey/...');
-  const resizer = page.locator('#plan-pane .plan-resizer');
+  const resizer = plan.locator('.plan-resizer');
   await expect(resizer).toHaveAttribute('role', 'separator');
   const initialNow = Number(await resizer.getAttribute('aria-valuenow'));
   await resizer.focus();
   await page.keyboard.press('ArrowLeft');
   expect(Number(await resizer.getAttribute('aria-valuenow'))).toBeGreaterThan(initialNow);
 
-  await page.locator('#swarm-select').selectOption('chorus');
-  await expect(page.locator('#active-title')).toHaveText('#chorus');
-  await page.locator('#swarm-select').selectOption('auth');
-  await expect(page.locator('#active-title')).toHaveText('#auth');
+  await page.locator('#btn-toggle-plan').click();
+
+  // A sender opens a DM from a channel and sets Send to from the All feed.
+  // The channel's draft remains recoverable across both navigation and reload.
+  const channelDraft = 'Draft for #auth';
+  const directDraft = 'Draft for Codex';
+  const codexRow = stream.locator('[data-message-key="#auth:8"]');
+  await composer.fill(channelDraft);
+  await codexRow.locator('.message-sender-btn').click();
+  await expect(title).toHaveAccessibleName('Direct message @codex');
+  await expect(composer).toHaveValue('');
+  await composer.fill(directDraft);
+  await expect(stream).not.toContainText(directDraft);
+  await page.locator('#nav-conversations').click();
+  await expect(title).toHaveText('All conversations');
+  await expect(page.locator('#btn-send')).toBeDisabled();
+  await codexRow.locator('.message-sender-btn').click();
+  await expect(title).toHaveText('All conversations');
+  await expect(page.locator('#btn-sendto-trigger')).toContainText('@codex');
+  await expect(composer).toHaveValue(directDraft);
+  await codexRow.locator('.message-body').getByRole('button', { name: 'Direct message @claude' }).click();
+  await expect(page.locator('#btn-sendto-trigger')).toContainText('@claude');
+  await expect(composer).toHaveValue('');
+  await expect(page.locator('#btn-send')).toBeDisabled();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.locator('#conversation-list')).toBeVisible();
+  await expect(stream).toBeHidden();
+  await authNav.click();
+  await expect(composer).toHaveValue(channelDraft);
+  await page.reload();
+  await expect(title).toHaveAccessibleName('Channel #auth');
+  await expect(composer).toHaveValue(channelDraft);
+  await expect(stream).not.toContainText(channelDraft);
 
   // Replying via reply_to without repeating @codex in the body routes to @codex and resolves .waiting-row.
   await page.locator('[data-focus-key="reply:#auth:8"]').click({ force: true });
   await expect(page.locator('#composer-context-bar')).toBeVisible();
-  await page.locator('#send-text').fill('Can we also verify expiry status code?\n\n| Case | Expected |\n| --- | --- |\n| Expired | 401 |');
+  await composer.fill('Can we also verify expiry status code?\n\n| Case | Expected |\n| --- | --- |\n| Expired | 401 |');
   await page.locator('#btn-send').click();
   await expect(page.locator('#message-stream .waiting-row')).toBeVisible();
   await expect(page.locator('#message-stream .md-table-wrap table')).toContainText('401');
   await expect(page.locator('#message-stream .message-row').last()).toContainText('@codex', { timeout: 5000 });
   await expect(page.locator('#message-stream .message-row').last()).toContainText('Acknowledged in #auth');
-  await expect(authCount).toHaveText('1');
 
-  // Collapsing Timeline, opening a new DM, switching to the chorus workspace, and resetting returns cleanly to #auth with Timeline expanded and default Plan width without stealing focus from #demo-reset.
-  await page.locator('#btn-toggle-map').click();
+  // Switching workspaces and resetting restores the sample and clears all
+  // outstanding drafts without stealing focus from Reset demo.
+  await timeline.click();
   await expect(page.locator('#discussion-map')).toBeHidden();
-  await page.locator('[data-focus-key="team:codex"]').click();
-  await page.locator('[data-focus-key="dm:codex"]').click();
-  await expect(page.locator('#active-title')).toContainText('codex');
   await page.locator('#swarm-select').selectOption('chorus');
-  await expect(page.locator('#active-title')).toHaveText('#chorus');
+  await expect(page).toHaveURL(/#swarm=chorus/);
   await page.locator('#demo-reset').focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('#active-title')).toHaveText('#auth');
+  await expect(title).toHaveAccessibleName('Channel #auth');
+  await expect(page).toHaveURL(/#swarm=auth&target=%23auth$/);
   await expect(authCount).toHaveText('2');
   await expect(page.locator('#discussion-map .map-svg')).toBeVisible();
-  await expect(page.locator('#btn-toggle-map')).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#plan-pane')).toBeHidden();
+  await expect(timeline).toHaveAttribute('aria-expanded', 'true');
+  await expect(plan).toBeHidden();
+  await expect(composer).toHaveValue('');
+  expect(await page.evaluate(() => Object.keys(sessionStorage).some((key) => key.startsWith('chorus_draft:')))).toBe(false);
   expect(await page.evaluate(() => localStorage.getItem('chorus_plan_width'))).toBeNull();
   await expect(page.locator('#message-stream')).not.toContainText('Can we also verify expiry status code?');
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('demo-reset');
